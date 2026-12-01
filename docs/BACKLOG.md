@@ -12,7 +12,7 @@ for a while, so screenshots and wording only need redoing once.
 unchanged on purpose (decided 2026-10-02) to keep that release focused and low-risk.
 
 Review and update together, as one release:
-- [ ] Landing page (`frontend/src/pages/Landing.jsx`): still says "Dashboard" and "revenue"
+- [x] Landing page (`frontend/src/pages/Landing.jsx`): approved terms and new headline, done ahead of the rest (PR from `agent/andy/landing-terms`); the items below stay open
 - [ ] Terms of Service (`frontend/src/pages/TermsOfService.jsx`)
 - [ ] Privacy Policy (`frontend/src/pages/PrivacyPolicy.jsx`)
 - [ ] Help documentation

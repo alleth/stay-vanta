@@ -15,8 +15,8 @@ const INK = '#111827'
 const AMBER = '#e9a23c'
 const SUBHEAD = '#c7ccd6'
 
-// Named in the reference's own subhead — the four things the platform covers.
-const COVERS = ['Owner insights', 'Front desk', 'Inventory', 'Staff']
+// The modules a hotel works in, by their official names (nav.js).
+const COVERS = ['Operations', 'Front Desk', 'Finance', 'Inventory', 'Staff']
 
 export default function Landing() {
   return (
@@ -74,16 +74,16 @@ export default function Landing() {
           className="mt-10 max-w-[820px] text-balance text-[2.25rem] font-extrabold leading-[1.14] tracking-[-0.02em] sm:text-[3rem] lg:text-[4rem]"
           style={{ color: '#ffffff' }}
         >
-          One Dashboard.
+          Your Hotel.
           <br />
-          Every Property.
+          One Platform.
         </h1>
 
         <p
           className="mt-8 max-w-[660px] text-base font-medium leading-[1.55] sm:text-lg lg:text-[1.375rem]"
           style={{ color: SUBHEAD }}
         >
-          Owner insights, front-desk operations, inventory, and staff — unified in a single
+          Operations, Front Desk, Finance, Inventory and Staff — unified in a single
           hotel &amp; resort platform.
         </p>
 
