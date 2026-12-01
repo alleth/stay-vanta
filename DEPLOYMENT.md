@@ -53,7 +53,9 @@ Each `MySQL` service never used the config file; this change touches none of its
 
 1. In each environment, for `stay-vanta` and `retention`, set the values above and **clear any
    Railway Config File path** before the commit without the file deploys: Railway's docs say a build
-   whose path is still set reports the config file as not found. Applying staged changes redeploys.
+   whose path is still set reports the config file as not found. Applying staged changes redeploys,
+   but clearing the path alone does not: check that a new deployment exists afterwards. Write each
+   "leave as it is" value you find into the table above.
    While the file is still deployed, its restart policy overrides the dashboard's.
 2. Merge to `main`. On staging, check both deployments: built from the Dockerfile, restart policy as
    above, `retention` still shows its schedule and next run.
