@@ -74,9 +74,9 @@ export default function Landing() {
           className="mt-10 max-w-[820px] text-balance text-[2.25rem] font-extrabold leading-[1.14] tracking-[-0.02em] sm:text-[3rem] lg:text-[4rem]"
           style={{ color: '#ffffff' }}
         >
-          One Platform.
+          Your Hotel.
           <br />
-          Every Property.
+          One Platform.
         </h1>
 
         <p
