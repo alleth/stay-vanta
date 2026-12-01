@@ -20,8 +20,47 @@ They live in one repo, so each platform points at a subdirectory.
 ## 2. Backend API — Railway (Docker)
 
 Create a service from this repo, then set its **Root Directory** to `backend`
-(Settings → Source). Railway will use `backend/Dockerfile` automatically (see
-`backend/railway.json`).
+(Settings → Source). Railway will use `backend/Dockerfile` automatically. The repository has no
+Railway config file: every service setting lives in the dashboard, as listed below.
+
+### Service settings (Railway dashboard, per service and per environment)
+
+This table is the source of truth. Project `perceptive-creation`; set each environment separately
+(`staging`, then `production`). It replaces `backend/railway.json` (Railway deprecated Config as
+Code; its docs, read 2026-12-02, stop reading existing files on 2027-01-01). A setting changed on
+Railway is changed here too.
+
+| Setting (Service → Settings) | `stay-vanta` staging | `stay-vanta` production | `retention` staging | `retention` production |
+|---|---|---|---|---|
+| Source → Branch | `main` | `production` | `main` | `production` |
+| Source → Root Directory | `backend` | `backend` | `backend` | `backend` |
+| Source → Wait for CI | on | on | on | on |
+| Config-as-code → Railway Config File | empty | empty | empty | empty |
+| Build → Builder | Dockerfile (`backend/Dockerfile`) | Dockerfile | Dockerfile | Dockerfile |
+| Build → custom build command | empty | empty | empty | empty |
+| Deploy → custom start command | empty | empty | empty | empty |
+| Deploy → pre-deploy command | empty (the entrypoint migrates) | empty | empty | empty |
+| Deploy → healthcheck path | empty | empty | empty | empty |
+| Deploy → Restart Policy | On Failure, 10 retries | On Failure, 10 retries | **Never** | **Never** |
+| Deploy → Cron Schedule | empty | empty | `0 19 * * *` | `0 19 * * *` |
+| Deploy → Serverless | off (2026-10-18) | leave as it is; note the value | leave as it is | leave as it is |
+| Variables | table below | table below | §6 | §6 |
+
+Each `MySQL` service never used the config file; this change touches none of its settings
+(staging: Serverless off since 2026-10-18).
+
+**Removing `railway.json` (once; staging, then production).**
+
+1. In each environment, for `stay-vanta` and `retention`, set the values above and **clear any
+   Railway Config File path** before the commit without the file deploys: Railway's docs say a build
+   whose path is still set reports the config file as not found. Applying staged changes redeploys.
+   While the file is still deployed, its restart policy overrides the dashboard's.
+2. Merge to `main`. On staging, check both deployments: built from the Dockerfile, restart policy as
+   above, `retention` still shows its schedule and next run.
+3. Check production's settings the same way **before** `git push origin main:production`.
+
+Rollback: redeploy the previous deployment, or revert the commit (the file is read again until
+Railway's cutoff).
 
 ### Environment variables (Service → Variables)
 
@@ -187,11 +226,10 @@ logs a dry run (`retention --dry-run`) of what would be cleared now. Each run, d
 
 ### Intended retention-service settings
 
-This is the source of truth for how the `retention` service is meant to be configured. It replaces
+These are the `retention` columns of the service settings table in §2, with the reasons. They replace
 `backend/railway.retention.json` (approved 2026-10-13 as R1, deleted 2026-10-18 because Railway
 ignores a custom config file on a service created after Config as Code was deprecated: it accepted
-the path, recorded it, and silently deployed with `railway.json`). Whatever carries these settings
-next (dashboard today, a replacement for Config as Code later: `docs/BACKLOG.md`) must keep them:
+the path, recorded it, and silently deployed with `railway.json`). They are set in the dashboard:
 
 | Setting | Intended | Why |
 |---|---|---|
@@ -201,14 +239,12 @@ next (dashboard today, a replacement for Config as Code later: `docs/BACKLOG.md`
 | Restarts | never retry a failed run | one failed run is one failed run with one log; investigate, then let the next day's run complete it |
 | Source | branch `main` on staging, `production` on production, **Wait for CI** on | a commit whose CI failed never reaches the job |
 
-**What holds today:** the schedule is set in the dashboard. The restart policy comes from the
-shared `backend/railway.json` (`ON_FAILURE`, 10 retries), which Railway still reads for both
-services and which overrides a dashboard setting, so "never retry" isn't enforced by Railway until
-`railway.json` goes (by 2026-12-01). The job makes retries harmless instead: `db_wait` turns a
-sleeping database into a wait rather than a failed start, and a failed start records nothing; and a
-full real run happens **once per hotel day** (a named lock, then a check of `retention_runs`), so a
-restart, a deploy or a Run now after the day's run is a logged no-op. That second guard is what
-actually stopped the duplicate seen on 2026-10-18 (two deployments, each running the job once).
+**Restarts:** "Never" is a dashboard setting; Railway's own default is On Failure with 10 retries, so
+check it on every new service. The job also makes retries harmless: `db_wait` turns a sleeping
+database into a wait rather than a failed start, and a failed start records nothing; and a full real
+run happens **once per hotel day** (a named lock, then a check of `retention_runs`), so a restart, a
+deploy or a Run now after the day's run is a logged no-op. That second guard is what actually stopped
+the duplicate seen on 2026-10-18 (two deployments, each running the job once).
 
 ### Set up (once per environment, staging first)
 
@@ -216,8 +252,8 @@ actually stopped the duplicate seen on 2026-10-18 (two deployments, each running
 2. **Settings → Source:** Root Directory `backend`; branch `main` on staging, `production` on
    production (the same branch as that environment's `stay-vanta` API). Turn on **Wait for CI**
    (R2): a commit whose CI failed never reaches the job, as for the API.
-3. **Settings → Config-as-code:** leave the Railway Config File **empty** (Railway ignores it on this
-   service). **Settings → Deploy → Cron Schedule:** `0 19 * * *`. Leave the start command empty.
+3. **Settings → Config-as-code:** leave the Railway Config File **empty**. **Settings → Deploy:**
+   Cron Schedule `0 19 * * *`, Restart Policy **Never**. Leave the start command empty.
    Settings are staged until applied, and applying deploys the service.
 4. **Variables:** `STAYVANTA_JOB=retention`, plus the API's database and app variables as
    **references**, never literals: `DATABASE_URL=${{MySQL.MYSQL_PUBLIC_URL}}`,
@@ -248,7 +284,7 @@ run, then a same-day Run now.
 
 - **Schedule applied:** the service shows `cronSchedule = 0 19 * * *` and a next run at 19:00 UTC;
   the applied change is in the environment's history; the deployment's resolved file config has
-  `configFile: null` and no `deploy.cronSchedule` (so `railway.json` isn't overriding it).
+  `configFile: null`.
 - **Scheduled run** (starts at 19:00 UTC with no deploy): exits 0; `db_wait` lines are info only;
   both policies report `0 row(s) cleared` and both checks `0 past the cutoff`; exactly one new pair
   of real rows (`dry_run = 0`, `property_id` NULL) sharing one run id, and only one real run for that
