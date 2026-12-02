@@ -29,10 +29,6 @@ use Throwable;
  * back), `refunded` (nothing left to give back). A transfer to another
  * reservation moves the row and is an event, not a state.
  *
- * The day a deposit was received is the ledger's: `deposit_events.occurred_at` of its `received` event
- * (Collections reads only that). `deposits.received_at` is a copy of the same moment and is never read
- * for money.
- *
  * Nothing in the application calls these methods yet: the endpoints that do
  * arrive with phase 3. Collections reads the ledger (Collected counts
  * `received`, Refunded the refund types) and the applied deposits.
