@@ -194,6 +194,24 @@ class DepositsTest extends TestCase
         $this->assertSame(['total' => 0.0, 'count' => 0], $money->outstanding());
     }
 
+    public function testADepositLargerThanTheInvoiceIsNotApplied(): void
+    {
+        $this->receive(1000.0);
+        $deposit = $this->getTableLocator()->get('Deposits')->find()->firstOrFail();
+        $invoiceId = $this->insertRow('Invoices', [
+            'property_id' => $this->propertyId, 'guest_id' => $this->guestId, 'total' => 800, 'status' => 'open',
+        ]);
+        $invoice = $this->getTableLocator()->get('Invoices')->get($invoiceId);
+        try {
+            $this->deposits->apply($this->context(), $deposit, $invoice);
+            $this->fail('an over-large deposit must not be applied');
+        } catch (RuntimeException) {
+            $this->assertSame(0, $this->events(DepositEventsTable::APPLIED));
+            $this->assertSame(DepositsTable::HELD, $this->getTableLocator()->get('Deposits')->get($deposit->id)->state);
+            $this->assertSame(1000.0, $this->deposits->refundable($deposit));
+        }
+    }
+
     public function testCancellationRefundsOneShareAndRetainsTheRest(): void
     {
         $this->receive(1000.0, null, $this->at('2026-04-01', 10));

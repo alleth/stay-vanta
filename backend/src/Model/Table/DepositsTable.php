@@ -29,6 +29,10 @@ use Throwable;
  * back), `refunded` (nothing left to give back). A transfer to another
  * reservation moves the row and is an event, not a state.
  *
+ * The day a deposit was received is the ledger's: `deposit_events.occurred_at` of its `received` event
+ * (Collections reads only that). `deposits.received_at` is a copy of the same moment and is never read
+ * for money.
+ *
  * Nothing in the application calls these methods yet: the endpoints that do
  * arrive with phase 3. Collections reads the ledger (Collected counts
  * `received`, Refunded the refund types) and the applied deposits.
@@ -183,6 +187,15 @@ class DepositsTable extends Table
                 }
                 if ($locked->guest_id !== null && (int)$lockedInvoice->guest_id !== (int)$locked->guest_id) {
                     throw new RuntimeException('That invoice belongs to another guest.');
+                }
+
+                // Never more than the invoice is worth: the excess stays held, where a Manager can refund it.
+                $room = round((float)$lockedInvoice->total - $this->appliedTo($lockedInvoice), 2);
+                if (round((float)$locked->amount, 2) > $room) {
+                    throw new RuntimeException(sprintf(
+                        'This deposit is more than the invoice still owes (%s), so it cannot be applied.',
+                        number_format(max(0.0, $room), 2),
+                    ));
                 }
 
                 $locked->set('state', self::APPLIED);

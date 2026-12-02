@@ -485,7 +485,7 @@ a `FOR UPDATE` lock on the deposit row (and the invoice, when applying); a repea
 refused and records nothing. Typed columns `amount` (signed: positive for money taken, applied,
 retained or moved; negative for money given back), `reservation_id`, `invoice_id`, `method`,
 `transaction_reference`. Snapshot: guest id and display name only, reservation id, state, amount,
-method. **Money:** `received` is Collected on the day it occurred; `refunded_on_cancel` and
+method. **Money:** `received` is Collected on the day it occurred (`occurred_at` is the one source; `deposits.received_at` is a copy and is never read for money); a deposit can't be applied for more than its invoice still owes; `refunded_on_cancel` and
 `refunded` are Refunded on the day the money went back; `applied`, `retained` and `transferred`
 move no money. Not shown in the Operations feed until phase 3 decides what it should say. Dormant:
 nothing calls `DepositsTable` until the endpoints of phase 3.
