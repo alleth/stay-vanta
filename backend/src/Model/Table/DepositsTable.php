@@ -131,7 +131,7 @@ class DepositsTable extends Table
                     'received_at' => $context->now,
                     'state' => self::HELD,
                     'applied_invoice_id' => null,
-                ]);
+                ], ['guard' => false]);
                 try {
                     $this->saveOrFail($deposit, ['atomic' => false]);
                 } catch (Throwable $e) {

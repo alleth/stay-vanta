@@ -26,12 +26,13 @@ final class DepositFiguresCheck
      * (The deposit ledger is included so a day with only a deposit is listed.)
      */
     private const DATED = [
-        ['invoices', 'settled_at'],
-        ['food_orders', 'created'],
-        ['invoice_events', 'occurred_at'],
-        ['food_order_events', 'occurred_at'],
-        ['invoice_lines', 'created'],
-        ['deposit_events', 'occurred_at'],
+        ['invoices', 'settled_at', 'property_id = ?'],
+        ['food_orders', 'created', 'property_id = ?'],
+        ['invoice_events', 'occurred_at', 'property_id = ?'],
+        ['food_order_events', 'occurred_at', 'property_id = ?'],
+        // Lines carry no property: through their invoice.
+        ['invoice_lines', 'created', 'invoice_id IN (SELECT id FROM invoices WHERE property_id = ?)'],
+        ['deposit_events', 'occurred_at', 'property_id = ?'],
     ];
 
     /**
@@ -135,9 +136,9 @@ final class DepositFiguresCheck
         $connection = ConnectionManager::get('default');
         $min = null;
         $max = null;
-        foreach (self::DATED as [$table, $column]) {
+        foreach (self::DATED as [$table, $column, $scope]) {
             $row = $connection->execute(
-                "SELECT MIN($column) AS lo, MAX($column) AS hi FROM $table WHERE property_id = ?",
+                "SELECT MIN($column) AS lo, MAX($column) AS hi FROM $table WHERE $scope",
                 [$this->propertyId],
             )->fetch('assoc');
             if (!$row || $row['lo'] === null) {
