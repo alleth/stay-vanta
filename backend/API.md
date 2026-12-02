@@ -114,6 +114,11 @@ Reading it:
   one day (Revenue → Collections). Also returns `outstanding` `{total, count}`:
   what's on the property's **open** invoices right now (Mark-paid room charges, charged food…) —
   not collected until settled, and not tied to the window.
+  **Deposits (Reservation Types phase 2, dormant):** `collected` and `refunded` also carry
+  `deposits` `{total, count}` (deposits received; deposit refunds), included in their `total`. No
+  endpoint records a deposit yet (phase 3), so it reads `0` and every figure above is unchanged;
+  `outstanding` is open invoices less deposits applied to them. `bin/cake deposit_figures
+  [--property N]` compares every past day's figures with the calculation before deposits (read-only).
 - All report dates/weeks/months are the **hotel's** (`App.businessTimezone`, default
   Asia/Manila), not UTC — see `App\Model\BusinessTime`.
 - `GET /api/finance/seasonality[?year=YYYY]` (**Manager only**, own property) — seasonality per

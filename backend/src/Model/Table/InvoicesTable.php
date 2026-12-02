@@ -250,7 +250,9 @@ class InvoicesTable extends Table
      * less every refund recorded against it. For an invoice from before 7c
      * with a downpayment refund line, `total` is already net of that line and
      * the line was cash in and out alike, so this is `total` less the refund
-     * events in both cases. Zero for an open invoice.
+     * events in both cases. Deposits applied to the invoice were cash in when
+     * they were received, so they aren't part of what settling brought in.
+     * Zero for an open invoice.
      */
     public function refundable(Invoice $invoice): float
     {
@@ -263,7 +265,9 @@ class InvoicesTable extends Table
         ]);
         $row = $query->select(['s' => $query->func()->sum('amount')])->disableHydration()->first();
 
-        return max(0.0, round((float)$invoice->total + (float)($row['s'] ?? 0), 2));
+        $paidAtSettlement = (float)$invoice->total - $this->deposits()->appliedTo($invoice);
+
+        return max(0.0, round($paidAtSettlement + (float)($row['s'] ?? 0), 2));
     }
 
     /**
@@ -371,7 +375,8 @@ class InvoicesTable extends Table
                 $this->events()->record($context, InvoiceEventsTable::SETTLED, $locked, [
                     'changes' => ['status' => ['open', 'settled']],
                     'columns' => [
-                        'amount' => $locked->total,
+                        // The balance paid now: the total less deposits already applied (all of it when none).
+                        'amount' => round((float)$locked->total - $this->deposits()->appliedTo($locked), 2),
                         'total_after' => $locked->total,
                         'invoice_number' => $locked->invoice_number,
                         'or_number' => $locked->or_number,
@@ -459,6 +464,17 @@ class InvoicesTable extends Table
         $total = round((float)($sum['s'] ?? 0), 2);
         $invoice->set('total', $floorAtZero ? max(0, $total) : $total);
         $this->saveOrFail($invoice);
+    }
+
+    /**
+     * Deposits (Reservation Types phase 2), for what's been applied to an invoice.
+     */
+    private function deposits(): DepositsTable
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = TableRegistry::getTableLocator()->get('Deposits');
+
+        return $deposits;
     }
 
     /**

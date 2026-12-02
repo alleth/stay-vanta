@@ -27,5 +27,7 @@ final class EventLedgers
         'PlatformSettingEvents' => 'platform_setting',
         // Role definitions: presets and their permissions (final review G7).
         'RoleEvents' => 'role',
+        // Deposits taken against reservations (Reservation Types phase 2).
+        'DepositEvents' => 'deposit',
     ];
 }

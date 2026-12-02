@@ -475,6 +475,30 @@ if the role changed since (E3b-D2). A permission-set change is one `permission_g
 verifies custom roles' history against their grants. Custom roles are given to people only from
 Phase 3c.
 
+### deposit_events (`DepositEvents`)
+
+Deposits taken against reservations (Reservation Types phase 2, approved 2026-12-02). Subject
+`deposit_id` (a `deposits` row: one per payment, never deleted; state `held`, `applied`, `retained`
+or `refunded`). A deposit is a payment record, not an invoice line: the guest's invoice keeps its
+full total and an applied deposit comes off the balance due. Written only by `DepositsTable`, under
+a `FOR UPDATE` lock on the deposit row (and the invoice, when applying); a repeat of any action is
+refused and records nothing. Typed columns `amount` (signed: positive for money taken, applied,
+retained or moved; negative for money given back), `reservation_id`, `invoice_id`, `method`,
+`transaction_reference`. Snapshot: guest id and display name only, reservation id, state, amount,
+method. **Money:** `received` is Collected on the day it occurred; `refunded_on_cancel` and
+`refunded` are Refunded on the day the money went back; `applied`, `retained` and `transferred`
+move no money. Not shown in the Operations feed until phase 3 decides what it should say. Dormant:
+nothing calls `DepositsTable` until the endpoints of phase 3.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `received` | | | A deposit is taken (amount, method, optional transaction reference, duplicate request key) |
+| `applied` | | | A held deposit is put against the guest's open invoice when the room charge posts |
+| `refunded_on_cancel` | | | The share of a held deposit given back when the reservation is cancelled |
+| `retained` | | | The share kept after a cancellation |
+| `transferred` | | | A held deposit moves to another reservation of the property (Rebook) |
+| `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
+
 ## Retention (final review G5)
 
 Approved 2026-10-09 as P1–P6. `App\Privacy\RetentionRoutine` (`bin/cake retention [--dry-run]
