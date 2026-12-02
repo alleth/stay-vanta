@@ -1,29 +1,39 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { describeError } from '../utils/apiError'
+import { notify } from '../utils/notify'
 
 /**
- * Form-submit helper shared by the modal forms. Wraps an async action with
+ * The shared action hook (UI-016 stage A). Wraps an async action with
  * busy/error state and extracts a readable message from CakePHP's validation
  * error shape ({ errors: { field: { rule: message } } }) or a plain message.
  *
- * `busy` goes back to false when the action ends, success or failure. A modal
- * that stays mounted while hidden (ReasonModal, the CSV export) is reused, so
- * leaving it busy after a success opened it stuck the next time: spinner on
- * Confirm, Back disabled, Escape and ✕ ignored (UI-016 bug B1).
+ * - A second call while one runs is ignored at once (a ref, not only a
+ *   disabled button), so a double click or a second Enter does nothing.
+ * - `busy` goes back to false when the action ends, success or failure. A
+ *   modal that stays mounted while hidden (ReasonModal, the CSV export) is
+ *   reused, so leaving it busy after a success opened it stuck the next time
+ *   (bug B1).
+ * - `notice(result)`, when given, builds the success notice from what `fn`
+ *   returned (wording: utils/notices.js) and shows it once `fn` succeeds.
  */
-export function useSubmit(fn) {
+export function useSubmit(fn, { notice } = {}) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
+  const running = useRef(false)
 
   async function run(e) {
     e?.preventDefault()
+    if (running.current) return
+    running.current = true
     setBusy(true)
     setErr(null)
     try {
-      await fn()
+      const result = await fn()
+      if (notice) notify(notice(result))
     } catch (ex) {
       setErr(extractError(ex))
     } finally {
+      running.current = false
       setBusy(false)
     }
   }

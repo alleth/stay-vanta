@@ -20,6 +20,8 @@ import {
   listExtraCharges,
 } from '../api/frontdesk'
 import { describeError } from '../utils/apiError'
+import { useSubmit } from '../hooks/useSubmit'
+import { NOTICES } from '../utils/notices'
 import { actorLabel } from '../utils/actors'
 import ReasonModal from '../components/ReasonModal'
 import RefundMethodSelect from '../components/RefundMethodSelect'
@@ -1019,29 +1021,23 @@ export default function FrontDesk() {
 // collected against the original quote (cancel and rebook instead).
 // Add Booking ID: records the channel's ID on an online booking saved without
 // one. No reason is asked: it fills a blank, and the history records who and when.
+// The first screen on the UI-016 action kit: the shared hook ignores a second
+// click, the dialog can't be closed mid-request, the button says what it's
+// doing, and a notice confirms what changed once it closes.
 function BookingIdModal({ reservation, sourceName, onHide, onSaved }) {
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState(null)
   const valid = isRealBookingId(value)
 
-  async function save(e) {
-    e.preventDefault()
-    if (!valid) return
-    setBusy(true)
-    setErr(null)
-    try {
-      await addBookingReference(reservation.id, value.trim())
-      await onSaved()
-    } catch (ex) {
-      setErr(describeError(ex, 'Could not add the Booking ID.'))
-      setBusy(false)
-    }
-  }
+  const { run, busy, err } = useSubmit(async () => {
+    if (!valid) return null
+    const saved = await addBookingReference(reservation.id, value.trim())
+    await onSaved()
+    return saved
+  }, { notice: (saved) => saved && NOTICES.bookingIdAdded(saved, reservation) })
 
   return (
-    <Modal show onHide={onHide} centered>
-      <Form onSubmit={save}>
+    <Modal show onHide={onHide} centered locked={busy}>
+      <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>Add Booking ID</Modal.Title></Modal.Header>
         <Modal.Body>
           {err && <Alert variant="danger">{err}</Alert>}
@@ -1061,8 +1057,8 @@ function BookingIdModal({ reservation, sourceName, onHide, onSaved }) {
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" onClick={onHide} disabled={busy}>Cancel</Button>
-          <Button type="submit" disabled={busy || !valid}>
-            {busy ? <Spinner size="sm" /> : 'Save Booking ID'}
+          <Button type="submit" busy={busy} busyText="Saving…" disabled={!valid}>
+            Save Booking ID
           </Button>
         </Modal.Footer>
       </Form>

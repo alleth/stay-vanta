@@ -38,24 +38,37 @@ const BUTTON_VARIANTS = {
   link: 'border-transparent bg-transparent text-ink hover:underline',
 }
 
+// `busy` is the "working" state of an action (UI-016): the button is disabled
+// and shows a spinner and `busyText` ("Saving…") in place of its label. Both
+// texts share one grid cell, so the button keeps its width and the dialog
+// doesn't jump.
 export function Button({
-  variant = 'primary', size, as: Comp = 'button', type, disabled,
+  variant = 'primary', size, as: Comp = 'button', type, disabled, busy = false, busyText,
   className = '', children, ...rest
 }) {
+  const off = disabled || busy
   return (
     <Comp
       type={Comp === 'button' ? type ?? 'button' : type}
-      disabled={disabled}
+      disabled={off}
+      aria-busy={busy || undefined}
       className={cx(
         'inline-flex items-center justify-center gap-1.5 border font-medium transition-colors',
         size === 'sm' ? 'rounded-md px-2.5 py-1 text-sm' : 'rounded-lg px-3.5 py-2 text-sm',
         BUTTON_VARIANTS[variant] ?? BUTTON_VARIANTS.primary,
-        disabled && 'pointer-events-none opacity-60',
+        off && 'pointer-events-none opacity-60',
         className,
       )}
       {...rest}
     >
-      {children}
+      {busy ? (
+        <span className="inline-grid items-center justify-items-center">
+          <span className="invisible col-start-1 row-start-1">{children}</span>
+          <span className="col-start-1 row-start-1 inline-flex items-center gap-1.5">
+            <Spinner size="sm" />{busyText}
+          </span>
+        </span>
+      ) : children}
     </Comp>
   )
 }
@@ -161,11 +174,22 @@ const ModalCtx = createContext({ onHide: undefined, scrollable: false })
 // the screen. A <form> directly inside the dialog is laid out as a column
 // too, so the usual <Form><Modal.Header/><Modal.Body/><Modal.Footer/></Form>
 // works as is.
-export function Modal({ show = true, onHide, size, scrollable = false, children }) {
-  const ctx = useMemo(() => ({ onHide, scrollable }), [onHide, scrollable])
+// `locked` (UI-016): a request is running, so Escape, ✕ and a click outside
+// are ignored and the dialog says so instead of closing under the request.
+export function Modal({ show = true, onHide, size, scrollable = false, locked = false, children }) {
+  const [nudged, setNudged] = useState(false)
+  const dismiss = useMemo(() => {
+    if (!locked) return onHide
+    return () => setNudged(true)
+  }, [locked, onHide])
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!locked) setNudged(false)
+  }, [locked])
+  const ctx = useMemo(() => ({ onHide: dismiss, scrollable, locked }), [dismiss, scrollable, locked])
   useEffect(() => {
     if (!show) return undefined
-    const onKey = (e) => { if (e.key === 'Escape') onHide?.() }
+    const onKey = (e) => { if (e.key === 'Escape') dismiss?.() }
     document.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -173,7 +197,7 @@ export function Modal({ show = true, onHide, size, scrollable = false, children 
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
     }
-  }, [show, onHide])
+  }, [show, dismiss])
 
   if (!show) return null
   const width = size === 'xl' ? 'max-w-5xl' : size === 'lg' ? 'max-w-3xl' : 'max-w-lg'
@@ -183,7 +207,7 @@ export function Modal({ show = true, onHide, size, scrollable = false, children 
       <div className={cx('fixed inset-0 z-50 bg-black/40', scrollable ? 'overflow-hidden' : 'overflow-y-auto')}>
         <div
           className={cx('flex items-center justify-center p-4', scrollable ? 'h-full' : 'min-h-full')}
-          onMouseDown={(e) => { if (e.target === e.currentTarget) onHide?.() }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) dismiss?.() }}
         >
           <div className={cx(
             'w-full rounded-xl bg-surface shadow-xl',
@@ -192,6 +216,11 @@ export function Modal({ show = true, onHide, size, scrollable = false, children 
           )}>
             {children}
           </div>
+          {nudged && locked && (
+            <p role="status" className="fixed inset-x-0 bottom-6 text-center text-sm font-medium text-white">
+              Working… please wait.
+            </p>
+          )}
         </div>
       </div>
     </ModalCtx.Provider>
@@ -199,7 +228,7 @@ export function Modal({ show = true, onHide, size, scrollable = false, children 
 }
 
 function ModalHeader({ closeButton, className = '', children }) {
-  const { onHide, scrollable } = useContext(ModalCtx)
+  const { onHide, scrollable, locked } = useContext(ModalCtx)
   return (
     <div className={cx(
       'flex items-center justify-between gap-3',
@@ -214,7 +243,11 @@ function ModalHeader({ closeButton, className = '', children }) {
           type="button"
           aria-label="Close"
           onClick={onHide}
-          className="-mr-1 rounded-md px-2 py-0.5 text-xl leading-none text-muted hover:bg-subtle hover:text-body"
+          aria-disabled={locked || undefined}
+          className={cx(
+            '-mr-1 rounded-md px-2 py-0.5 text-xl leading-none text-muted hover:bg-subtle hover:text-body',
+            locked && 'cursor-not-allowed opacity-50',
+          )}
         >
           ×
         </button>
