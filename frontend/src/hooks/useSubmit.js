@@ -27,14 +27,21 @@ export function useSubmit(fn, { notice } = {}) {
     running.current = true
     setBusy(true)
     setErr(null)
+    let result
+    let ok = false
     try {
-      const result = await fn()
-      if (notice) notify(notice(result))
+      result = await fn()
+      ok = true
     } catch (ex) {
       setErr(extractError(ex))
     } finally {
       running.current = false
       setBusy(false)
+    }
+    // Outside the action's try: a notice that can't be built must never show
+    // an error for a change that was saved.
+    if (ok && notice) {
+      try { notify(notice(result)) } catch { /* the change is saved; no notice */ }
     }
   }
 

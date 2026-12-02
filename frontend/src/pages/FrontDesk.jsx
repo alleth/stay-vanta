@@ -1031,7 +1031,9 @@ function BookingIdModal({ reservation, sourceName, onHide, onSaved }) {
   const { run, busy, err } = useSubmit(async () => {
     if (!valid) return null
     const saved = await addBookingReference(reservation.id, value.trim())
-    await onSaved()
+    // The Booking ID is saved: a failed close or list refresh must not read
+    // as a failed save (the list refreshes itself on the next load).
+    try { await onSaved() } catch { /* saved; nothing to undo */ }
     return saved
   }, { notice: (saved) => saved && NOTICES.bookingIdAdded(saved, reservation) })
 

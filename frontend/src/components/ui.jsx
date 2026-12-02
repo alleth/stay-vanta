@@ -217,8 +217,10 @@ export function Modal({ show = true, onHide, size, scrollable = false, locked = 
             {children}
           </div>
           {nudged && locked && (
-            <p role="status" className="fixed inset-x-0 bottom-6 text-center text-sm font-medium text-white">
-              Working… please wait.
+            <p role="status" className="fixed inset-x-0 bottom-6 flex justify-center">
+              <span className="rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-on-ink shadow-lg">
+                Working… please wait.
+              </span>
             </p>
           )}
         </div>
