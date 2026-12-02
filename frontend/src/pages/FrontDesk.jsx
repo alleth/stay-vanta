@@ -1032,10 +1032,13 @@ function BookingIdModal({ reservation, sourceName, onHide, onSaved }) {
     if (!valid) return null
     const saved = await addBookingReference(reservation.id, value.trim())
     // The Booking ID is saved: a failed close or list refresh must not read
-    // as a failed save (the list refreshes itself on the next load).
-    try { await onSaved() } catch { /* saved; nothing to undo */ }
-    return saved
-  }, { notice: (saved) => saved && NOTICES.bookingIdAdded(saved, reservation) })
+    // as a failed save, so the notice says the list is out of date instead.
+    let listStale = false
+    try { await onSaved() } catch { listStale = true }
+    return { saved, listStale }
+  }, {
+    notice: (r) => r && NOTICES.bookingIdAdded(r.saved, reservation, r.listStale),
+  })
 
   return (
     <Modal show onHide={onHide} centered locked={busy}>

@@ -41,7 +41,9 @@ export function useSubmit(fn, { notice } = {}) {
     // Outside the action's try: a notice that can't be built must never show
     // an error for a change that was saved.
     if (ok && notice) {
-      try { notify(notice(result)) } catch { /* the change is saved; no notice */ }
+      let built
+      try { built = notice(result) } catch { built = { kind: 'success', text: 'Saved.' } }
+      notify(built)
     }
   }
 
