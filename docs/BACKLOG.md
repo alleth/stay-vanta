@@ -3,6 +3,31 @@
 Agreed follow-up work that isn't on the current build order. Each item says when it becomes
 ready, so it isn't started too early.
 
+## Priority order (approved 2026-12-02)
+
+The order work is picked up, so nothing half-built is left and blockers come before what they
+unlock. Every feature still goes through the design review in `CLAUDE.md` before code.
+
+1. **Close open work** (done for StayVanta: B1 fix, landing wording and the Railway config move are
+   merged; the dashboard check is done; promotion to production follows testing on staging).
+2. **Reservation Types phases 2-5**, starting with the deposit foundation (in progress). Approved,
+   designed, phase 1 accepted; advance bookings are what a property uses most.
+3. **UI-016 action feedback**, stage A kit (in progress), then reproducing bugs B2 and B3. They may
+   double-record POS sales and stock.
+4. **Time keeping (Staff → Time):** design review first, no code (waiting for a decision).
+5. **Rooms: housekeeping and maintenance** (next). Larger; needs screen design; check-out creates
+   cleaning tasks.
+6. **Starter roles and a Property Owner role** (next), which unlocks Void & Reissue and approvals.
+7. **Back office, in map order:** Purchasing, stock counts, Expenses, Cash shifts (waiting; each
+   needs a design review and separation of duties).
+8. **Multi-property switcher / Portfolio** (UI-011; waiting until a customer needs it).
+9. **Small items in parallel when a developer is free:** Front Desk reservations export button, the
+   remaining UI items (003, 005, 007-014), phpcs cleanup, `existsIn` rules (next).
+10. **Last, only on an explicit go:** Phase 3d-3 (irreversible), the `CLAUDE.md` cleanup, Privacy
+    Policy publication (waiting for its remaining values).
+
+Not scheduled: anything that conflicts with `CLAUDE.md`'s freeze or approval rules.
+
 ## Content review after the terminology settles
 
 **Ready when:** the naming release (build step 3) is in production and its terms have been in use
@@ -122,14 +147,17 @@ Carry these into steps 6–10:
 ## Move both Railway services off Config as Code
 
 **Decided 2026-12-02:** dashboard settings (`DEPLOYMENT.md` §2, "Service settings").
-`backend/railway.json` is removed on branch `agent/oscar/railway-config`; not merged until the
-dashboard is set.
+`backend/railway.json` is removed (PR #15). The CareerPass part of this move is a separate
+project and stays open.
 
 **Cutoff:** this entry first recorded 2026-12-01. Railway's documentation read on 2026-12-02 says
 existing `railway.json` / `railway.toml` files are read until **2027-01-01**
 (https://docs.railway.com/infrastructure-as-code).
 
-- [ ] Staging: dashboard set for `stay-vanta` and `retention`, config-file path cleared.
+- [x] Dashboard set for `stay-vanta` and `retention`, in staging and production, config-file path empty
+  (checked 2026-12-03: every setting matches `DEPLOYMENT.md` §2; `stay-vanta` Serverless is on in
+  staging by choice, off in production).
+- [x] `backend/railway.json` removed (PR #15).
 - [ ] Merged; staging deployments checked (Dockerfile build, restart policy, retention schedule).
 - [ ] Production: dashboard set, then promoted and checked the same way.
 - [ ] First scheduled `retention` run after the change checked in each environment.

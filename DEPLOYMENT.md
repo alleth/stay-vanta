@@ -43,7 +43,7 @@ Railway is changed here too.
 | Deploy → healthcheck path | empty | empty | empty | empty |
 | Deploy → Restart Policy | On Failure, 10 retries | On Failure, 10 retries | **Never** | **Never** |
 | Deploy → Cron Schedule | empty | empty | `0 19 * * *` | `0 19 * * *` |
-| Deploy → Serverless | off (2026-10-18) | leave as it is; note the value | leave as it is | leave as it is |
+| Deploy → Serverless | **on** (a cost choice, 2026-12-03) | **off** | leave as it is | **off** |
 | Variables | table below | table below | §6 | §6 |
 
 Each `MySQL` service never used the config file; this change touches none of its settings
