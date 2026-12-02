@@ -152,6 +152,14 @@ size="sm" />` inside it), and render `err` in an `Alert variant="danger"`. It al
 readable message from CakePHP's `{ errors: { field: { rule: message } } }` validation-error shape,
 so don't re-implement that parsing.
 
+Every action that calls the API uses the shared hook and confirms success with a notice (UI-016):
+pass `{ notice: (result) => NOTICES.something(result, row) }` as `useSubmit`'s second argument (wording in
+`utils/notices.js`, one entry per action, built from the API's response, never from what was typed),
+put `busy`/`busyText="Saving…"` on the submit `Button` instead of a bare spinner, and give the dialog's
+`Modal` `locked={busy}` so Escape, ✕ and a click outside can't close it mid-request. No screen builds
+its own success message; `<Notices>` in `Layout` shows it. Screens not yet moved onto this (stage B) keep
+their current pattern until they are.
+
 Name who did something with `actorLabel` / `byActor` / `actorWithRole` from
 `frontend/src/utils/actors.js` ("Before recording began" for imported history, "Unknown user"
 when a recorded person can't be found) — never write a local fallback like `actor ?? 'Unknown'`.

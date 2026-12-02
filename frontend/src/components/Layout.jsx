@@ -4,6 +4,7 @@ import { Button, Badge, Dropdown, Modal } from './ui'
 import AccessHistory from './AccessHistory'
 import SupportBanner from './SupportBanner'
 import SubscriptionBanner from './SubscriptionBanner'
+import Notices from './Notices'
 import { mySignIns } from '../api/account'
 import BrandMark from './BrandMark'
 import ThemeToggle from './ThemeToggle'
@@ -114,6 +115,8 @@ export default function Layout() {
         )}
         <Outlet />
       </main>
+
+      <Notices />
 
       <footer className="py-4 text-center text-sm text-muted">
         <span className="mr-2">&copy; {new Date().getFullYear()} StayVanta</span>
