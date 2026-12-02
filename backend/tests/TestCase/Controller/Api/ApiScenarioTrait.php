@@ -78,7 +78,7 @@ trait ApiScenarioTrait
     private const PROPERTY_SCOPED_TABLES = [
         'FoodOrders', 'Invoices', 'Reservations', 'Guests', 'FoodMenuItems',
         'InventoryItems', 'InventoryCategories', 'ReceiptSeries', 'ExtraCharges', 'PromoRates',
-        'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions',
+        'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions', 'Deposits',
     ];
 
     /**
@@ -87,7 +87,7 @@ trait ApiScenarioTrait
      */
     private const LEDGER_TABLES = [
         'activity_index', 'food_order_events', 'stock_movements', 'invoice_events', 'reservation_events', 'config_changes',
-        'access_events', 'guest_events', 'room_events',
+        'access_events', 'guest_events', 'room_events', 'deposit_events',
     ];
 
     protected function createProperty(string $name): int
