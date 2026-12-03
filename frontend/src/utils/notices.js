@@ -29,7 +29,10 @@ export const NOTICES = {
   }),
 
   // POS → New order: `order` is the sale the API returned.
-  orderPlaced: (order) => ({
+  orderPlaced: (order) => (order?.repeat ? {
+    kind: 'info',
+    text: 'This order was already recorded; nothing was added again. Check the sales list: changes made after the first try were not saved.',
+  } : {
     kind: 'success',
     text: ['Sale recorded', [
       order?.total != null ? formatMoney(order.total) : null,
@@ -39,7 +42,10 @@ export const NOTICES = {
 
   // Inventory → a stock movement: `saved` is {movement, item} from the API,
   // `action` the button's own label ("Restock", "Issue", …).
-  stockMoved: (saved, row, action) => ({
+  stockMoved: (saved, row, action) => (saved?.repeat ? {
+    kind: 'info',
+    text: `Stock movement already recorded (${action}): ${row.name}. Nothing moved again; changes made after the first try were not saved.`,
+  } : {
     kind: 'success',
     text: `Stock movement recorded (${action}): ${saved?.item?.name ?? row.name}`
       + (saved?.item?.quantity != null

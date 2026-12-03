@@ -7,6 +7,7 @@ import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
 import { NOTICES } from '../utils/notices'
+import { newRequestKey, sendOnce } from '../utils/requestKeys'
 import { SkeletonTable, SkeletonTableRows } from '../components/Skeleton'
 import {
   listCategories, createCategory, deleteCategory,
@@ -687,6 +688,7 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
   const { item, action } = target
   const reusable = trackingOf(item) === 'reusable'
   const a = (reusable ? REUSABLE_ACTIONS : CONSUMABLE_ACTIONS)[action]
+  const [requestKey] = useState(newRequestKey) // one dialog, one movement
   const [quantity, setQuantity] = useState(1)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
@@ -696,8 +698,9 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
   // Adding stock (restock / acquire) can carry details of what exactly came in.
   const isAddingStock = action === 'in' || action === 'acquire'
   const { run, busy, err } = useSubmit(async () => {
-    const saved = await recordMovement(
+    const saved = await sendOnce(() => recordMovement(
       {
+        request_key: requestKey,
         inventory_item_id: item.id,
         direction: a.direction,
         quantity: Number(quantity),
@@ -706,7 +709,7 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
         note: note.trim() || undefined,
       },
       propertyId,
-    )
+    ))
     onSaved()
     return saved
   }, { notice: (saved) => NOTICES.stockMoved(saved, item, a.label) })

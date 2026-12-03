@@ -8,6 +8,7 @@ import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
 import { NOTICES } from '../utils/notices'
+import { newRequestKey, sendOnce } from '../utils/requestKeys'
 import { formatMoney } from '../utils/format'
 import {
   listMenu, createMenuItem, updateMenuItem, deleteMenuItem,
@@ -510,6 +511,7 @@ let cartLineKeySeq = 0
 const newCartLineKey = () => `cl-${++cartLineKeySeq}`
 
 function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved }) {
+  const [requestKey] = useState(newRequestKey) // one dialog, one order
   // Cart lines, not a flat { menuId: qty } map: an item with option groups can
   // be added more than once (e.g. two Breakfast Combos, one with Coffee and
   // one with Juice) — each becomes its own line with its own qty + picks.
@@ -682,7 +684,8 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
       }))
     }
     if (guestId) payload.guest_id = Number(guestId)
-    const order = await createOrder(payload, propertyId)
+    payload.request_key = requestKey
+    const order = await sendOnce(() => createOrder(payload, propertyId))
     onSaved()
     return order
   }, { notice: NOTICES.orderPlaced })
