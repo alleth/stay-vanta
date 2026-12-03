@@ -216,6 +216,28 @@ trait ApiScenarioTrait
         return (int)$entity->id;
     }
 
+    /**
+     * Give a reservation the automatic 50% downpayment bookings took before
+     * Reservation Types phase 3, which must keep cancelling correctly.
+     */
+    protected function legacyDownpayment(int $reservationId, float $amount = 1000.0): int
+    {
+        $reservations = $this->getTableLocator()->get('Reservations');
+        $reservation = $reservations->get($reservationId);
+        $reservations->updateAll(['downpayment' => $amount], ['id' => $reservationId]);
+
+        return (int)$this->getTableLocator()->get('Invoices')->settledInvoiceWith(
+            EventContext::system((int)$reservation->property_id, 'test-fixture'),
+            (int)$reservation->property_id,
+            (int)$reservation->guest_id,
+            $reservationId,
+            'Downpayment (50%)',
+            $amount,
+            'downpayment',
+            $reservationId,
+        )->id;
+    }
+
     protected function cleanupScenario(): void
     {
         $locator = $this->getTableLocator();

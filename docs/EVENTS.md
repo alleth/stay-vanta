@@ -485,10 +485,14 @@ a `FOR UPDATE` lock on the deposit row (and the invoice, when applying); a repea
 refused and records nothing. Typed columns `amount` (signed: positive for money taken, applied,
 retained or moved; negative for money given back), `reservation_id`, `invoice_id`, `method`,
 `transaction_reference`. Snapshot: guest id and display name only, reservation id, state, amount,
-method. **Money:** `received` is Collected on the day it occurred; a deposit can't be applied for more than its invoice still owes; `refunded_on_cancel` and
-`refunded` are Refunded on the day the money went back; `applied`, `retained` and `transferred`
-move no money. Not shown in the Operations feed until phase 3 decides what it should say. Dormant:
-nothing calls `DepositsTable` until the endpoints of phase 3.
+method. **Money:** a deposit is Collected on the day of its `deposits.received_at` (today always the
+recording time); a deposit can't be applied for more than its invoice still owes;
+`refunded_on_cancel` and `refunded` are Refunded on the day the money went back; `applied`,
+`retained` and `transferred` move no money. A Manager refund carries a request key, taken once per
+property. A `received` event's `changes` copy the policy in force (default rate for the type, the
+retention rate). `received`, `refunded_on_cancel`, `retained` and `refunded` show in the Operations
+feed. Cancelling a reservation releases an applied deposit from its open invoice and settles it
+(90% back, 10% kept) in the same transaction.
 
 | Event type | Requires reason | Reason grace | Recorded when |
 |---|---|---|---|

@@ -165,28 +165,19 @@ class InvoiceLedgerApiTest extends TestCase
         $this->assertSame(['opened', 'line_added', 'settled'], $this->types($invoiceId));
     }
 
-    public function testADownpaymentIsSettledOnCreationAndItsRefundIsCashOut(): void
+    public function testAnEarlierDownpaymentIsSettledOnCreationAndItsRefundIsCashOut(): void
     {
-        // An advance (online) booking for a guest on file collects a 50% downpayment.
+        // A booking from before phase 3, with its automatic 50% downpayment.
         $this->insertRow('BookingSources', ['property_id' => $this->propertyId, 'name' => 'Agoda', 'code' => 'agoda']);
         $this->callAs($this->deskToken, 'POST', '/api/reservations', [
             'room_id' => $this->roomId, 'guest_id' => $this->guestId, 'source' => 'agoda', 'booking_reference' => 'AG-1',
             'check_in' => $this->day(5), 'check_out' => $this->day(7), 'total_guests' => 1,
         ]);
         $this->assertResponseCode(201, (string)$this->_response->getBody());
-        $bookId = $this->_response->getHeaderLine('X-Request-Id');
         $reservation = $this->responseJson()['reservation'];
         $this->assertSame('booked', $reservation['status']);
-        $downpaymentInvoice = $this->getTableLocator()->get('Invoices')->invoiceForLine('downpayment', (int)$reservation['id']);
-        $this->assertNotNull($downpaymentInvoice, 'an advance booking collects a downpayment');
-        $invoiceId = (int)$downpaymentInvoice->id;
+        $invoiceId = $this->legacyDownpayment((int)$reservation['id']);
         $this->assertSame(['opened', 'line_added', 'settled_on_creation'], $this->types($invoiceId));
-        $this->assertSame(
-            [$bookId],
-            array_values(array_unique($this->getTableLocator()->get('InvoiceEvents')->find()
-                ->where(['invoice_id' => $invoiceId])->all()->extract('correlation_id')->toList())),
-            'the booking and its downpayment are one action',
-        );
         $before = $this->total($invoiceId);
 
         // Since step 7c the refund is cash out with its method, asked for first.

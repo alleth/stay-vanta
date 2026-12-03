@@ -6,10 +6,11 @@ namespace App\Model\Table;
 use App\Event\EventContext;
 use App\Model\Entity\Deposit;
 use App\Model\Entity\Invoice;
+use App\Model\Entity\Reservation;
+use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
 use Cake\ORM\Table;
 use Cake\ORM\TableRegistry;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -29,9 +30,10 @@ use Throwable;
  * back), `refunded` (nothing left to give back). A transfer to another
  * reservation moves the row and is an event, not a state.
  *
- * Nothing in the application calls these methods yet: the endpoints that do
- * arrive with phase 3. Collections reads the ledger (Collected counts
- * `received`, Refunded the refund types) and the applied deposits.
+ * Staff take a deposit through take(), which holds the rules (phase 3);
+ * receive() is the record itself. Collections counts a deposit on the day of
+ * `received_at`, refunds from the ledger by the day the money went back, and
+ * the applied deposits against their invoices.
  *
  * @method \App\Model\Entity\Deposit get(mixed $primaryKey, array $options = [])
  */
@@ -46,6 +48,15 @@ class DepositsTable extends Table
 
     /** How a deposit is paid, and how it is paid back: the same list as POS sales and invoice refunds. */
     public const METHODS = FoodOrdersTable::PAYMENT_METHODS;
+
+    /** Paid through a wallet: the transaction reference is required, both ways (R4). */
+    public const WALLETS = ['gcash', 'maya', 'gotyme'];
+
+    /** Suggested deposit on a Direct Booking; an Online Booking suggests none (R9). */
+    public const DEFAULT_RATE_DIRECT = 0.5;
+
+    /** Share kept when a reservation holding a deposit is cancelled. */
+    public const RETENTION_RATE = 0.1;
 
     /**
      * @param array<string, mixed> $config Table config.
@@ -62,6 +73,109 @@ class DepositsTable extends Table
     }
 
     /**
+     * Take a deposit for a reservation, with every rule, under the
+     * reservation's lock: an Online or Direct Booking that is booked or
+     * checked in, with a guest and no room charge posted yet; the property's
+     * SI and OR booklets registered; a reference for a wallet payment; never
+     * more than the quoted total, counting what it already holds. The request
+     * key is taken once.
+     *
+     * @param \App\Event\EventContext $context Who is taking it.
+     * @param \App\Model\Entity\Reservation $reservation The reservation.
+     * @param float $quotedTotal The reservation's quoted total, read in the same transaction.
+     * @throws \App\Model\Finance\DuplicateDepositException On a repeat of the same key.
+     * @throws \App\Model\Finance\DepositRefusedException When a rule refuses it.
+     */
+    public function take(
+        EventContext $context,
+        Reservation $reservation,
+        float $quotedTotal,
+        float $amount,
+        string $method,
+        ?string $reference,
+        string $key,
+    ): Deposit {
+        $amount = round($amount, 2);
+
+        return $this->getConnection()->transactional(
+            function () use ($context, $reservation, $quotedTotal, $amount, $method, $reference, $key): Deposit {
+                $locator = TableRegistry::getTableLocator();
+                /** @var \App\Model\Entity\Reservation $locked */
+                $locked = $locator->get('Reservations')->find()
+                    ->where(['Reservations.id' => $reservation->id])->epilog('FOR UPDATE')->firstOrFail();
+                $propertyId = (int)$locked->property_id;
+                if ($this->exists(['property_id' => $propertyId, 'duplicate_request_key' => $key])) {
+                    throw new DuplicateDepositException('This deposit was already recorded.');
+                }
+                if ($locked->source === BookingSourcesTable::WALK_IN) {
+                    throw new DepositRefusedException('A walk-in takes no deposit.');
+                }
+                if (!in_array($locked->status, ['booked', 'checked_in'], true)) {
+                    throw new DepositRefusedException(
+                        'A deposit can only be taken for a booked or checked-in reservation.',
+                    );
+                }
+                if (!$locked->guest_id) {
+                    throw new DepositRefusedException('Add a guest to the reservation before taking a deposit.');
+                }
+                $this->assertBooklets($propertyId);
+                $this->assertMethod($method);
+                $this->assertWalletReference($method, $reference);
+                /** @var \App\Model\Table\InvoicesTable $invoices */
+                $invoices = $locator->get('Invoices');
+                if ($invoices->invoiceForLine('reservation', (int)$locked->id) !== null) {
+                    throw new DepositRefusedException(
+                        "The room charge is already on the guest's invoice: settle the invoice instead.",
+                    );
+                }
+                $already = $this->totalOn((int)$locked->id) + (float)$locked->downpayment;
+                if (round($already + $amount, 2) > round($quotedTotal, 2)) {
+                    throw new DepositRefusedException(sprintf(
+                        'Deposits can\'t be more than the total: at most %s more can be taken.',
+                        number_format(max(0.0, $quotedTotal - $already), 2),
+                    ));
+                }
+
+                return $this->receive(
+                    $context,
+                    $propertyId,
+                    (int)$locked->id,
+                    (int)$locked->guest_id,
+                    $amount,
+                    $method,
+                    $reference,
+                    $key,
+                    ['policy' => [
+                        'default_rate' => $locked->source === BookingSourcesTable::DIRECT
+                            ? self::DEFAULT_RATE_DIRECT : 0.0,
+                        'retention_rate' => self::RETENTION_RATE,
+                    ]],
+                );
+            },
+        );
+    }
+
+    /**
+     * The deposits a reservation still holds or has applied, oldest first.
+     *
+     * @return list<\App\Model\Entity\Deposit>
+     */
+    public function openOn(int $reservationId): array
+    {
+        return $this->find()
+            ->where(['reservation_id' => $reservationId, 'state IN' => [self::HELD, self::APPLIED]])
+            ->orderBy(['id' => 'ASC'])->all()->toList();
+    }
+
+    /**
+     * What a reservation holds or has applied, in all.
+     */
+    public function totalOn(int $reservationId): float
+    {
+        return round(array_sum(array_map(fn($d) => (float)$d->amount, $this->openOn($reservationId))), 2);
+    }
+
+    /**
      * Take a deposit against a reservation: held, and recorded as received.
      *
      * @param \App\Event\EventContext $context Who is taking it, for which property.
@@ -73,7 +187,7 @@ class DepositsTable extends Table
      * @param string|null $reference The e-wallet or bank transaction reference, up to 100 characters.
      * @param string|null $key The request's duplicate-request key: the same key is taken once.
      * @throws \App\Model\Finance\DuplicateDepositException On a repeat of the same key.
-     * @throws \RuntimeException When the deposit isn't allowed.
+     * @throws \App\Model\Finance\DepositRefusedException When the deposit isn't allowed.
      */
     public function receive(
         EventContext $context,
@@ -84,35 +198,46 @@ class DepositsTable extends Table
         string $method,
         ?string $reference = null,
         ?string $key = null,
+        array $changes = [],
     ): Deposit {
         $amount = round($amount, 2);
         if ($amount <= 0) {
-            throw new RuntimeException('A deposit must be more than zero.');
+            throw new DepositRefusedException('A deposit must be more than zero.');
         }
         $this->assertMethod($method);
         $reference = $reference === null || trim($reference) === '' ? null : trim($reference);
         if ($reference !== null && mb_strlen($reference) > 100) {
-            throw new RuntimeException('A transaction reference can be at most 100 characters.');
+            throw new DepositRefusedException('A transaction reference can be at most 100 characters.');
         }
         $key = $key === null || trim($key) === '' ? null : trim($key);
         if ($key !== null && mb_strlen($key) > 64) {
-            throw new RuntimeException('A duplicate request key can be at most 64 characters.');
+            throw new DepositRefusedException('A duplicate request key can be at most 64 characters.');
         }
 
         return $this->getConnection()->transactional(
-            function () use ($context, $propertyId, $reservationId, $guestId, $amount, $method, $reference, $key): Deposit {
+            function () use (
+                $context,
+                $propertyId,
+                $reservationId,
+                $guestId,
+                $amount,
+                $method,
+                $reference,
+                $key,
+                $changes,
+            ): Deposit {
                 $locator = TableRegistry::getTableLocator();
                 if (
                     !$locator->get('Reservations')->find()->where(['id' => $reservationId, 'property_id' => $propertyId])
                         ->epilog('FOR UPDATE')->first()
                 ) {
-                    throw new RuntimeException('That reservation was not found at this property.');
+                    throw new DepositRefusedException('That reservation was not found at this property.');
                 }
                 if (
                     $guestId !== null
                     && !$locator->get('Guests')->exists(['id' => $guestId, 'property_id' => $propertyId])
                 ) {
-                    throw new RuntimeException('That guest was not found at this property.');
+                    throw new DepositRefusedException('That guest was not found at this property.');
                 }
                 if ($key !== null && $this->exists(['property_id' => $propertyId, 'duplicate_request_key' => $key])) {
                     throw new DuplicateDepositException('This deposit was already recorded.');
@@ -128,6 +253,7 @@ class DepositsTable extends Table
                     'method' => $method,
                     'transaction_reference' => $reference,
                     'duplicate_request_key' => $key,
+                    // The recording time. TODO(phase3-backdating): G1-G10, awaiting Alleth.
                     'received_at' => $context->now,
                     'state' => self::HELD,
                     'applied_invoice_id' => null,
@@ -142,6 +268,7 @@ class DepositsTable extends Table
                     throw $e;
                 }
                 $this->events()->record($context, DepositEventsTable::RECEIVED, $deposit, [
+                    'changes' => $changes ?: null,
                     'columns' => [
                         'amount' => $amount,
                         'reservation_id' => $reservationId,
@@ -160,7 +287,7 @@ class DepositsTable extends Table
      * charge posts). The invoice keeps its total; the deposit comes off the
      * balance due. No money moves.
      *
-     * @throws \RuntimeException When it isn't held, or the invoice isn't open, or belongs elsewhere.
+     * @throws \App\Model\Finance\DepositRefusedException When it isn't held, or the invoice isn't open, or belongs elsewhere.
      */
     public function apply(EventContext $context, Deposit $deposit, Invoice $invoice): Deposit
     {
@@ -173,22 +300,22 @@ class DepositsTable extends Table
                 $locked = $this->lock($deposit);
 
                 if ($locked->state !== self::HELD) {
-                    throw new RuntimeException('This deposit is not held, so it cannot be applied.');
+                    throw new DepositRefusedException('This deposit is not held, so it cannot be applied.');
                 }
                 if ($lockedInvoice->status !== 'open') {
-                    throw new RuntimeException('A deposit can only be applied to an open invoice.');
+                    throw new DepositRefusedException('A deposit can only be applied to an open invoice.');
                 }
                 if ((int)$lockedInvoice->property_id !== (int)$locked->property_id) {
-                    throw new RuntimeException('That invoice belongs to another property.');
+                    throw new DepositRefusedException('That invoice belongs to another property.');
                 }
                 if ($locked->guest_id !== null && (int)$lockedInvoice->guest_id !== (int)$locked->guest_id) {
-                    throw new RuntimeException('That invoice belongs to another guest.');
+                    throw new DepositRefusedException('That invoice belongs to another guest.');
                 }
 
                 // Never more than the invoice is worth: the excess stays held, where a Manager can refund it.
                 $room = round((float)$lockedInvoice->total - $this->appliedTo($lockedInvoice), 2);
                 if (round((float)$locked->amount, 2) > $room) {
-                    throw new RuntimeException(sprintf(
+                    throw new DepositRefusedException(sprintf(
                         'This deposit is more than the invoice still owes (%s), so it cannot be applied.',
                         number_format(max(0.0, $room), 2),
                     ));
@@ -212,12 +339,14 @@ class DepositsTable extends Table
     }
 
     /**
-     * Settle a held deposit when its reservation is cancelled: `$refund` goes
-     * back (cash out, recorded with its method) and the rest is kept
-     * (retained). A deposit can be settled this way once.
+     * Settle a deposit when its reservation is cancelled: `$refund` goes back
+     * (cash out, with its method) and the rest is kept (retained). A deposit
+     * already applied to the guest's open invoice is released from it in the
+     * same step, so the invoice owes that amount again before its room charge
+     * is reversed. A deposit can be settled this way once.
      *
      * @param float $refund Between 0 and the deposit's amount.
-     * @throws \RuntimeException When it isn't held, or the refund is out of range.
+     * @throws \App\Model\Finance\DepositRefusedException When it can't be, or the refund is out of range.
      */
     public function refundOnCancel(
         EventContext $context,
@@ -230,27 +359,52 @@ class DepositsTable extends Table
 
         return $this->getConnection()->transactional(
             function () use ($context, $deposit, $refund, $method, $reference): Deposit {
+                // Invoice before deposit, the order apply() locks in.
+                $invoiceId = $this->get($deposit->id)->applied_invoice_id;
+                $invoice = $invoiceId === null ? null : TableRegistry::getTableLocator()->get('Invoices')->find()
+                    ->where(['Invoices.id' => $invoiceId])->epilog('FOR UPDATE')->firstOrFail();
                 $locked = $this->lock($deposit);
-                if ($locked->state !== self::HELD) {
-                    throw new RuntimeException('This deposit is not held, so it cannot be settled on cancellation.');
+                if (!in_array($locked->state, [self::HELD, self::APPLIED], true)) {
+                    throw new DepositRefusedException(
+                        'This deposit is not held, so it cannot be settled on cancellation.',
+                    );
+                }
+                if ($locked->applied_invoice_id !== $invoiceId) {
+                    throw new DepositRefusedException('This deposit changed meanwhile; try again.');
+                }
+                if ($invoice !== null && $invoice->get('status') !== 'open') {
+                    throw new DepositRefusedException('This deposit is on a settled invoice.');
                 }
                 $amount = round((float)$locked->amount, 2);
                 if ($refund < 0 || $refund > $amount) {
-                    throw new RuntimeException(sprintf('The refund must be between 0 and %s.', number_format($amount, 2)));
+                    throw new DepositRefusedException(
+                        sprintf('The refund must be between 0 and %s.', number_format($amount, 2)),
+                    );
                 }
                 if ($refund > 0) {
                     $this->assertMethod($method);
+                    $this->assertWalletReference((string)$method, $reference);
                 }
                 $kept = round($amount - $refund, 2);
 
+                $before = $locked->state;
                 $locked->set('state', $kept > 0 ? self::RETAINED : self::REFUNDED);
+                $locked->set('applied_invoice_id', null);
                 $this->saveOrFail($locked, ['atomic' => false]);
+                $changes = [
+                    'state' => [$before, $locked->state],
+                    'policy' => ['rule' => 'reservation_cancellation', 'retention_rate' => self::RETENTION_RATE],
+                ];
+                if ($invoiceId !== null) {
+                    $changes['applied_invoice_id'] = [$invoiceId, null];
+                }
                 if ($refund > 0) {
                     $this->events()->record($context, DepositEventsTable::REFUNDED_ON_CANCEL, $locked, [
-                        'changes' => ['state' => [self::HELD, $locked->state]],
+                        'changes' => $changes,
                         'columns' => [
                             'amount' => -$refund,
                             'reservation_id' => $locked->reservation_id,
+                            'invoice_id' => $invoiceId,
                             'method' => $method,
                             'transaction_reference' => $this->cleanReference($reference),
                         ],
@@ -258,8 +412,12 @@ class DepositsTable extends Table
                 }
                 if ($kept > 0) {
                     $this->events()->record($context, DepositEventsTable::RETAINED, $locked, [
-                        'changes' => ['state' => [self::HELD, self::RETAINED]],
-                        'columns' => ['amount' => $kept, 'reservation_id' => $locked->reservation_id],
+                        'changes' => $changes,
+                        'columns' => [
+                            'amount' => $kept,
+                            'reservation_id' => $locked->reservation_id,
+                            'invoice_id' => $invoiceId,
+                        ],
                     ]);
                 }
 
@@ -270,10 +428,12 @@ class DepositsTable extends Table
 
     /**
      * A Manager gives money back: a retained deposit, or one recorded by
-     * mistake (held, in full). Cash out, with a reason (the context's) and a
-     * method. Never more than refundable().
+     * mistake (held, in full). Cash out, with a reason (the context's), a
+     * method and, for a wallet, its reference. Never more than refundable(),
+     * and a request key is taken once.
      *
-     * @throws \RuntimeException When it can't be refunded, or the amount is out of range.
+     * @throws \App\Model\Finance\DuplicateDepositException On a repeat of the same key.
+     * @throws \App\Model\Finance\DepositRefusedException When it can't be refunded.
      */
     public function refund(
         EventContext $context,
@@ -281,30 +441,40 @@ class DepositsTable extends Table
         float $amount,
         string $method,
         ?string $reference = null,
+        ?string $key = null,
     ): Deposit {
         $amount = round($amount, 2);
         if ($amount <= 0) {
-            throw new RuntimeException('A refund must be more than zero.');
+            throw new DepositRefusedException('A refund must be more than zero.');
         }
         $this->assertMethod($method);
+        $this->assertWalletReference($method, $reference);
 
         return $this->getConnection()->transactional(
-            function () use ($context, $deposit, $amount, $method, $reference): Deposit {
+            function () use ($context, $deposit, $amount, $method, $reference, $key): Deposit {
                 $locked = $this->lock($deposit);
+                if (
+                    $key !== null
+                    && $this->events()->exists(['property_id' => $locked->property_id, 'idempotency_key' => $key])
+                ) {
+                    throw new DuplicateDepositException('This refund was already recorded.');
+                }
                 if (!in_array($locked->state, [self::HELD, self::RETAINED], true)) {
-                    throw new RuntimeException('Only a held or retained deposit can be refunded.');
+                    throw new DepositRefusedException('Only a held or retained deposit can be refunded.');
                 }
                 $refundable = $this->refundable($locked);
                 if ($amount > $refundable) {
-                    throw new RuntimeException(sprintf('At most %s can be refunded on this deposit.', number_format($refundable, 2)));
+                    throw new DepositRefusedException(sprintf(
+                        'At most %s can be refunded on this deposit.',
+                        number_format($refundable, 2),
+                    ));
                 }
                 if ($locked->state === self::HELD && $amount !== $refundable) {
-                    throw new RuntimeException('A held deposit is refunded in full.');
+                    throw new DepositRefusedException('A held deposit is refunded in full.');
                 }
 
                 $before = $locked->state;
-                $left = round($refundable - $amount, 2);
-                if ($left <= 0) {
+                if (round($refundable - $amount, 2) <= 0) {
                     $locked->set('state', self::REFUNDED);
                     $this->saveOrFail($locked, ['atomic' => false]);
                 }
@@ -315,6 +485,7 @@ class DepositsTable extends Table
                         'reservation_id' => $locked->reservation_id,
                         'method' => $method,
                         'transaction_reference' => $this->cleanReference($reference),
+                        'idempotency_key' => $key,
                     ],
                 ]);
 
@@ -327,7 +498,7 @@ class DepositsTable extends Table
      * Move a held deposit to another reservation of the property (Rebook).
      * The same row and the same money: no refund event, nothing retained.
      *
-     * @throws \RuntimeException When it isn't held, or the target isn't another reservation of this property.
+     * @throws \App\Model\Finance\DepositRefusedException When it isn't held, or the target isn't another reservation of this property.
      */
     public function transfer(EventContext $context, Deposit $deposit, int $toReservationId): Deposit
     {
@@ -335,17 +506,17 @@ class DepositsTable extends Table
             function () use ($context, $deposit, $toReservationId): Deposit {
                 $locked = $this->lock($deposit);
                 if ($locked->state !== self::HELD) {
-                    throw new RuntimeException('This deposit is not held, so it cannot be transferred.');
+                    throw new DepositRefusedException('This deposit is not held, so it cannot be transferred.');
                 }
                 if ((int)$locked->reservation_id === $toReservationId) {
-                    throw new RuntimeException('The deposit is already on that reservation.');
+                    throw new DepositRefusedException('The deposit is already on that reservation.');
                 }
                 if (
                     !TableRegistry::getTableLocator()->get('Reservations')->find()
                         ->where(['id' => $toReservationId, 'property_id' => $locked->property_id])
                         ->epilog('FOR UPDATE')->first()
                 ) {
-                    throw new RuntimeException('That reservation was not found at this property.');
+                    throw new DepositRefusedException('That reservation was not found at this property.');
                 }
 
                 $from = (int)$locked->reservation_id;
@@ -412,27 +583,62 @@ class DepositsTable extends Table
     }
 
     /**
+     * A property takes deposits only once its Sales Invoice and Official
+     * Receipt booklets are registered and have numbers left (R5).
+     *
+     * @throws \App\Model\Finance\DepositRefusedException When one is missing.
+     */
+    private function assertBooklets(int $propertyId): void
+    {
+        $series = TableRegistry::getTableLocator()->get('ReceiptSeries');
+        foreach (ReceiptSeriesTable::TYPES as $type) {
+            $ready = $series->exists([
+                'ReceiptSeries.property_id' => $propertyId,
+                'ReceiptSeries.type' => $type,
+                'ReceiptSeries.is_active' => true,
+                'ReceiptSeries.next_number <= ReceiptSeries.end_number',
+            ]);
+            if (!$ready) {
+                throw new DepositRefusedException(sprintf(
+                    'Register a %s booklet in Finance before taking deposits.',
+                    ReceiptSeriesTable::TYPE_LABELS[$type],
+                ));
+            }
+        }
+    }
+
+    /**
+     * @throws \App\Model\Finance\DepositRefusedException When a wallet payment has no reference.
+     */
+    private function assertWalletReference(string $method, ?string $reference): void
+    {
+        if (in_array($method, self::WALLETS, true) && trim((string)$reference) === '') {
+            throw new DepositRefusedException('Enter the transaction reference for an e-wallet payment.');
+        }
+    }
+
+    /**
      * @param string|null $method The payment method.
      * @return void
-     * @throws \RuntimeException When it isn't one of METHODS.
+     * @throws \App\Model\Finance\DepositRefusedException When it isn't one of METHODS.
      */
     private function assertMethod(?string $method): void
     {
         if ($method === null || !in_array($method, self::METHODS, true)) {
-            throw new RuntimeException('Choose how the money was paid: ' . implode(', ', self::METHODS) . '.');
+            throw new DepositRefusedException('Choose how the money was paid: ' . implode(', ', self::METHODS) . '.');
         }
     }
 
     /**
      * @param string|null $reference A transaction reference.
      * @return string|null Trimmed, or null when empty.
-     * @throws \RuntimeException When longer than 100 characters.
+     * @throws \App\Model\Finance\DepositRefusedException When longer than 100 characters.
      */
     private function cleanReference(?string $reference): ?string
     {
         $reference = $reference === null ? null : trim($reference);
         if ($reference !== null && mb_strlen($reference) > 100) {
-            throw new RuntimeException('A transaction reference can be at most 100 characters.');
+            throw new DepositRefusedException('A transaction reference can be at most 100 characters.');
         }
 
         return $reference === '' ? null : $reference;

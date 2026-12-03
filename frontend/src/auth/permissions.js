@@ -22,6 +22,8 @@ export const P = {
   FINANCE_RECEIPT_SERIES_MANAGE: 'finance.receipt_series.manage',
   FINANCE_COLLECTIONS_EXPORT: 'finance.collections.export',
   FINANCE_INVOICE_EXPORT: 'finance.invoice.export',
+  FINANCE_DEPOSIT_RECORD: 'finance.deposit.record',
+  FINANCE_DEPOSIT_REFUND: 'finance.deposit.refund',
   FRONT_DESK_RESERVATION_VIEW: 'front_desk.reservation.view',
   FRONT_DESK_RESERVATION_MANAGE: 'front_desk.reservation.manage',
   FRONT_DESK_RESERVATION_BACKDATE: 'front_desk.reservation.backdate',

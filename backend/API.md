@@ -108,17 +108,23 @@ Reading it:
   `collected` per period is **Net Collected** (the headline, same keys as before 7c-2).
 - `GET /api/finance/collections[?date=YYYY-MM-DD | ?month=&year= | ?from=&to=]` — cash movement in the window; defaults to today:
   `invoices` / `food_orders` `{total, count}` = cash in by part, `total` = **Net Collected**,
-  `collected` `{invoices, pos, total}`, `refunded` `{invoices, pos, total, by_method}`, `net`,
-  `refunds` (each: `at`, `kind` invoice|pos, `type`, `invoice_id`/`order_id`, `guest`, `amount`,
+  `deposits` `{total, count}`, `collected` `{invoices, pos, deposits, total}`, `refunded`
+  `{invoices, pos, deposits, total, by_method}`, `net`, `refunds` (each: `at`, `kind`
+  invoice|pos|deposit, `type`, `invoice_id`/`order_id` (deposits: `deposit_id`,
+  `reservation_id`), `guest`, `amount`,
   `method` (null = not recorded, pre-7c), `actor`, `recorded`, `reason`), `model`. **The month+year and from/to forms are owner/admin-only** — a receptionist may only view
   one day (Revenue → Collections). Also returns `outstanding` `{total, count}`:
   what's on the property's **open** invoices right now (Mark-paid room charges, charged food…) —
   not collected until settled, and not tied to the window.
-  **Deposits (Reservation Types phase 2, dormant):** `collected` and `refunded` also carry
-  `deposits` `{total, count}` (deposits received; deposit refunds), included in their `total`. No
-  endpoint records a deposit yet (phase 3), so it reads `0` and every figure above is unchanged;
-  `outstanding` is open invoices less deposits applied to them. `bin/cake deposit_figures
-  [--property N]` compares every past day's figures with the calculation before deposits (read-only).
+  **Deposits (Reservation Types):** a deposit is Collected on the day of its `received_at` (today
+  always the recording time); an invoice it is applied to is Collected at settlement for the
+  balance only; deposit refunds are Refunded on the day the money went back; `outstanding` is open
+  invoices less deposits applied to them. The collections CSV export has a `Collected (deposits)`
+  column. `GET /operations/today`'s `revenue_today` also carries `deposits`, and its activity
+  feed has `type: deposit` lines (`event` received|refunded_on_cancel|retained|refunded, `at`,
+  `actor`, `guest`, `amount` (positive), `method`, `reason`, `deposit_id`, `reservation_id`).
+  `bin/cake deposit_figures [--property N]` compares every past day's figures with the calculation
+  before deposits (read-only).
 - All report dates/weeks/months are the **hotel's** (`App.businessTimezone`, default
   Asia/Manila), not UTC — see `App\Model\BusinessTime`.
 - `GET /api/finance/seasonality[?year=YYYY]` (**Manager only**, own property) — seasonality per
@@ -360,12 +366,16 @@ Reading it:
   reservation; a repeat of the same action is refused (400/404/422) and records nothing. Reasons
   (`reason` in the body; 400 without): a past stay or moving a check-in before today, correcting a
   checked-in/out stay, setting or changing a referral `discount_amount`, cancelling once money was
-  taken (downpayment or posted charges), deleting. Deleted reservations are hidden from every
+  taken (a deposit, downpayment or posted charges), deleting. Deleted reservations are hidden from every
   endpoint (404).
 - `POST /api/reservations`
+  - **Three types, by `source`:** `walk_in`, `direct` (Direct Booking: no channel sold it) and
+    online (a booking source's code). A booking source can't be named "Direct". The type never
+    changes (`PATCH` with a source of another type is 400). A `direct` booking, like a walk-in,
+    stores no `booking_reference`, `sold_rate` or channel discount.
   - `walk_in` source → saved straight to `checked_in`, `check_in` forced to today, room flipped
     to `occupied`.
-  - Any other source may carry `booking_reference` (optional: blank means "add it later"; a value
+  - An online source may carry `booking_reference` (optional: blank means "add it later"; a value
     with no letter or digit, such as "-", is refused with 422 when entered or changed — rows that
     already hold one keep it), `sold_rate` and a channel discount
     (`channel_discount_type` percent|fixed + `channel_discount_value`).
@@ -382,8 +392,12 @@ Reading it:
     creates one inline in the same transaction.
   - `promo_rate` is **never client-supplied** — resolved server-side from `promo_rates`.
   - Rejected if it would double-book the room for overlapping nights.
-  - An advance booking (check-in after today, guest on file) collects a 50% downpayment as an
-    immediately-settled invoice.
+  - **Nothing is collected automatically** (the 50% downpayment of earlier bookings was removed).
+  - Optional `deposit` `{amount, method, transaction_reference?, deposit_key}`: a deposit taken
+    with the booking, in the same transaction (needs `finance.deposit.record`; rules under
+    `POST /reservations/{id}/deposits`). Omit it, or send an empty or zero `amount`, for none.
+    If it is refused, no reservation is created. The form's suggestion is 50% of the quote for a
+    Direct Booking and 0 for an Online one.
   - A check-in **before today** (a past stay) is **admin-only** — 403 for anyone else, except a
     receptionist's walk-in, whose date is silently forced to today. A past stay is saved as
     `checked_out` if `check_out` ≤ today (room untouched), else `checked_in` (room → `occupied`),
@@ -391,8 +405,8 @@ Reading it:
     `checked_out` stays.
 - `PATCH|PUT /api/reservations/{id}` — any authed staff. Room/dates/source/discount only.
   **400** once `status` isn't `booked`, and **400** once a downpayment has been collected (cancel
-  and rebook). `promo_rate` recomputed as in `add()`; downpayment collected if the edit makes it an
-  advance booking. Sending `discount_beneficiaries` replaces the set; omitting it leaves them.
+  and rebook). **400** when the edit would quote less than the deposits the reservation holds, or
+  changes its type. `promo_rate` recomputed as in `add()`. Sending `discount_beneficiaries` replaces the set; omitting it leaves them.
   Omitting `channel_discount_type` keeps it; sending it blank clears it. Changing `check_in` to a
   date before today is admin-only (403); resending the unchanged date is fine. An **admin** may
   also edit a `checked_in`/`checked_out` stay until its room charge is posted (400 after): the
@@ -431,14 +445,19 @@ Reading it:
 - `DELETE /api/reservations/{id}` `{reason}` — **admin only** (403), any status, **soft** (step 8):
   sets `deleted_at`, keeps the row, its `reservation_discounts` and extras, records `deleted` with
   the whole reservation; 404 afterwards. 400 without a reason, and once anything has been
-  transacted against it: a downpayment, an invoice or invoice line for it, or a non-cancelled food
+  transacted against it: a deposit, a downpayment, an invoice or invoice line for it, or a non-cancelled food
   order by the same guest dated within the stay (food orders link to the guest, not the booking).
   Frees the room if it was the one checking the guest in.
 - `POST /api/reservations/{id}/{check-in|check-out|cancel}` — stamp
   `checked_in_at`/`checked_out_at`/`cancelled_at`; set the room's occupancy (`status` occupied |
   available; its service is `service_status`).
   - check-in accepts `early_check_in:true` → posts the configured fee to the guest's invoice.
-  - check-out posts the room charge (+ downpayment credit) if it hasn't been posted already.
+  - check-out posts the room charge (+ downpayment credit) if it hasn't been posted already, and
+    applies any held deposit.
+  - cancel of a reservation holding or having applied a **deposit** requires `reason` and
+    `refund_method`, plus `refund_reference` for gcash|maya|gotyme: 90% of each deposit goes back
+    (`refunded_on_cancel`, cash out today), 10% is kept (`retained`). An applied deposit is first
+    released from its open invoice, in the same transaction.
   - cancel from `booked` with a downpayment **requires `refund_method`** (cash|gcash|maya|gotyme;
     400 otherwise, before anything changes): 90% goes back, recorded as a `refunded_on_cancel`
     event (cash out today; step 7c), 10% is retained (`CANCELLATION_RETENTION`). The settled
@@ -450,18 +469,36 @@ Reading it:
   billed."), no guest ("Add a guest first to post the room charge."), no resolvable room rate
   (rolled back, no empty invoice left). Also sets `payment_status = paid` (nothing reads it).
   The old `POST /api/reservations/{id}/payment` (Mark paid / Mark unpaid) was removed in G8 (404).
+  **Held deposits are applied** to that invoice: its total stays whole and the deposit comes off
+  `balance_due`.
+- `POST /api/reservations/{id}/deposits` `{amount, method, transaction_reference?, deposit_key}`
+  (`finance.deposit.record`: Manager and Front Desk Staff; not in read-only or support access) →
+  201 `{reservation}`. `method` cash|gcash|maya|gotyme; `transaction_reference` (≤ 100) required
+  for a wallet; `deposit_key` (≤ 64) required, and a repeat is **409** and records nothing.
+  **400**: a walk-in; not `booked` or `checked_in`; no guest; no active SI **and** OR booklet with
+  numbers left; the room charge already posted; amount ≤ 0 or more than the quoted total less
+  deposits (and any old downpayment) already held; `received_at` sent (a received date can't be
+  entered yet).
+- `POST /api/deposits/{id}/refund` `{amount, method, transaction_reference?, reason, refund_key}`
+  (`finance.deposit.refund`: **Manager**, elevated; kept in read-only) → `{deposit}` with
+  `refundable`. A `retained` deposit (up to what's left), or a `held` one in full (recorded by
+  mistake). 400 otherwise; 409 on a repeated `refund_key`.
+- **Deposits on a reservation:** every reservation answers `deposits[]` (`{id, amount, method,
+  transaction_reference, received_at, state: held|applied|refunded|retained, applied_invoice_id,
+  refundable}`) and `deposit_total` (held + applied). `/history` includes its deposit events
+  (`source: deposit`, `event`, `amount` signed, `method`, `transaction_reference`).
 - `POST /api/reservations/{id}/booking-reference` `{booking_reference}` (Manager + Front Desk Staff,
   `front_desk.reservation.manage`) — **Add Booking ID** to an online booking whose ID is missing
   (blank or a placeholder such as "-"). Trimmed; 400 when the value has no letter or digit. Allowed
   only while the reservation can be edited, by the same rule as `PATCH`: a `booked` reservation
-  without a downpayment (anyone who manages reservations); a checked-in/out stay only for holders of
+  without a downpayment (anyone who manages reservations; never a Direct Booking, which has no ID); a checked-in/out stay only for holders of
   `front_desk.reservation.correct` (Manager) until its room charge is posted; never once settled or
   cancelled (400 with the reason). 400 for a walk-in and when a real ID is already there (change it
   by editing the reservation). Records `booking_reference_added` (no reason); a repeat is refused and
   records nothing. → `{reservation}`.
 - `POST /api/reservations/{id}/reverse-room-charge` `{reason}` — **Manager only**
   (`finance.invoice.reverse`, elevated: 400 without a reason). Under a `FOR UPDATE` lock on the
-  reservation, reverses every active `reservation`-sourced line (room charge, extras) and, if any
+  400 when the invoice is settled, or when no room charge is posted. Returns the reservation. `reservation`-sourced line (room charge, extras) and, if any
   were reversed, the `downpayment_credit`, each recorded as `line_reversed` with the reason. Lines
   are never deleted (an early check-in fee is its own charge: reverse it from the folio). The stay
   then reads `billing_state: not_billed` and can be posted again.
@@ -527,6 +564,9 @@ Reading it:
   **open tabs always show**; includes `InvoiceLines`. Each invoice carries `settled_by`
   (`{name, recorded, at}` from its `settled`/`settled_on_creation` event, or null): `recorded:
   false` means it was imported from before step 6 and the person is unknown (`name` null).
+  Every invoice response also carries `deposits_applied` and `balance_due` (`total` less applied
+  deposits; on a settled invoice, what was paid at settlement). `GET /invoices/{id}` adds
+  `deposits[]`, the applied ones.
 - `GET /api/invoices/{id}` — with line items (folio detail modal), `settled_by`, and `history`:
   the invoice's `invoice_events`, oldest first, each `{id, event, at, actor, recorded, amount,
   total_after, line_id, reverses_line_id, reason, invoice_number, or_number}`. `line_id` is the line
@@ -540,10 +580,12 @@ Reading it:
 - `POST /api/invoices/{id}/settle` — stamps `settled_at`; optional `{use_invoice, use_or}` each
   consume the next number from the property's active receipt series of that type
   (`ReceiptSeriesTable::assignNext()`) onto `invoice_number`/`or_number`; 400 if no active series
-  has numbers left. **Idempotent:** a second settle is 400 ("Invoice is not open."), takes no
+  has numbers left, or if applied deposits exceed the total. The `settled` event's amount is the
+  balance paid. **Idempotent:** a second settle is 400 ("Invoice is not open."), takes no
   number and records nothing. Recorded as `settled` in `invoice_events` (who, numbers, amount).
 - `POST /api/invoices/{id}/lines/{lineId}/reverse` `{reason}` — **Manager only**
   (`finance.invoice.reverse`, elevated: 400 without a reason). Adds a negative line pointing at the
   line (`reverses_line_id`), recomputes the total, records `line_reversed`; returns the invoice with
-  its lines. 400 on a settled invoice, a line already reversed, or a reversal line. Lines are never
+  its lines. 400 on a settled invoice, a line already reversed, a reversal line, or a reversal that
+  would leave the total below the deposits applied (also refuses a POS cancel that would). Lines are never
   deleted: folios now show reversals (`Reversed: …`, negative) where lines used to disappear.

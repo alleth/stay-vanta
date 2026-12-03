@@ -93,6 +93,8 @@ class PermissionMatrixApiTest extends TestCase
         ['POST', '/api/reservations/{id}/booking-reference', 'front_desk.reservation.manage'],
         ['POST', '/api/reservations/{id}/reverse-room-charge', 'finance.invoice.reverse', '', ['reason' => 'Matrix probe']],
         ['DELETE', '/api/reservations/{id}', 'front_desk.reservation.delete'],
+        ['POST', '/api/reservations/{id}/deposits', 'finance.deposit.record'],
+        ['POST', '/api/deposits/{id}/refund', 'finance.deposit.refund', '', ['reason' => 'Matrix probe']],
         // Guests
         ['GET', '/api/guests', 'guests.guest.view'],
         ['GET', '/api/guests/stats', 'guests.guest.view'],

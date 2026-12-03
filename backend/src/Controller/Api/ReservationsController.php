@@ -7,8 +7,11 @@ use App\Auth\Permissions;
 use App\Event\ReasonRequiredException;
 use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
+use App\Model\Finance\DepositRefusedException;
+use App\Model\Finance\DuplicateDepositException;
 use App\Model\StatutoryDiscount;
 use App\Model\Table\BookingSourcesTable;
+use App\Model\Table\DepositsTable;
 use App\Model\Table\GuestEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\InvoicesTable;
@@ -43,12 +46,10 @@ class ReservationsController extends AppController
         'Guests',
         'ReservationDiscounts',
         'ReservationExtraCharges',
+        'Deposits',
     ];
 
-    /** Downpayment collected up front on an advance booking: 50% of the total. */
-    private const DOWNPAYMENT_RATE = 0.5;
-
-    /** Share of the downpayment retained when an advance booking is cancelled. */
+    /** Share of an earlier booking's automatic downpayment retained when an advance booking is cancelled. */
     private const CANCELLATION_RETENTION = 0.1;
 
     /** Allowed status transitions and the room status each implies. */
@@ -124,7 +125,7 @@ class ReservationsController extends AppController
                 throw new BadRequestException('booking_reference must be missing.');
             }
             $query->where([
-                'Reservations.source !=' => BookingSourcesTable::WALK_IN,
+                'Reservations.source NOT IN' => [BookingSourcesTable::WALK_IN, BookingSourcesTable::DIRECT],
                 'Reservations.status !=' => 'cancelled',
                 'OR' => [
                     'Reservations.booking_reference IS' => null,
@@ -166,6 +167,7 @@ class ReservationsController extends AppController
         // Attach a price quote to each reservation, and where its room charge
         // stands: null (not posted yet), 'open' (on the guest's tab, not yet
         // collected) or 'settled' (collected).
+        $this->decorateDeposits($rows);
         foreach ($rows as $r) {
             $r->set('quote', $reservations->quote($r, $this->resolveBaseRate((int)$r->property_id, $r->room_id)));
             $r->set('room_charge_invoice', $chargeStatus[(int)$r->id] ?? null);
@@ -336,8 +338,11 @@ class ReservationsController extends AppController
      * The promo rate is resolved server-side from the promo_rates the admin
      * configured for the booking source — it is not accepted from the client.
      *
-     * An advance booking (check-in after today) with a guest collects a 50%
-     * downpayment of the quoted total, recorded as a settled invoice.
+     * Three types, by `source`: `walk_in`, `direct` (a Direct Booking: no
+     * channel sold it) and online (a booking source's code). Nothing is
+     * collected automatically. A Direct or Online Booking may carry
+     * `deposit` {amount, method, transaction_reference?, deposit_key}, taken
+     * with the booking (finance.deposit.record; see DepositsTable::take()).
      *
      * A check-in before today records a stay that already happened, and only
      * an admin may add one (see isBackdated()). Its status follows the dates:
@@ -366,6 +371,15 @@ class ReservationsController extends AppController
             $this->request->getData('source') ?? BookingSourcesTable::WALK_IN,
             $this->request->getData('check_in'),
         );
+        $deposit = $this->parseDeposit($this->request->getData('deposit'), false);
+        if ($deposit !== null) {
+            $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD);
+            // Said before the room check would answer a repeat with "taken".
+            $taken = ['property_id' => $propertyId, 'duplicate_request_key' => $deposit['key']];
+            if ($this->fetchTable('Deposits')->exists($taken)) {
+                throw new ConflictException('This deposit was already recorded.');
+            }
+        }
         // Build step 8: a past stay and a referral discount (R3) say why,
         // asked before anything is written.
         if ($backdated) {
@@ -376,7 +390,7 @@ class ReservationsController extends AppController
         }
 
         // Rolls back the inline-created guest if the reservation fails to save.
-        $ok = $reservations->getConnection()->transactional(
+        $ok = $this->refusingDeposits(fn() => $reservations->getConnection()->transactional(
             function () use (
                 $reservations,
                 $propertyId,
@@ -384,6 +398,7 @@ class ReservationsController extends AppController
                 $beneficiaries,
                 $extras,
                 $backdated,
+                $deposit,
                 &$reservation,
             ): bool {
                 $guestId = $this->resolveGuestId($propertyId);
@@ -397,7 +412,7 @@ class ReservationsController extends AppController
                 }
 
                 if (
-                    $source !== BookingSourcesTable::WALK_IN
+                    BookingSourcesTable::isChannel($source)
                     && !$this->fetchTable('BookingSources')->exists([
                         'BookingSources.property_id' => $propertyId,
                         'BookingSources.code' => $source,
@@ -454,11 +469,13 @@ class ReservationsController extends AppController
                     'checked_in_at' => $checkedInAt,
                     'checked_out_at' => $checkedOutAt,
                     'source' => $source,
-                    // Both belong to the channel, so a walk-in never carries
-                    // them however the form was filled in before the type was
-                    // switched.
-                    'booking_reference' => $isWalkIn ? null : $this->trimmedOrNull('booking_reference'),
-                    'sold_rate' => $isWalkIn ? null : $this->trimmedOrNull('sold_rate'),
+                    // Both belong to a channel, so a walk-in or Direct Booking
+                    // never carries them however the form was filled in before
+                    // the type was switched.
+                    'booking_reference' => BookingSourcesTable::isChannel($source)
+                        ? $this->trimmedOrNull('booking_reference') : null,
+                    'sold_rate' => BookingSourcesTable::isChannel($source)
+                        ? $this->trimmedOrNull('sold_rate') : null,
                     'channel_discount_type' => $channelDiscount['type'],
                     'channel_discount_value' => $channelDiscount['value'],
                     'total_guests' => $totalGuests,
@@ -473,8 +490,8 @@ class ReservationsController extends AppController
                     return false;
                 }
 
-                // Before the downpayment below: it quotes the booking, and the
-                // quote prices from these.
+                // Before any deposit below: it is checked against the quote,
+                // which prices from these.
                 $this->saveBeneficiaries($reservation, $beneficiaries);
                 $this->saveExtras($reservation, $extras);
 
@@ -490,12 +507,6 @@ class ReservationsController extends AppController
                     $rooms->saveOrFail($room);
                 }
 
-                // Only an advance booking takes a downpayment, so this is a
-                // no-op for a walk-in — its stay starts today.
-                if ($guestId !== null) {
-                    $this->collectAdvanceDownpayment($reservation, $propertyId, $guestId);
-                }
-
                 // One event per action (build step 8), in this transaction:
                 // a past stay, a walk-in (occupies the room) or a booking (holds it).
                 $this->recordReservationEvent(
@@ -506,9 +517,13 @@ class ReservationsController extends AppController
                     ['after' => $this->stateOf($reservation)],
                 );
 
+                if ($deposit !== null) {
+                    $this->takeDeposit($reservation, $deposit);
+                }
+
                 return true;
             },
-        );
+        ));
 
         if (!$ok) {
             $this->validationFailed($reservation->getErrors());
@@ -568,8 +583,13 @@ class ReservationsController extends AppController
         $isStay = in_array($reservation->status, ['checked_in', 'checked_out'], true);
 
         $source = $this->request->getData('source') ?? $reservation->source;
+        if (BookingSourcesTable::typeOf($source) !== BookingSourcesTable::typeOf((string)$reservation->source)) {
+            throw new BadRequestException(
+                "A reservation's type (walk-in, Direct or Online) can't be changed: cancel it and book again.",
+            );
+        }
         if (
-            $source !== BookingSourcesTable::WALK_IN
+            BookingSourcesTable::isChannel($source)
             && !$this->fetchTable('BookingSources')->exists([
                 'BookingSources.property_id' => $propertyId,
                 'BookingSources.code' => $source,
@@ -685,17 +705,17 @@ class ReservationsController extends AppController
                     'check_in' => $this->request->getData('check_in') ?? $reservation->check_in,
                     'check_out' => $this->request->getData('check_out') ?? $reservation->check_out,
                     'source' => $source,
-                    'booking_reference' => $source === BookingSourcesTable::WALK_IN
-                        ? null
-                        : $this->trimmedOrNull('booking_reference') ?? $reservation->booking_reference,
+                    'booking_reference' => BookingSourcesTable::isChannel($source)
+                        ? $this->trimmedOrNull('booking_reference') ?? $reservation->booking_reference
+                        : null,
                     'total_guests' => $totalGuests,
                     'discount_amount' => $this->resolveReferralAmount(),
                     'promo_rate' => $basis['promo_rate'],
                     'nightly_rate' => $basis['nightly_rate'],
                     'rate_source' => $basis['rate_source'],
-                    'sold_rate' => $source === BookingSourcesTable::WALK_IN
-                        ? null
-                        : $this->trimmedOrNull('sold_rate') ?? $reservation->sold_rate,
+                    'sold_rate' => BookingSourcesTable::isChannel($source)
+                        ? $this->trimmedOrNull('sold_rate') ?? $reservation->sold_rate
+                        : null,
                     'channel_discount_type' => $channelDiscount['type'],
                     'channel_discount_value' => $channelDiscount['value'],
                     'additional_beds' => (int)($this->request->getData('additional_beds')
@@ -736,9 +756,9 @@ class ReservationsController extends AppController
                     }
                 }
 
-                if ($reservation->guest_id !== null) {
-                    $this->collectAdvanceDownpayment($reservation, $propertyId, (int)$reservation->guest_id);
-                }
+                // Until a change after a deposit has its own flow (phase 5),
+                // no edit may leave a reservation worth less than it holds.
+                $this->assertDepositsWithinQuote((int)$reservation->id);
 
                 // One event, with every changed field before and after. An
                 // edit that changes nothing (e.g. the same correction sent
@@ -832,6 +852,9 @@ class ReservationsController extends AppController
                 }
                 if ($locked->source === BookingSourcesTable::WALK_IN) {
                     throw new BadRequestException('A walk-in has no Booking ID.');
+                }
+                if ($locked->source === BookingSourcesTable::DIRECT) {
+                    throw new BadRequestException('A Direct Booking has no Booking ID.');
                 }
                 if (ReservationsTable::isRealBookingReference($locked->booking_reference)) {
                     throw new BadRequestException(
@@ -998,6 +1021,9 @@ class ReservationsController extends AppController
         if ((float)$reservation->downpayment > 0) {
             return 'a downpayment was collected for it';
         }
+        if ($this->fetchTable('Deposits')->exists(['reservation_id' => $id])) {
+            return 'a deposit was recorded for it';
+        }
 
         $invoices = $this->fetchTable('Invoices');
         $posted = $invoices->exists(['reservation_id' => $id])
@@ -1094,11 +1120,29 @@ class ReservationsController extends AppController
                 );
             }
         }
-        // Build step 8, R2: cancelling once money was taken (a downpayment
-        // collected, or charges posted to the guest's invoice) says why.
+        // Deposits it holds or has applied are settled with it (phase 3): 90%
+        // goes back, 10% is kept, and how it went back is required.
+        /** @var \App\Model\Table\DepositsTable $depositsTable */
+        $depositsTable = $this->fetchTable('Deposits');
+        $hasDeposits = $transition === 'cancel' && $depositsTable->openOn((int)$reservation->id) !== [];
+        $refundReference = $this->trimmedOrNull('refund_reference');
+        if ($hasDeposits) {
+            $refundMethod = (string)$this->request->getData('refund_method');
+            if (!in_array($refundMethod, DepositsTable::METHODS, true)) {
+                throw new BadRequestException(
+                    'Choose how the deposit refund was paid: ' . implode(', ', DepositsTable::METHODS) . '.',
+                );
+            }
+            if (in_array($refundMethod, DepositsTable::WALLETS, true) && $refundReference === null) {
+                throw new BadRequestException('Enter the transaction reference for an e-wallet refund.');
+            }
+        }
+        // Build step 8, R2: cancelling once money was taken (a deposit or
+        // downpayment collected, or charges posted to the guest's invoice) says why.
         $invoicesTable = $this->fetchTable('Invoices');
         $moneyTaken = $transition === 'cancel' && (
-            (float)$reservation->downpayment > 0
+            $hasDeposits
+            || (float)$reservation->downpayment > 0
             || $invoicesTable->invoiceForLine('reservation', (int)$reservation->id) !== null
             || $invoicesTable->invoiceForLine('early_check_in', (int)$reservation->id) !== null
         );
@@ -1115,6 +1159,8 @@ class ReservationsController extends AppController
                 $transition,
                 $fromStatus,
                 $refundMethod,
+                $refundReference,
+                $hasDeposits,
                 $moneyTaken,
             ) {
                 // Lock, then check (build step 8): the second of two identical
@@ -1196,6 +1242,19 @@ class ReservationsController extends AppController
                 // check-out (a cancelled booking shouldn't leave any of those on
                 // the guest's tab).
                 if ($transition === 'cancel') {
+                    // Deposits first: an applied one is released from the
+                    // invoice before its charge is reversed.
+                    /** @var \App\Model\Table\DepositsTable $deposits */
+                    $deposits = $this->fetchTable('Deposits');
+                    foreach ($deposits->openOn((int)$reservation->id) as $deposit) {
+                        $deposits->refundOnCancel(
+                            $this->eventContext(),
+                            $deposit,
+                            round((float)$deposit->amount * (1 - DepositsTable::RETENTION_RATE), 2),
+                            $refundMethod,
+                            $refundReference,
+                        );
+                    }
                     $invoices = $this->fetchTable('Invoices');
                     $invoices->reverseLinesFor($this->eventContext(), 'early_check_in', (int)$reservation->id);
                     $invoices->reverseLinesFor($this->eventContext(), 'reservation', (int)$reservation->id);
@@ -1240,7 +1299,11 @@ class ReservationsController extends AppController
                         && $invoices->invoiceForLine('reservation', (int)$reservation->id) !== null;
                 } else {
                     $changes['charges_reversed'] = $chargePostedBefore;
-                    $changes['downpayment_refunded'] = $refundMethod !== null;
+                    $changes['downpayment_refunded'] = $refundMethod !== null
+                        && (float)$reservation->downpayment > 0;
+                    if ($hasDeposits) {
+                        $changes['deposit_refunded'] = true;
+                    }
                 }
                 $this->recordReservationEvent(
                     $reservation,
@@ -1415,9 +1478,12 @@ class ReservationsController extends AppController
                 ->all()->toList();
         }
 
+        $depositEvents = $this->fetchTable('DepositEvents')->find()
+            ->where(['reservation_id' => $id])->all()->toList();
+
         $actorIds = array_values(array_unique(array_filter(array_map(
             fn($e) => $e->actor_id,
-            array_merge($reservationEvents, $invoiceEvents),
+            array_merge($reservationEvents, $invoiceEvents, $depositEvents),
         ))));
         $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
             ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
@@ -1456,6 +1522,23 @@ class ReservationsController extends AppController
                 'or_number' => $e->or_number,
                 'correlation_id' => $e->correlation_id,
                 '_order' => [$e->occurred_at?->getTimestamp() ?? 0, 1, (int)$e->id],
+            ];
+        }
+        foreach ($depositEvents as $e) {
+            $history[] = [
+                'id' => 'deposit-event-' . $e->id,
+                'source' => 'deposit',
+                'event' => $e->event_type,
+                'at' => $e->occurred_at,
+                'actor' => $actor($e),
+                'recorded' => true,
+                'reason' => $e->reason,
+                'deposit_id' => (int)$e->deposit_id,
+                'amount' => round((float)$e->amount, 2),
+                'method' => $e->method,
+                'transaction_reference' => $e->transaction_reference,
+                'correlation_id' => $e->correlation_id,
+                '_order' => [$e->occurred_at?->getTimestamp() ?? 0, 2, (int)$e->id],
             ];
         }
         // Oldest first; within one moment the reservation's own event leads.
@@ -1614,8 +1697,8 @@ class ReservationsController extends AppController
             ->where(['property_id' => $propertyId])
             ->where(['OR' => [['room_id IS' => null], ['room_id' => (int)$roomId]]])
             ->all()->extract('id')->toList();
-        $promoIds = $reservation->source === BookingSourcesTable::WALK_IN ? [] : $this->fetchTable('PromoRates')
-            ->find('all', withDeleted: true)->select(['id'])
+        $promoIds = !BookingSourcesTable::isChannel((string)$reservation->source) ? [] : $this
+            ->fetchTable('PromoRates')->find('all', withDeleted: true)->select(['id'])
             ->where(['property_id' => $propertyId, 'source' => $reservation->source])
             ->where(['OR' => [['room_id IS' => null], ['room_id' => (int)$roomId]]])
             ->all()->extract('id')->toList();
@@ -1696,22 +1779,31 @@ class ReservationsController extends AppController
                     ->epilog('FOR UPDATE')->firstOrFail();
                 /** @var \App\Model\Table\InvoicesTable $invoices */
                 $invoices = $this->fetchTable('Invoices');
+                $charged = $invoices->invoiceForLine('reservation', (int)$reservation->id);
                 $count = $invoices->reverseLinesFor(
                     $this->eventContext(),
                     'reservation',
                     (int)$reservation->id,
                     InvoiceEventsTable::LINE_REVERSED,
+                    false,
                 );
                 if ($count === 0) {
                     return 0;
                 }
-
-                return $count + $invoices->reverseLinesFor(
+                $count += $invoices->reverseLinesFor(
                     $this->eventContext(),
                     'downpayment_credit',
                     (int)$reservation->id,
                     InvoiceEventsTable::LINE_REVERSED,
+                    false,
                 );
+                // Refused, and nothing reversed, when applied deposits would
+                // be worth more than what's left on the invoice.
+                if ($charged !== null) {
+                    $invoices->assertDepositsCovered($invoices->get($charged->id));
+                }
+
+                return $count;
             });
         } catch (RuntimeException $e) {
             throw new BadRequestException($e->getMessage());
@@ -1765,7 +1857,8 @@ class ReservationsController extends AppController
 
         $reservations = $this->fetchTable('Reservations');
         $invoices = $this->fetchTable('Invoices');
-        $reservations->getConnection()->transactional(function () use ($reservations, $invoices, $reservation): void {
+        $post = function () use ($reservations, $invoices, $reservation): void {
+            // (A refusal to apply a held deposit rolls the whole posting back.)
             // Still set for any older screen that reads it; billing no longer does.
             $reservation->set('payment_status', 'paid');
             $reservations->saveOrFail($reservation);
@@ -1783,7 +1876,8 @@ class ReservationsController extends AppController
                     "There's no room rate for this stay, so there's nothing to post. Set the room's rate first.",
                 );
             }
-        });
+        };
+        $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($post));
     }
 
     /**
@@ -1936,6 +2030,22 @@ class ReservationsController extends AppController
                     );
                 }
                 $hasChargeLine = true;
+            }
+        }
+
+        // Held deposits are applied once the charge they pay for is on the
+        // invoice: its total stays whole and they come off the balance due.
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $held = array_filter(
+            $deposits->openOn((int)$reservation->id),
+            fn($d) => $d->state === DepositsTable::HELD,
+        );
+        $charged = $held === [] || !$hasChargeLine
+            ? null : $invoices->invoiceForLine('reservation', (int)$reservation->id);
+        if ($charged !== null) {
+            foreach ($held as $deposit) {
+                $deposits->apply($this->eventContext(), $deposit, $charged);
             }
         }
 
@@ -2168,7 +2278,7 @@ class ReservationsController extends AppController
     private function resolveChannelDiscount(string $source, ?Reservation $current = null): array
     {
         $none = ['type' => null, 'value' => null];
-        if ($source === BookingSourcesTable::WALK_IN) {
+        if (!BookingSourcesTable::isChannel($source)) {
             return $none;
         }
         if ($current !== null && $this->request->getData('channel_discount_type') === null) {
@@ -2412,7 +2522,7 @@ class ReservationsController extends AppController
     {
         $base = $this->resolveRate($propertyId, $roomId);
         $promo = null;
-        if ($source !== BookingSourcesTable::WALK_IN) {
+        if (BookingSourcesTable::isChannel($source)) {
             $query = $this->fetchTable('PromoRates')->find()
                 ->where(['PromoRates.property_id' => $propertyId, 'PromoRates.source' => $source]);
             $query->where($roomId !== null
@@ -2505,43 +2615,160 @@ class ReservationsController extends AppController
             && $value < BusinessTime::today()->format('Y-m-d');
     }
 
+    // ---- Deposits (Reservation Types phase 3) -------------------------------
+
     /**
-     * Advance booking (check-in after today): collect a 50% downpayment of
-     * the quoted total (promo rate and discount included) as an
-     * immediately-settled invoice, so it shows in collections right away.
-     * A no-op if check-in isn't in the future, or the quoted downpayment is
-     * 0 — used by both add() (a brand-new booking) and edit() (a 'booked'
-     * reservation edited into becoming, or remaining, an advance booking;
-     * edit() only ever reaches here when no downpayment was collected yet).
+     * POST /api/reservations/{id}/deposits {amount, method,
+     * transaction_reference?, deposit_key} (Manager + Front Desk Staff) —
+     * take a deposit for a booked or checked-in Online or Direct Booking.
+     * The rules are DepositsTable::take()'s; a repeated deposit_key is 409
+     * and records nothing.
      */
-    private function collectAdvanceDownpayment(Reservation $reservation, int $propertyId, int $guestId): void
+    public function addDeposit(int $id): void
     {
-        if ($reservation->check_in === null || $reservation->check_in <= BusinessTime::today()) {
-            return;
-        }
-
+        $this->request->allowMethod('post');
+        $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD, 'You can\'t take deposits.');
         $reservations = $this->fetchTable('Reservations');
-        $quote = $reservations->quote(
-            $reservation,
-            $this->resolveBaseRate($propertyId, $reservation->room_id ? (int)$reservation->room_id : null),
-        );
-        $downpayment = round($quote['total'] * self::DOWNPAYMENT_RATE, 2);
-        if ($downpayment <= 0) {
-            return;
-        }
+        $reservation = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))
+            ->firstOrFail();
+        $deposit = $this->parseDeposit($this->request->getData(), true);
 
-        $reservation->set('downpayment', $downpayment);
-        $reservations->saveOrFail($reservation);
-        $this->fetchTable('Invoices')->settledInvoiceWith(
+        $this->refusingDeposits(fn() => $reservations->getConnection()->transactional(
+            function () use ($reservations, $reservation, $deposit): void {
+                $locked = $reservations->lockReservation((int)$reservation->id);
+                if ($locked === null) {
+                    throw new NotFoundException('Reservation not found.');
+                }
+                $this->takeDeposit($locked, $deposit);
+            },
+        ));
+
+        $this->respondWithReservation($reservation, 201);
+    }
+
+    /**
+     * The deposit a request asks to take, or null when it asks for none (a
+     * booking with an empty or zero amount, as an Online Booking pre-fills).
+     *
+     * @return array{amount: float, method: string, reference: string|null, key: string}|null
+     */
+    private function parseDeposit(mixed $data, bool $required): ?array
+    {
+        $data = is_array($data) ? $data : [];
+        // TODO(phase3-backdating): G1-G10, awaiting Alleth. Until then a
+        // deposit is received when it is recorded.
+        if (array_key_exists('received_at', $data)) {
+            throw new BadRequestException("A received date can't be entered: a deposit is dated when recorded.");
+        }
+        $amount = $data['amount'] ?? null;
+        if (!$required && ($amount === null || $amount === '' || (is_numeric($amount) && (float)$amount == 0.0))) {
+            return null;
+        }
+        if (!is_numeric($amount) || (float)$amount <= 0) {
+            throw new BadRequestException('Enter the deposit amount, more than zero.');
+        }
+        $key = $data['deposit_key'] ?? null;
+        if (!is_string($key) || trim($key) === '' || strlen($key) > 64) {
+            throw new BadRequestException('deposit_key must be a string of up to 64 characters.');
+        }
+        $method = $data['method'] ?? '';
+        $reference = $data['transaction_reference'] ?? null;
+
+        return [
+            'amount' => round((float)$amount, 2),
+            'method' => is_string($method) ? $method : '',
+            'reference' => is_string($reference) && trim($reference) !== '' ? trim($reference) : null,
+            'key' => trim($key),
+        ];
+    }
+
+    /**
+     * Take the deposit against the reservation's quote, inside the caller's
+     * transaction.
+     *
+     * @param array{amount: float, method: string, reference: string|null, key: string} $deposit From parseDeposit().
+     */
+    private function takeDeposit(Reservation $reservation, array $deposit): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $deposits->take(
             $this->eventContext(),
-            $propertyId,
-            $guestId,
-            (int)$reservation->id,
-            sprintf('Downpayment (50%%) — booking #%d', $reservation->id),
-            $downpayment,
-            'downpayment',
-            (int)$reservation->id,
+            $reservation,
+            $this->quotedTotal((int)$reservation->id),
+            $deposit['amount'],
+            $deposit['method'],
+            $deposit['reference'],
+            $deposit['key'],
         );
+    }
+
+    /**
+     * What the reservation is quoted at now, read afresh.
+     */
+    private function quotedTotal(int $reservationId): float
+    {
+        $reservations = $this->fetchTable('Reservations');
+        $fresh = $reservations->get($reservationId);
+        $quote = $reservations->quote(
+            $fresh,
+            $this->resolveBaseRate((int)$fresh->property_id, $fresh->room_id),
+        );
+
+        return round((float)$quote['total'], 2);
+    }
+
+    /**
+     * @throws \Cake\Http\Exception\BadRequestException When the reservation now
+     *   quotes less than the deposits it holds.
+     */
+    private function assertDepositsWithinQuote(int $reservationId): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $held = $deposits->totalOn($reservationId);
+        if ($held > 0 && $held > $this->quotedTotal($reservationId)) {
+            throw new BadRequestException(sprintf(
+                'This reservation holds deposits of %s, more than it would then cost. Cancel and rebook instead.',
+                number_format($held, 2),
+            ));
+        }
+    }
+
+    /**
+     * Run an action that may take or apply a deposit, answering a refusal as
+     * 400 and a repeated request as 409.
+     */
+    private function refusingDeposits(callable $action): mixed
+    {
+        try {
+            return $action();
+        } catch (DuplicateDepositException $e) {
+            throw new ConflictException($e->getMessage());
+        } catch (DepositRefusedException $e) {
+            throw new BadRequestException($e->getMessage());
+        }
+    }
+
+    /**
+     * Each reservation's deposits with what a Manager could still give back.
+     *
+     * @param list<\App\Model\Entity\Reservation> $rows With Deposits contained.
+     */
+    private function decorateDeposits(array $rows): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        foreach ($rows as $r) {
+            $total = 0.0;
+            foreach ($r->deposits ?? [] as $d) {
+                $d->set('refundable', $deposits->refundable($d));
+                if (in_array($d->state, [DepositsTable::HELD, DepositsTable::APPLIED], true)) {
+                    $total += (float)$d->amount;
+                }
+            }
+            $r->set('deposit_total', round($total, 2));
+        }
     }
 
     // ---- Reservation ledger (build step 8) ---------------------------------
@@ -2689,6 +2916,7 @@ class ReservationsController extends AppController
             $reservation->id,
             contain: self::RESERVATION_CONTAIN,
         );
+        $this->decorateDeposits([$full]);
         $full->set('quote', $reservations->quote(
             $full,
             $this->resolveBaseRate((int)$full->property_id, $full->room_id),

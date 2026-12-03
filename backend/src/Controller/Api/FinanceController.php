@@ -77,6 +77,7 @@ class FinanceController extends AppController
                 $day->format('Y-m-d'),
                 round((float)$f['collected']['invoices']['total'], 2),
                 round((float)$f['collected']['pos']['total'], 2),
+                round((float)$f['collected']['deposits']['total'], 2),
                 round((float)$f['collected']['total'], 2),
                 round((float)$f['refunded']['total'], 2),
                 round((float)$f['net'], 2),
@@ -85,7 +86,7 @@ class FinanceController extends AppController
         }
 
         return $this->respondWithCsv('collections', $range, [
-            'Day', 'Collected (invoices)', 'Collected (POS)', 'Collected', 'Refunded', 'Net collected',
+            'Day', 'Collected (invoices)', 'Collected (POS)', 'Collected (deposits)', 'Collected', 'Refunded', 'Net collected',
         ], $cells);
     }
 
@@ -163,6 +164,7 @@ class FinanceController extends AppController
             // Cash in, by part (the pre-7c-2 keys).
             'invoices' => $figures['collected']['invoices'],
             'food_orders' => $figures['collected']['pos'],
+            'deposits' => $figures['collected']['deposits'],
             // Net Collected: cash in less cash out (step 7c).
             'total' => $figures['net'],
             'collected' => $figures['collected'],
@@ -197,9 +199,18 @@ class FinanceController extends AppController
             ->where(['Invoices.id IN' => $invoiceIds])->all()
             ->combine('id', fn($i) => $i->guest?->full_name)->toArray();
 
-        return array_map(function (array $r) use ($names, $guests): array {
+        $depositIds = array_values(array_unique(array_filter(array_column($refunds, 'deposit_id'))));
+        $depositors = $depositIds === [] ? [] : $this->fetchTable('Deposits')->find()
+            ->select(['Deposits.id', 'Guests.full_name'])
+            ->innerJoin(['Guests' => 'guests'], ['Guests.id = Deposits.guest_id'])
+            ->where(['Deposits.id IN' => $depositIds])->disableHydration()->all()
+            ->combine('id', fn($d) => $d['Guests']['full_name'])->toArray();
+
+        return array_map(function (array $r) use ($names, $guests, $depositors): array {
             $r['actor'] = $r['actor_id'] !== null ? ($names[$r['actor_id']] ?? null) : null;
-            $r['guest'] = $r['invoice_id'] !== null ? ($guests[$r['invoice_id']] ?? null) : null;
+            $r['guest'] = isset($r['deposit_id'])
+                ? ($depositors[$r['deposit_id']] ?? null)
+                : ($r['invoice_id'] !== null ? ($guests[$r['invoice_id']] ?? null) : null);
             unset($r['actor_id']);
 
             return $r;
