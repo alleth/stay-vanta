@@ -8,6 +8,23 @@ import { describeError } from '../utils/apiError'
 
 const deviceToday = () => new Date().toLocaleDateString('en-CA')
 
+// Collections exports already made that cover `date` (G7): a downloaded file is
+// never changed, so say what it will now get wrong.
+export function ExportWarning({ date, exports, effect }) {
+  if (exports.length === 0) return null
+  return (
+    <Alert variant="warning">
+      A collections export covering {fmtDay(date)} was already made. {effect}
+      {exports.map((x) => (
+        <div key={x.exported_at} className="text-xs">
+          {new Date(x.exported_at).toLocaleString()}{x.exported_by ? ` by ${x.exported_by}` : ''}
+          {' '}({fmtDay(x.from)} to {fmtDay(x.to)})
+        </div>
+      ))}
+    </Alert>
+  )
+}
+
 // The day a deposit was actually received, for those who may date one earlier
 // (finance.deposit.backdate). Today needs nothing more; an earlier day asks why,
 // and warns when a collections export of that day was already made. The
@@ -65,17 +82,7 @@ export default function DepositDate({ value, onChange }) {
         <div className="md:col-span-12">
           {current.error && <Alert variant="danger">{current.error}</Alert>}
           {current.result?.refusal && <Alert variant="danger">{current.result.refusal}</Alert>}
-          {exported.length > 0 && (
-            <Alert variant="warning">
-              A collections export covering {fmtDay(date)} was already made. That file won’t include this deposit.
-              {exported.map((x) => (
-                <div key={x.exported_at} className="text-xs">
-                  {new Date(x.exported_at).toLocaleString()}{x.exported_by ? ` by ${x.exported_by}` : ''}
-                  {' '}({fmtDay(x.from)} to {fmtDay(x.to)})
-                </div>
-              ))}
-            </Alert>
-          )}
+          <ExportWarning date={date} exports={exported} effect="That file won’t include this deposit." />
         </div>
       )}
     </>

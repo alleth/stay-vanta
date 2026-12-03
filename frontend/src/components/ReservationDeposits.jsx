@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Badge, Button, Form, Modal } from './ui'
 import DepositFields from './DepositFields'
+import { ExportWarning } from './DepositDate'
 import ReasonModal from './ReasonModal'
 import RefundMethodSelect from './RefundMethodSelect'
 import { useSubmit } from '../hooks/useSubmit'
-import { recordDeposit, refundDeposit, voidDeposit } from '../api/frontdesk'
+import { checkDepositDate, recordDeposit, refundDeposit, voidDeposit } from '../api/frontdesk'
 import { formatMoney } from '../utils/format'
 import { newRefundKey, refundMethodLabel } from '../utils/refunds'
 import { DEPOSIT_STATE, depositAmount, depositBody, emptyDeposit, fmtDay, isWallet } from '../utils/deposits'
@@ -94,6 +95,16 @@ export function RecordDepositModal({ reservation, due, onHide, onRecorded }) {
 
 // A wrong entry, cancelled: no money moves, and it then counts on no day.
 export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
+  const [exported, setExported] = useState([])
+  useEffect(() => {
+    let active = true
+    // Only a warning: if it can't be checked, the void is still allowed.
+    checkDepositDate(deposit.received_on)
+      .then((r) => { if (active) setExported(r?.exports ?? []) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [deposit.received_on])
+
   return (
     <ReasonModal show
       title="Void deposit"
@@ -105,7 +116,9 @@ export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
         const saved = await voidDeposit(deposit.id, reason)
         onVoided(saved)
         notify(NOTICES.depositVoided(deposit.amount, reservation))
-      }} />
+      }}>
+      <ExportWarning date={deposit.received_on} exports={exported} effect="That file still counts this deposit." />
+    </ReasonModal>
   )
 }
 
