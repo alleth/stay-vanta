@@ -123,6 +123,12 @@ Reading it:
   column. `GET /operations/today`'s `revenue_today` also carries `deposits`, and its activity
   feed has `type: deposit` lines (`event` received|refunded_on_cancel|retained|refunded, `at`,
   `actor`, `guest`, `amount` (positive), `method`, `reason`, `deposit_id`, `reservation_id`).
+  A day changed after it ended says so: `GET /finance/collections` carries `recorded_later` and
+  `voided_later`, each `{count, total, deposits: [{deposit_id, received_on, recorded_at
+  (voided_later: voided_at), actor, reason, guest, amount, method}]}`, for deposits whose received
+  day is in the window and was entered (or voided) on a later hotel day. The collections CSV adds
+  `Deposits recorded later` and `Deposits voided later` (amounts) as its last two columns. The
+  activity feed and `/history` also have the deposit event `voided`.
   `bin/cake deposit_figures [--property N]` compares every past day's figures with the calculation
   before deposits (read-only).
 - All report dates/weeks/months are the **hotel's** (`App.businessTimezone`, default
@@ -477,15 +483,38 @@ Reading it:
   for a wallet; `deposit_key` (≤ 64) required, and a repeat is **409** and records nothing.
   **400**: a walk-in; not `booked` or `checked_in`; no guest; no active SI **and** OR booklet with
   numbers left; the room charge already posted; amount ≤ 0 or more than the quoted total less
-  deposits (and any old downpayment) already held; `received_at` sent (a received date can't be
-  entered yet).
+  deposits (and any old downpayment) already held; `received_at` sent (use `received_date`).
+  **Received date** (optional, also inside `deposit` on `POST /reservations`): `received_date`
+  (YYYY-MM-DD, hotel day; omit for today). An earlier day also needs `finance.deposit.backdate`
+  (**Manager**, else 403) and `received_reason` (≤ 255), and must be within the property's deposit
+  date rules below (400 outside them, for a future date, or without the reason). Not in read-only
+  or support access. The deposit is Collected on that day.
 - `POST /api/deposits/{id}/refund` `{amount, method, transaction_reference?, reason, refund_key}`
   (`finance.deposit.refund`: **Manager**, elevated; kept in read-only) → `{deposit}` with
   `refundable`. A `retained` deposit (up to what's left), or a `held` one in full (recorded by
   mistake). 400 otherwise; 409 on a repeated `refund_key`.
+- **Deposit date rules.** `GET /api/deposit-date-rules` (`settings.configuration.view`) →
+  `{deposit_date_rules: {max_days_back, previous_month_until_day, defaults: {max_days_back: 7,
+  previous_month_until_day: 3}, today, earliest_date}}`; `earliest_date` is the earliest
+  `received_date` allowed today. A date is allowed when it is at most `max_days_back` days before
+  today and, if it falls in the previous month, today's day of month is at most
+  `previous_month_until_day` (earlier months never). `PATCH /api/deposit-date-rules`
+  `{max_days_back, previous_month_until_day, reason}` (`settings.deposit_rule.manage`:
+  **Manager**; whole numbers 0–31 and 0–28; 0 = no earlier day / never the previous month) →
+  the same object; recorded in `config_changes` (entity `property`). 400 when out of range,
+  unchanged, or without a reason.
+- `GET /api/deposit-date-check?date=YYYY-MM-DD` (`finance.deposit.record`) →
+  `{deposit_date: {date, backdated, allowed, refusal, exports}}`: whether you may enter that day,
+  why not, and, for someone who may backdate, the collections exports already made that cover it
+  (`{exported_at, exported_by, from, to}`): warn before saving.
+- `POST /api/deposits/{id}/void` `{reason}` (`finance.deposit.void`: **Manager**, elevated; not
+  in read-only or support access) → `{deposit}` with `state: voided`. For a wrong entry: only a
+  `held` deposit with nothing refunded, received on a day the date rules still allow today. It then
+  counts on no day; the date is never edited, so enter it again (new `deposit_key`). 400 otherwise
+  (outside the limits, refund it instead); 409 if already voided.
 - **Deposits on a reservation:** every reservation answers `deposits[]` (`{id, amount, method,
-  transaction_reference, received_at, state: held|applied|refunded|retained, applied_invoice_id,
-  refundable}`) and `deposit_total` (held + applied). `/history` includes its deposit events
+  transaction_reference, received_at, received_on, recorded_at, backdated, received_reason,
+  state: held|applied|refunded|retained|voided, applied_invoice_id, refundable, voidable}`) and `deposit_total` (held + applied). `/history` includes its deposit events
   (`source: deposit`, `event`, `amount` signed, `method`, `transaction_reference`).
 - `POST /api/reservations/{id}/booking-reference` `{booking_reference}` (Manager + Front Desk Staff,
   `front_desk.reservation.manage`) — **Add Booking ID** to an online booking whose ID is missing
