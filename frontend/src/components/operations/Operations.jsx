@@ -41,7 +41,7 @@ const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`
 // `walk_in` → "Walk-in"; a booking source code → its words.
 const sourceLabel = (code) => (code === 'walk_in'
   ? 'Walk-in'
-  : (code ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))
+  : code === 'direct' ? 'Direct Booking' : (code ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))
 
 const shortDate = (ymd) => (ymd
   ? new Date(`${ymd}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
