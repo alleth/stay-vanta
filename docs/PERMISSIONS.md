@@ -109,13 +109,13 @@ several properties.
 | `inventory.stock.adjust` | M | Manager, Storekeeper | | Inventory |
 | `settings.property.view` | PO, M, FD | every property role | | Settings |
 | `settings.configuration.view` | M, FD | Manager, Front Desk, Property Owner | | Settings |
-| `settings.deposit_rule.manage` | M | Manager | yes | Settings |
 | `settings.room.manage` | M | Manager | | Settings |
 | `settings.room_rate.manage` | M | Manager | | Settings |
 | `settings.promo_rate.manage` | M | Manager | | Settings |
 | `settings.extra_charge.manage` | M | Manager | | Settings |
 | `settings.change_log.view` | M | Manager, Property Owner | | Settings |
 | `settings.role.view` | M | Manager, Property Owner | | Settings |
+| `settings.deposit_rule.manage` | M | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |

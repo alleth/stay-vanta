@@ -132,20 +132,21 @@ class DepositsController extends AppController
             // The property is the lock: its rules row may not exist yet.
             $this->fetchTable('Properties')->find()->where(['Properties.id' => $propertyId])
                 ->epilog('FOR UPDATE')->firstOrFail();
+            // Checked here: saving an unchanged row never reaches the audit.
+            $current = DepositDateRules::of($propertyId);
+            if (
+                $values['max_days_back'] === $current->maxDaysBack
+                && $values['previous_month_until_day'] === $current->previousMonthUntilDay
+            ) {
+                throw new BadRequestException('Nothing to change: it already reads like this.');
+            }
             $row = $rules->find()->where(['property_id' => $propertyId])->first();
             if ($row === null) {
-                $current = new DepositDateRules();
-                if (
-                    $values['max_days_back'] === $current->maxDaysBack
-                    && $values['previous_month_until_day'] === $current->previousMonthUntilDay
-                ) {
-                    throw new BadRequestException('Nothing to change: it already reads like this.');
-                }
                 $row = $rules->newEmptyEntity();
                 $row->set('property_id', $propertyId, ['guard' => false]);
             }
             $row->patch($values, ['guard' => false]);
-            $rules->saveOrFail($row, $this->auditOptions(!$row->isNew()) + ['atomic' => false]);
+            $rules->saveOrFail($row, $this->auditOptions() + ['atomic' => false]);
         });
         $this->respondWithRules(DepositDateRules::of($propertyId));
     }
