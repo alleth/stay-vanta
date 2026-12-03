@@ -105,6 +105,14 @@ export const addBookingReference = (id, bookingReference) =>
   client.post(`/reservations/${id}/booking-reference`, { booking_reference: bookingReference })
     .then((r) => r.data.reservation)
 
+// Deposits: money taken for a reservation. Recording returns the reservation
+// with its deposits; a Manager's refund returns the deposit.
+export const recordDeposit = (id, data) =>
+  client.post(`/reservations/${id}/deposits`, data).then((r) => r.data.reservation)
+
+export const refundDeposit = (id, data) =>
+  client.post(`/deposits/${id}/refund`, data).then((r) => r.data.deposit)
+
 // Reverse room charge (Manager, reason required): reverses the stay's room
 // charge lines and downpayment credit on the open invoice (Billed → Not
 // billed). Refused once the invoice is settled.

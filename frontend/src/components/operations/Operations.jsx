@@ -41,7 +41,7 @@ const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`
 // `walk_in` → "Walk-in"; a booking source code → its words.
 const sourceLabel = (code) => (code === 'walk_in'
   ? 'Walk-in'
-  : (code ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))
+  : code === 'direct' ? 'Direct Booking' : (code ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))
 
 const shortDate = (ymd) => (ymd
   ? new Date(`${ymd}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -121,6 +121,12 @@ function CollectedTodayKpi({ revenue, pos }) {
           <span className="text-muted">Invoices settled</span>
           <span className="tabular-nums">{formatMoney(revenue.invoices)}</span>
         </div>
+        {revenue.deposits > 0 && (
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-muted">Deposits</span>
+            <span className="tabular-nums">{formatMoney(revenue.deposits)}</span>
+          </div>
+        )}
         {revenue.refunded > 0 && (
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-muted">Refunded</span>
@@ -715,12 +721,23 @@ function roomText(e) {
   return `${ROOM_EVENT_LABELS[e.event] ?? e.event} · Room ${e.room ?? '?'}${change}${e.reason ? ` · “${e.reason}”` : ''}`
 }
 
+const DEPOSIT_TEXT = {
+  received: 'Deposit received',
+  refunded: 'Deposit refunded',
+  refunded_on_cancel: 'Deposit refunded (booking cancelled)',
+  retained: 'Deposit retained',
+}
+
 function activityText(e) {
   if (e.type === 'access') return accessText(e)
   if (e.type === 'room') return roomText(e)
   if (e.type === 'guest') return guestText(e)
   if (e.type === 'config') return configText(e)
   if (e.type === 'invoice') return invoiceText(e)
+  if (e.type === 'deposit') {
+    return `${DEPOSIT_TEXT[e.event] ?? `Deposit ${e.event}`} · ${formatMoney(e.amount)}${e.method ? ` · ${refundMethodLabel(e.method)}` : ''}`
+      + `${e.guest ? ` · ${e.guest}` : ''}${e.reason ? ` · “${e.reason}”` : ''}`
+  }
   if (e.type === 'reservation') return reservationText(e)
   if (e.type === 'sale_refund') {
     return `Refunded order #${e.order_id} · ${formatMoney(e.amount)}${method(e)}${e.reason ? ` · “${e.reason}”` : ''}`
