@@ -3,7 +3,8 @@
 
 // `amount: null` means untouched: the field then follows the suggestion as the
 // estimate changes, and stops following once staff type their own figure.
-export const emptyDeposit = { amount: null, method: 'cash', reference: '' }
+// `date: ''` means received today.
+export const emptyDeposit = { amount: null, method: 'cash', reference: '', date: '', dateReason: '' }
 
 /** The amount the fields currently show, as a number (0 = no deposit). */
 export function depositAmount(value, total, suggestedPercent = 0) {
@@ -18,6 +19,7 @@ export const depositBody = (value, amount, key) => ({
   amount,
   method: value.method,
   ...(isWallet(value.method) ? { transaction_reference: value.reference.trim() } : {}),
+  ...(value.date ? { received_date: value.date, received_reason: value.dateReason.trim() } : {}),
   deposit_key: key,
 })
 
@@ -32,4 +34,10 @@ export const DEPOSIT_STATE = {
   applied: { label: 'Applied to invoice', bg: 'success' },
   refunded: { label: 'Refunded', bg: 'secondary' },
   retained: { label: 'Retained', bg: 'warning' },
+  voided: { label: 'Voided', bg: 'secondary' },
 }
+
+/** A hotel day (YYYY-MM-DD) as people read it, without shifting it by time zone. */
+export const fmtDay = (day) => (day
+  ? new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  : '—')

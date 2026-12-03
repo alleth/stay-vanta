@@ -3,6 +3,7 @@ import { Alert, Card, Form, Table } from '../ui'
 import { formatMoney } from '../../utils/format'
 import { refundMethodLabel } from '../../utils/refunds'
 import { actorLabel } from '../../utils/actors'
+import { fmtDay } from '../../utils/deposits'
 import { collections } from '../../api/finance'
 import { SkeletonCards } from '../Skeleton'
 import { StatTiles } from '../StatCard'
@@ -131,6 +132,14 @@ export function CollectionsReport({ allowMonthly }) {
             {formatMoney(data.collected.pos.total)} from POS sales and{' '}
             {formatMoney(data.collected.deposits?.total ?? 0)} in deposits.{data.refunded?.total > 0 && ' Refunded is money returned to guests on these days.'}
           </p>
+          {data.recorded_later?.count > 0 && (
+            <LateDeposits late={data.recorded_later} at="recorded_at" atLabel="Recorded"
+              title={`Includes ${data.recorded_later.count} deposit(s) recorded later · ${formatMoney(data.recorded_later.total)}`} />
+          )}
+          {data.voided_later?.count > 0 && (
+            <LateDeposits late={data.voided_later} at="voided_at" atLabel="Voided"
+              title={`${data.voided_later.count} deposit(s) voided later, no longer counted · ${formatMoney(data.voided_later.total)}`} />
+          )}
           {data.refunds?.length > 0 && <RefundsTable refunds={data.refunds} />}
         </>
       )}
@@ -141,6 +150,37 @@ export function CollectionsReport({ allowMonthly }) {
         </p>
       )}
     </>
+  )
+}
+
+// Why a day that had ended shows a different figure now: a deposit entered, or
+// voided, on a later day than the one it belongs to.
+function LateDeposits({ title, late, at, atLabel }) {
+  return (
+    <Card className="mb-8">
+      <Card.Header>{title}</Card.Header>
+      <Table hover>
+        <thead>
+          <tr>
+            <th>Received</th><th>{atLabel}</th><th>For</th><th>Method</th><th>By</th><th>Reason</th>
+            <th className="text-right">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {late.deposits.map((d) => (
+            <tr key={d.deposit_id}>
+              <td className="whitespace-nowrap text-xs">{fmtDay(d.received_on)}</td>
+              <td className="whitespace-nowrap text-xs text-muted">{new Date(d[at]).toLocaleString()}</td>
+              <td>{d.guest ?? '—'}</td>
+              <td>{refundMethodLabel(d.method)}</td>
+              <td className="text-xs">{actorLabel(d.actor)}</td>
+              <td className="max-w-[240px] text-xs text-muted">{d.reason ?? '—'}</td>
+              <td className="text-right tabular-nums">{formatMoney(d.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Card>
   )
 }
 

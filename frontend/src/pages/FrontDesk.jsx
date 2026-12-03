@@ -30,7 +30,7 @@ import ReservationHistory from '../components/ReservationHistory'
 import ReservationPrice from '../components/ReservationPrice'
 import { DIRECT, WALK_IN, isChannelSource, sourceLabel } from '../utils/bookingLabels'
 import DepositFields from '../components/DepositFields'
-import { DepositList, RecordDepositModal, RefundDepositModal } from '../components/ReservationDeposits'
+import { DepositList, RecordDepositModal, RefundDepositModal, VoidDepositModal } from '../components/ReservationDeposits'
 import { depositAmount, depositBody, depositsOnHand, emptyDeposit, isWallet } from '../utils/deposits'
 
 // Standard check-in is from noon; arriving earlier in the day is an early check-in.
@@ -1163,6 +1163,7 @@ function ReservationModal({
   const canDelete = can(P.FRONT_DESK_RESERVATION_DELETE)
   const canDeposit = can(P.FINANCE_DEPOSIT_RECORD)
   const canRefundDeposit = can(P.FINANCE_DEPOSIT_REFUND)
+  const canVoidDeposit = can(P.FINANCE_DEPOSIT_VOID)
   const suggestedPercent = isDirect ? 50 : 0
   // What a deposit may still be taken for: the quote less what's already held.
   const depositDue = editing
@@ -1901,7 +1902,8 @@ function ReservationModal({
               {(reservation.source !== WALK_IN || deposits.length > 0) && (
                 <DepositList deposits={deposits}
                   onRecord={mayRecordDeposit ? () => setDepositDialog({ type: 'record' }) : undefined}
-                  onRefund={canRefundDeposit ? (d) => setDepositDialog({ type: 'refund', deposit: d }) : undefined} />
+                  onRefund={canRefundDeposit ? (d) => setDepositDialog({ type: 'refund', deposit: d }) : undefined}
+                  onVoid={canVoidDeposit ? (d) => setDepositDialog({ type: 'void', deposit: d }) : undefined} />
               )}
               <ReservationPrice reservationId={reservation.id} rooms={rooms} rates={rates} />
               <ReservationHistory key={depositChanges} reservationId={reservation.id} rooms={rooms} />
@@ -1932,6 +1934,13 @@ function ReservationModal({
       <RecordDepositModal reservation={reservation} due={depositDue}
         onHide={() => setDepositDialog(null)}
         onRecorded={(saved) => depositsChanged(saved?.deposits ?? deposits)} />
+    )}
+    {depositDialog?.type === 'void' && (
+      <VoidDepositModal deposit={depositDialog.deposit} reservation={reservation}
+        onHide={() => setDepositDialog(null)}
+        onVoided={(saved) => depositsChanged(
+          deposits.map((d) => (d.id === saved?.id ? { ...d, ...saved } : d)),
+        )} />
     )}
     {depositDialog?.type === 'refund' && (
       <RefundDepositModal deposit={depositDialog.deposit} reservation={reservation}

@@ -21,6 +21,7 @@ import {
 } from '../components/settings/ConfigModals'
 import ChangeLog from '../components/settings/ChangeLog'
 import RolesPanel from '../components/settings/RolesPanel'
+import DepositRules from '../components/settings/DepositRules'
 
 // Settings (build step 9): the property's configuration — rooms, room rates,
 // promo rates, extra charges and booking sources — and the change log that
@@ -362,6 +363,12 @@ export default function Settings() {
               A source is added the first time a promo rate names it, and its code never changes (bookings keep it).
             </p>
           </Tab>
+
+          {can(P.SETTINGS_CONFIGURATION_VIEW) && (
+            <Tab eventKey="deposits" title="Deposits">
+              <DepositRules propertyId={propertyId} canManage={can(P.SETTINGS_DEPOSIT_RULE_MANAGE)} />
+            </Tab>
+          )}
 
           {canSeeLog && (
             <Tab eventKey="log" title="Change log">
