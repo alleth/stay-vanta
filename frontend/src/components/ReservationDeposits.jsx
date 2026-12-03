@@ -117,7 +117,7 @@ export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
         onVoided(saved)
         notify(NOTICES.depositVoided(deposit.amount, reservation))
       }}>
-      <ExportWarning date={deposit.received_on} exports={exported} effect="That file still counts this deposit." />
+      <ExportWarning date={deposit.received_on} exports={exported} effect="A file made after the deposit was recorded still counts it." />
     </ReasonModal>
   )
 }
