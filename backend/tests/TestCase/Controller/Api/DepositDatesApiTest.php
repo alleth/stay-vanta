@@ -220,6 +220,48 @@ class DepositDatesApiTest extends TestCase
         $this->assertSame($this->day(-1) . ',0,0,500,500,0,500,500,0', trim($lines[1]));
     }
 
+    public function testTheEventNotesAnExportThatHadAlreadyCoveredTheDay(): void
+    {
+        $this->take($this->adminToken, ['received_date' => $this->day(-1), 'received_reason' => 'Late']);
+        $first = $this->lastDepositId();
+        $this->assertArrayNotHasKey('exported_before', $this->changesOf($first, 'received'));
+
+        $this->callAs($this->adminToken, 'GET', sprintf(
+            '/api/finance/collections/export?from=%s&to=%s',
+            $this->day(-1),
+            $this->day(0),
+        ));
+        $this->assertResponseOk();
+
+        $this->take($this->adminToken, ['received_date' => $this->day(-1), 'received_reason' => 'Later still']);
+        $noted = $this->changesOf($this->lastDepositId(), 'received')['exported_before'];
+        $this->assertCount(1, $noted);
+        $this->assertSame($this->day(-1), $noted[0]['from']);
+        $this->assertSame($this->day(0), $noted[0]['to']);
+        $this->assertNotEmpty($noted[0]['exported_by']);
+
+        $this->callAs($this->adminToken, 'POST', "/api/deposits/$first/void", ['reason' => 'Wrong']);
+        $this->assertResponseOk($this->body());
+        $this->assertCount(1, $this->changesOf($first, 'voided')['exported_before']);
+
+        // Before voiding one received today, the same file is pointed out.
+        $url = '/api/deposit-date-check?date=' . $this->day(0) . '&for=void';
+        $this->callAs($this->adminToken, 'GET', $url);
+        $this->assertResponseOk($this->body());
+        $this->assertCount(1, $this->responseJson()['deposit_date']['exports']);
+        $this->callAs($this->deskToken, 'GET', $url);
+        $this->assertResponseCode(403);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function changesOf(int $depositId, string $type): array
+    {
+        return (array)$this->getTableLocator()->get('DepositEvents')->find()
+            ->where(['deposit_id' => $depositId, 'event_type' => $type])->firstOrFail()->get('changes');
+    }
+
     public function testAManagerVoidsAWrongEntryOnceAndItCountsNowhere(): void
     {
         $this->take($this->adminToken, ['received_date' => $this->day(-1), 'received_reason' => 'Late']);

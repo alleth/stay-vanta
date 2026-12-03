@@ -8,6 +8,7 @@ use App\Model\BusinessTime;
 use App\Model\Entity\Deposit;
 use App\Model\Entity\Invoice;
 use App\Model\Entity\Reservation;
+use App\Model\Finance\CollectionExports;
 use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
@@ -295,6 +296,7 @@ class DepositsTable extends Table
                     $receivedAt = BusinessTime::midnightOf($day->format('Y-m-d'))->addHours(12);
                     $context = $context->withReason($receivedReason);
                     $changes['received_on'] = $day->format('Y-m-d');
+                    $changes += $this->exportedBefore($propertyId, $changes['received_on']);
                 }
 
                 /** @var \App\Model\Entity\Deposit $deposit */
@@ -550,6 +552,20 @@ class DepositsTable extends Table
     }
 
     /**
+     * What a `received` (earlier day) or `voided` event notes when a
+     * collections export covering the day had already been made (G7); nothing
+     * otherwise.
+     *
+     * @return array{exported_before?: list<array<string, mixed>>}
+     */
+    private function exportedBefore(int $propertyId, string $day): array
+    {
+        $exports = CollectionExports::covering($propertyId, $day);
+
+        return $exports === [] ? [] : ['exported_before' => $exports];
+    }
+
+    /**
      * Void a wrong entry (G8): a held deposit with nothing refunded, received
      * on a day the property's date rules still open today. It then counts on
      * no day; its received date is never edited, so it is entered again. With a
@@ -579,7 +595,8 @@ class DepositsTable extends Table
             $locked->set('state', self::VOIDED);
             $this->saveOrFail($locked, ['atomic' => false]);
             $this->events()->record($context, DepositEventsTable::VOIDED, $locked, [
-                'changes' => ['state' => [self::HELD, self::VOIDED], 'received_on' => $day->format('Y-m-d')],
+                'changes' => ['state' => [self::HELD, self::VOIDED], 'received_on' => $day->format('Y-m-d')]
+                    + $this->exportedBefore((int)$locked->property_id, $day->format('Y-m-d')),
                 'columns' => [
                     'amount' => -round((float)$locked->amount, 2),
                     'reservation_id' => $locked->reservation_id,
