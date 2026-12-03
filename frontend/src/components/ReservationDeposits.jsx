@@ -99,7 +99,7 @@ export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
   useEffect(() => {
     let active = true
     // Only a warning: if it can't be checked, the void is still allowed.
-    checkDepositDate(deposit.received_on)
+    checkDepositDate(deposit.received_on, { forVoid: true })
       .then((r) => { if (active) setExported(r?.exports ?? []) })
       .catch(() => {})
     return () => { active = false }
