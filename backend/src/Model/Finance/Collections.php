@@ -24,8 +24,8 @@ use Cake\ORM\Query\SelectQuery;
  * Net Collected = in − out. A past day never changes once it has ended.
  * Outstanding = open invoices now.
  *
- * Deposits (Reservation Types phase 2): a deposit is cash in the day it is
- * received (`deposit_events`), so an invoice it was applied to is settled for
+ * Deposits (Reservation Types): a deposit is cash in the day it is received
+ * (`deposits.received_at`), so an invoice it was applied to is settled for
  * its total less the deposits applied (what was actually paid then), and an
  * open invoice's outstanding is its total less the deposits applied. A refund
  * of a deposit is cash out on the day it went back. Applying, retaining and
@@ -254,6 +254,20 @@ class Collections
             ];
         }
 
+        $depositEvents = $this->window($this->fetchTable('DepositEvents')->find()->where([
+            'property_id' => $this->propertyId,
+            'event_type IN' => DepositEventsTable::REFUND_TYPES,
+        ]), 'occurred_at', $from, $to)->all();
+        foreach ($depositEvents as $e) {
+            $items[] = [
+                'id' => 'deposit-event-' . $e->id, 'kind' => 'deposit', 'type' => $e->event_type,
+                'at' => $e->occurred_at, 'invoice_id' => null, 'order_id' => null,
+                'deposit_id' => (int)$e->deposit_id, 'reservation_id' => (int)$e->reservation_id,
+                'amount' => round(-(float)$e->amount, 2), 'method' => $e->method,
+                'actor_id' => $e->actor_id, 'recorded' => true, 'reason' => $e->reason,
+            ];
+        }
+
         usort($items, fn($a, $b) => [$b['at'], $b['id']] <=> [$a['at'], $a['id']]);
 
         return $items;
@@ -343,12 +357,10 @@ class Collections
             2,
         );
         $pos = $this->paidSales($from, $to);
+        // On the day the money was received (`received_at`), not recorded.
         $deposits = $this->total($this->window(
-            $this->fetchTable('DepositEvents')->find()->where([
-                'property_id' => $this->propertyId,
-                'event_type' => DepositEventsTable::RECEIVED,
-            ]),
-            'occurred_at',
+            $this->fetchTable('Deposits')->find()->where(['property_id' => $this->propertyId]),
+            'received_at',
             $from,
             $to,
         ), 'amount');

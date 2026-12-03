@@ -25,6 +25,27 @@ class BookingSourcesTable extends Table
     /** The fixed, non-configurable "guest just walked in" source. */
     public const WALK_IN = 'walk_in';
 
+    /** Direct Booking (Reservation Types phase 3): no channel sold it. A constant, never a row. */
+    public const DIRECT = 'direct';
+
+    /**
+     * Whether a reservation's source is an online channel (a `booking_sources`
+     * code), as opposed to the two built-in types.
+     */
+    public static function isChannel(string $source): bool
+    {
+        return $source !== self::WALK_IN && $source !== self::DIRECT;
+    }
+
+    /**
+     * A reservation's type: `walk_in`, `direct` or `online`. It never changes
+     * after the reservation is made.
+     */
+    public static function typeOf(string $source): string
+    {
+        return self::isChannel($source) ? 'online' : $source;
+    }
+
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -76,7 +97,7 @@ class BookingSourcesTable extends Table
     {
         $base = strtolower(trim((string)preg_replace('/[^a-z0-9]+/i', '_', $name)));
         $base = trim($base, '_');
-        if ($base === '' || $base === self::WALK_IN) {
+        if ($base === '' || $base === self::WALK_IN || $base === self::DIRECT) {
             $base = 'source';
         }
 
@@ -115,6 +136,9 @@ class BookingSourcesTable extends Table
         if (mb_strtolower($name) === 'walk-in' || mb_strtolower($name) === 'walk in') {
             throw new InvalidArgumentException('"Walk-in" isn\'t a bookable OTA source.');
         }
+        if (in_array(mb_strtolower($name), ['direct', 'direct booking'], true)) {
+            throw new InvalidArgumentException('"Direct" is a reservation type, not an online booking source.');
+        }
 
         $existing = $this->find()
             ->where(['BookingSources.property_id' => $propertyId])
@@ -146,6 +170,9 @@ class BookingSourcesTable extends Table
     {
         if ($code === self::WALK_IN) {
             return 'Walk-in';
+        }
+        if ($code === self::DIRECT) {
+            return 'Direct Booking';
         }
 
         $row = $this->find()

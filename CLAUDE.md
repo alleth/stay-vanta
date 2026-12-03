@@ -89,6 +89,8 @@ Subscribers.
 | Settle | Record payment on an invoice and issue its SI/OR numbers | "Close", "pay" for invoices |
 | Open / Settled | The two invoice states | |
 | Reservation | A booking or stay record | Mixing "booking"/"stay" as the record's name |
+| Walk-in · Direct Booking · Online Booking | Reservation types (`source`: `walk_in`, `direct`, a booking source's code) | "Direct" as a booking-source name |
+| Deposit | Money taken for a reservation before its bill is settled | "Downpayment" for new money (the old automatic 50% keeps the name) |
 | Purchase order | Always in full | "PO", "order" |
 | POS sale states | Paid (collected at sale) · Charged to room (on an invoice) · Unpaid | |
 | Room status | Occupancy: Occupied · Vacant · Reserved (from reservations only). Service: In service · Maintenance · Out of service (`rooms.service_status`, G4). Later Clean/Dirty/Inspected | "Available" on screens (code value stays `available`) |
@@ -239,7 +241,7 @@ Guest search and matching go in POST bodies, and the Apache log drops query stri
 
 ### Permission strategy
 - **Phase 1 (build step 4, no DB change) — done:** `App\Auth\Permissions` defines the
-  `module.resource.action` constants (39 as of step 10) and a fixed map from each role value to its permissions; the
+  `module.resource.action` constants (50 with deposits) and a fixed map from each role value to its permissions; the
   approved catalog, design rules and endpoint map are **`docs/PERMISSIONS.md`** (the source of
   truth; `PermissionsTest` keeps code and document identical). **Every API action calls
   `$this->authorize(Permissions::X)`** first (after `allowMethod()`); data-dependent checks use
@@ -626,6 +628,8 @@ would make the key attacker-controlled.
   `APP_COLLECTED_MODEL` switch, L-D4). `historical()` (a refund lowers the day its invoice or sale
   was collected) survives only for `App\Model\Finance\Restatement` (`bin/cake cash_restatement`,
   read-only), which lists what differs between the two models per property.
+- **Deposits** are cash in on their `received_at` day; an invoice they're applied to is Collected
+  at settlement for the balance only, and their refunds are Refunded on the day the money goes back.
 - **Collected = cash in**: settled invoices at the full amount settled (by `settled_at`, stamped in
   `InvoicesTable::settle`) + `paid` `food_orders.total` (by `created`; a later cancellation doesn't
   undo it). **Refunded = cash out** on the day it went back: `refunded` / `refunded_on_cancel`
@@ -695,7 +699,7 @@ beneficiaries. Each beneficiary (`discount_type` senior|pwd, name, ID) gets its 
   slugified once and never changes (it's what `reservations.source` stores). `walk_in` is a
   constant (`BookingSourcesTable::WALK_IN`), not a row. Don't seed default sources.
 - **Walk-in vs online**: `add()` decides from `source`, not the form. A walk-in forces `check_in` to
-  today, saves `checked_in`, flips the room to `occupied` — no early check-in fee, no downpayment,
+  today, saves `checked_in`, flips the room to `occupied` — no early check-in fee, no deposit,
   and `booking_reference`/`sold_rate`/channel discount nulled. An online booking is saved `booked`,
   may leave `booking_reference` blank (a value with no letter or digit, like "-", is refused when
   entered; `?booking_reference=missing` lists the gaps) and fill it later with
@@ -707,7 +711,7 @@ beneficiaries. Each beneficiary (`discount_type` senior|pwd, name, ID) gets its 
   is refused for anyone but `admin` — except a receptionist's walk-in, whose date is simply forced
   to today. Its status follows the dates (ended on/before today → `checked_out`, room untouched;
   still going → `checked_in`, room occupied), and `checked_in_at`/`checked_out_at` are the stay's
-  own dates so it doesn't count toward today's activity. No downpayment; collected once its room
+  own dates so it doesn't count toward today's activity. Collected once its room
   charge is posted and the invoice settled, as usual. Moving an existing booking's check-in into the past is admin-only too.
 - **No double-booking**: the `roomAvailable` build rule rejects overlap on `[check_in, check_out)`
   among `HOLDS_ROOM` statuses — plus `checked_out` when a past stay is being entered (check-out
@@ -731,9 +735,19 @@ beneficiaries. Each beneficiary (`discount_type` senior|pwd, name, ID) gets its 
   still opens `ReservationModal`: when
   `editBlockReason()` (settled / cancelled / a stay a non-admin can't change) returns a reason, it
   opens as a **read-only view** — the form inside a disabled `<fieldset>`, only a Close button.
-- **Downpayment**: an advance booking (check-in after today, guest on file) collects 50% as an
-  immediately-settled invoice (`InvoicesTable::settledInvoiceWith`), so it counts as collected that
-  day. `collectAdvanceDownpayment()` is shared by `add()` and `edit()`. Cancel from `booked`
+- **Reservation types** are Walk-in, Direct Booking (`direct`, a constant, never a
+  `booking_sources` row) and Online Booking. The type never changes after booking. Booking ID,
+  sold rate, channel discount and promo rates belong to Online only.
+- **Deposits** (`DepositsTable`, `deposits` + `deposit_events`): nothing is collected
+  automatically. Staff take one through `take()` (Direct or Online, booked or checked in, guest on
+  file, SI and OR booklets registered, wallet reference, never more than the quoted total, once per
+  request key). Posting the room charge applies held deposits; the invoice total stays whole and
+  they come off the balance due; nothing may leave an invoice worth less than its applied deposits.
+  Cancel gives back 90% and keeps 10%; a Manager can refund (`finance.deposit.refund`, reason). An
+  edit may not quote below the deposits held, and a reservation with one can't be deleted.
+  Collected counts a deposit on `received_at`. A received date can't be entered yet.
+- **Earlier downpayments** (the automatic 50%, before deposits): `reservations.downpayment` is no
+  longer written; existing ones and their `downpayment_credit` lines stand. Cancel from `booked`
   requires `refund_method` and records a `refunded_on_cancel` event for 90% (cash out today),
   retaining 10%; the settled downpayment invoice never changes.
 - **Room charge**: `ReservationsController::postRoomCharge()` posts the itemized `quote()` onto

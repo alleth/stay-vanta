@@ -25,7 +25,7 @@ use Throwable;
  * duplicate-request refusal, property isolation, and the money: Collected
  * counts a deposit on the day received, an invoice it was applied to is
  * settled for the balance, Refunded counts money given back, Outstanding
- * deducts what's applied. Nothing here reaches an endpoint (phase 3).
+ * deducts what's applied. The endpoints are DirectBookingDepositsApiTest's.
  */
 class DepositsTest extends TestCase
 {
@@ -161,6 +161,20 @@ class DepositsTest extends TestCase
         $this->assertSame(1000.0, $money->figures(null, null)['net']);
     }
 
+    public function testTheDayReceivedCountsEvenWhenItWasRecordedLater(): void
+    {
+        $this->receive(1000.0, null, $this->at('2026-04-05', 10));
+        // Nothing can enter an earlier date yet, so move it through the connection.
+        $this->getTableLocator()->get('Deposits')->updateAll(
+            ['received_at' => $this->at('2026-04-02', 10)],
+            ['property_id' => $this->propertyId],
+        );
+        $money = new Collections($this->propertyId);
+        $this->assertSame(1000.0, $money->figuresOn('2026-04-02')['collected']['deposits']['total']);
+        $this->assertSame(0.0, $money->figuresOn('2026-04-05')['collected']['total']);
+        $this->assertSame(1000.0, $money->figures(null, null)['net']);
+    }
+
     public function testTheInvoiceKeepsItsTotalAndTheDepositComesOffTheBalance(): void
     {
         $this->receive(1000.0, null, $this->at('2026-04-01', 10));
@@ -216,7 +230,7 @@ class DepositsTest extends TestCase
     {
         $this->receive(1000.0, null, $this->at('2026-04-01', 10));
         $deposit = $this->getTableLocator()->get('Deposits')->find()->firstOrFail();
-        $cancelled = $this->deposits->refundOnCancel($this->context($this->at('2026-04-03', 9)), $deposit, 900.0, 'gcash');
+        $cancelled = $this->deposits->refundOnCancel($this->context($this->at('2026-04-03', 9)), $deposit, 900.0, 'gcash', 'GC-9');
         $this->assertSame(DepositsTable::RETAINED, $cancelled->state);
         $this->assertSame(1, $this->events(DepositEventsTable::REFUNDED_ON_CANCEL));
         $this->assertSame(1, $this->events(DepositEventsTable::RETAINED));
@@ -228,7 +242,7 @@ class DepositsTest extends TestCase
 
         // Settling it a second time is refused and records nothing.
         try {
-            $this->deposits->refundOnCancel($this->context(), $deposit, 900.0, 'gcash');
+            $this->deposits->refundOnCancel($this->context(), $deposit, 900.0, 'gcash', 'GC-9');
             $this->fail('a second settlement must be refused');
         } catch (RuntimeException) {
             $this->assertSame(1, $this->events(DepositEventsTable::REFUNDED_ON_CANCEL));

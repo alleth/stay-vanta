@@ -29,4 +29,11 @@ class Deposit extends Entity
      * @var array<string, bool>
      */
     protected array $_accessible = [];
+
+    /**
+     * The request key is for refusing repeats, not for showing.
+     *
+     * @var list<string>
+     */
+    protected array $_hidden = ['duplicate_request_key'];
 }

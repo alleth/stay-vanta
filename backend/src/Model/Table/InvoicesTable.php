@@ -284,17 +284,46 @@ class InvoicesTable extends Table
         string $sourceType,
         int $sourceId,
         string $type = InvoiceEventsTable::LINE_REVERSED_ON_CANCEL,
+        bool $checkDeposits = true,
     ): int {
-        return $this->getConnection()->transactional(function () use ($context, $sourceType, $sourceId, $type): int {
+        $work = function () use ($context, $sourceType, $sourceId, $type, $checkDeposits): int {
             $lines = $this->InvoiceLines->find('active')
                 ->where(['InvoiceLines.source_type' => $sourceType, 'InvoiceLines.source_id' => $sourceId])
                 ->all();
+            $invoiceIds = [];
             foreach ($lines as $line) {
-                $this->reverseLine($context, $line, $type);
+                $this->writeReversal($context, $line, $type);
+                $invoiceIds[(int)$line->invoice_id] = true;
+            }
+            if ($checkDeposits) {
+                foreach (array_keys($invoiceIds) as $invoiceId) {
+                    $this->assertDepositsCovered($this->get($invoiceId));
+                }
             }
 
             return $lines->count();
-        });
+        };
+
+        return $this->getConnection()->transactional($work);
+    }
+
+    /**
+     * The deposits applied to an invoice may never be worth more than the
+     * invoice: refuse a change (or a settlement) that would leave it so, since
+     * the balance would be negative and the excess couldn't be given back.
+     *
+     * @throws \RuntimeException When they are.
+     */
+    public function assertDepositsCovered(Invoice $invoice): void
+    {
+        $applied = $this->deposits()->appliedTo($invoice);
+        if ($applied > round((float)$invoice->total, 2)) {
+            throw new RuntimeException(sprintf(
+                'Deposits of %s are applied to this invoice, which would then total only %s.',
+                number_format($applied, 2),
+                number_format((float)$invoice->total, 2),
+            ));
+        }
     }
 
     /**
@@ -306,6 +335,20 @@ class InvoicesTable extends Table
      *   reason) or LINE_REVERSED_ON_CANCEL.
      */
     public function reverseLine(EventContext $context, InvoiceLine $line, string $type): InvoiceLine
+    {
+        return $this->getConnection()->transactional(function () use ($context, $line, $type): InvoiceLine {
+            $reversal = $this->writeReversal($context, $line, $type);
+            $this->assertDepositsCovered($this->get($line->invoice_id));
+
+            return $reversal;
+        });
+    }
+
+    /**
+     * The reversal itself, without the deposit check its callers make once
+     * every line of their change is written.
+     */
+    private function writeReversal(EventContext $context, InvoiceLine $line, string $type): InvoiceLine
     {
         return $this->getConnection()->transactional(function () use ($context, $line, $type): InvoiceLine {
             $invoice = $this->lock($this->get($line->invoice_id));
@@ -360,6 +403,8 @@ class InvoicesTable extends Table
                 if ($locked->status !== 'open') {
                     throw new RuntimeException('Invoice is not open.');
                 }
+                // Before any receipt number is taken.
+                $this->assertDepositsCovered($locked);
 
                 /** @var \App\Model\Table\ReceiptSeriesTable $series */
                 $series = TableRegistry::getTableLocator()->get('ReceiptSeries');

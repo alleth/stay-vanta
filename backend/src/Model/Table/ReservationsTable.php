@@ -69,6 +69,8 @@ class ReservationsTable extends Table
         ]);
         $this->hasMany('ReservationDiscounts', ['dependent' => true]);
         $this->hasMany('ReservationExtraCharges', ['dependent' => true]);
+        // Money taken against it; never deleted with it (DepositsTable owns them).
+        $this->hasMany('Deposits');
     }
 
     /**

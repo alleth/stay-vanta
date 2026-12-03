@@ -8,6 +8,7 @@ use App\Auth\StaffHierarchy;
 use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
 use App\Model\Finance\Collections;
+use App\Model\Table\DepositEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
 use Cake\Http\Exception\BadRequestException;
@@ -55,6 +56,17 @@ class OperationsController extends AppController
         ReservationEventsTable::CANCELLED,
         ReservationEventsTable::CANCELLED_AFTER_PAYMENT,
         ReservationEventsTable::DELETED,
+    ];
+
+    /**
+     * Deposit events shown in the activity feed: money taken, given back or
+     * kept. Applying one shows through the invoice's own lines.
+     */
+    private const FEED_DEPOSIT_EVENTS = [
+        DepositEventsTable::RECEIVED,
+        DepositEventsTable::REFUNDED_ON_CANCEL,
+        DepositEventsTable::RETAINED,
+        DepositEventsTable::REFUNDED,
     ];
 
     /** The trailing window for the sales trend, top sellers and most-used stock. */
@@ -114,6 +126,7 @@ class OperationsController extends AppController
                 'collected' => $today['collected']['total'],
                 'invoices' => $today['collected']['invoices']['total'],
                 'pos' => $today['collected']['pos']['total'],
+                'deposits' => $today['collected']['deposits']['total'],
                 'refunded' => $today['refunded']['total'],
                 'net' => $today['net'],
             ],
@@ -661,6 +674,7 @@ class OperationsController extends AppController
                     ['event_table' => 'food_order_events', 'event_type IN' => ['placed', 'refunded']],
                     ['event_table' => 'invoice_events', 'event_type IN' => self::FEED_INVOICE_EVENTS],
                     ['event_table' => 'reservation_events', 'event_type IN' => self::FEED_RESERVATION_EVENTS],
+                    ['event_table' => 'deposit_events', 'event_type IN' => self::FEED_DEPOSIT_EVENTS],
                     // Configuration (step 9, C4): price changes (updates) and deletions;
                     // everything else is in Settings → Change log.
                     "event_table = 'config_changes' AND EXISTS (SELECT 1 FROM config_changes cc
@@ -701,7 +715,12 @@ class OperationsController extends AppController
         $accessEventIds = [];
         $guestEventIds = [];
         $roomEventIds = [];
+        $depositEventIds = [];
         foreach ($rows as $row) {
+            if ($row['event_table'] === 'deposit_events') {
+                $depositEventIds[] = (int)$row['event_id'];
+                continue;
+            }
             if ($row['event_table'] === 'room_events') {
                 $roomEventIds[] = (int)$row['event_id'];
                 continue;
@@ -739,6 +758,7 @@ class OperationsController extends AppController
         $accessLines = $this->accessFeedLines($accessEventIds);
         $guestLines = $this->guestFeedLines($guestEventIds);
         $roomLines = $this->roomFeedLines($roomEventIds);
+        $depositLines = $this->depositFeedLines($depositEventIds);
         $movements = $movementIds === [] ? [] : $this->fetchTable('StockMovements')->find()
             ->contain([
                 'InventoryItems' => ['fields' => ['id', 'name', 'unit']],
@@ -771,6 +791,12 @@ class OperationsController extends AppController
                         'unit' => $m->inventory_item?->unit,
                         'reason' => $m->reason,
                     ];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'deposit_events') {
+                if (isset($depositLines[(int)$row['event_id']])) {
+                    $events[] = $depositLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -880,6 +906,43 @@ class OperationsController extends AppController
                 'line' => $e->changes['reverses']['description'] ?? null,
                 'reason' => $e->reason,
                 'method' => $e->method,
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Feed lines for deposits: money taken, given back or kept, with who, the
+     * guest as the event recorded them, the method and the reason.
+     *
+     * @param list<int> $eventIds deposit_events ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function depositFeedLines(array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable('DepositEvents')->find()->where(['id IN' => $eventIds])->all()->toList();
+        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $actors = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $lines[(int)$e->id] = [
+                'type' => 'deposit',
+                'id' => 'deposit-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($actors[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'deposit_id' => (int)$e->deposit_id,
+                'reservation_id' => (int)$e->reservation_id,
+                'guest' => $e->snapshot['guest_name'] ?? null,
+                'amount' => round(abs((float)$e->amount), 2),
+                'method' => $e->method,
+                'reason' => $e->reason,
             ];
         }
 

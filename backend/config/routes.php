@@ -226,6 +226,13 @@ return function (RouteBuilder $routes): void {
             '/reservations/{id}/post-room-charge',
             ['controller' => 'Reservations', 'action' => 'postCharge'],
         )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Reservation Types phase 3: take a deposit; a Manager gives one back.
+        $builder->post(
+            '/reservations/{id}/deposits',
+            ['controller' => 'Reservations', 'action' => 'addDeposit'],
+        )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/deposits/{id}/refund', ['controller' => 'Deposits', 'action' => 'refund'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         // Reservation Types phase 1: fill in a missing online Booking ID later.
         $builder->post(
             '/reservations/{id}/booking-reference',

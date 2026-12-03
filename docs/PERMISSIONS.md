@@ -81,6 +81,8 @@ several properties.
 | `finance.receipt_series.manage` | M | Manager, Accountant | | Finance |
 | `finance.collections.export` | M | Manager, Accountant, Property Owner | | Finance |
 | `finance.invoice.export` | M | Manager, Accountant | | Finance |
+| `finance.deposit.record` | M, FD | Manager, Front Desk, Accountant | | Finance |
+| `finance.deposit.refund` | M | Manager, Accountant | yes | Finance |
 | `front_desk.reservation.view` | M, FD | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Front Desk |
 | `front_desk.reservation.manage` | M, FD | Manager, Front Desk | | Front Desk |
 | `front_desk.reservation.backdate` | M | Manager | yes | Front Desk |
@@ -115,7 +117,7 @@ several properties.
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
 
-48 permissions: 3 platform, 45 property.
+50 permissions: 3 platform, 47 property.
 
 ## Endpoint map
 
@@ -134,6 +136,8 @@ several properties.
 | `POST /invoices/{id}/lines/{lineId}/reverse` | `finance.invoice.reverse` | Needs `reason`; open invoices only (build step 6) |
 | `POST /invoices/{id}/refund` | `finance.invoice.refund` | Needs `reason`, `amount`, `method`; settled invoices only, up to what's refundable; a repeated `refund_key` is 409 (build step 7c) |
 | `POST/PATCH/PUT/DELETE /receipt-series…` | `finance.receipt_series.manage` | |
+| `POST /reservations/{id}/deposits` (and `deposit` on `POST /reservations`) | `finance.deposit.record` | Online or Direct Booking, booked or checked in; booklets registered; never more than the quoted total; a repeated `deposit_key` is 409. Not kept in read-only |
+| `POST /deposits/{id}/refund` | `finance.deposit.refund` | Needs `reason`, `amount`, `method`, `refund_key`; a retained deposit, or a held one in full. Kept in read-only |
 | `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |
 | Booking or moving a check-in before today | `front_desk.reservation.backdate` | Rule kept: a walk-in without it is forced to today, not refused. Needs `reason` (step 8) |
@@ -189,7 +193,7 @@ allows: `report` | `grace` | `read_only` | `suspend`, B5):
 
 - **Grace (7 days):** everything, with a warning.
 - **Read-only (30 days):** every `view` permission (`Permissions::isView()`) plus
-  `Permissions::READ_ONLY_KEEPS`: settling invoices, recording refunds (invoice and POS), and
+  `Permissions::READ_ONLY_KEEPS`: settling invoices, recording refunds (invoice, POS and deposit), and
   account security (deactivate, reactivate, reset a password; creating an account is refused, B2).
   `Permissions::WIND_DOWN` (`front_desk.reservation.manage`) is withheld but still allowed for two
   named actions through `authorizeWindDown()`: checking a guest out, and posting the room charge of

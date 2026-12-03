@@ -451,8 +451,8 @@ class BackdatedReservationsApiTest extends TestCase
         $id = $body['reservation']['id'];
 
         // An invoice needs a guest. Attached after booking on purpose: booked
-        // with one, this advance booking would take a downpayment, and that
-        // locks edits for its own reason — this test is about settlement.
+        // to keep the booking itself as plain as possible: this test is about
+        // settlement.
         $guests = $this->getTableLocator()->get('Guests');
         $guest = $guests->saveOrFail($guests->newEntity([
             'property_id' => $this->propertyId,

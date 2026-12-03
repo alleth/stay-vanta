@@ -43,6 +43,8 @@ final class Permissions
     public const FINANCE_RECEIPT_SERIES_MANAGE = 'finance.receipt_series.manage';
     public const FINANCE_COLLECTIONS_EXPORT = 'finance.collections.export';
     public const FINANCE_INVOICE_EXPORT = 'finance.invoice.export';
+    public const FINANCE_DEPOSIT_RECORD = 'finance.deposit.record';
+    public const FINANCE_DEPOSIT_REFUND = 'finance.deposit.refund';
 
     // Front Desk
     public const FRONT_DESK_RESERVATION_VIEW = 'front_desk.reservation.view';
@@ -112,6 +114,8 @@ final class Permissions
         self::FINANCE_RECEIPT_SERIES_MANAGE,
         self::FINANCE_COLLECTIONS_EXPORT,
         self::FINANCE_INVOICE_EXPORT,
+        self::FINANCE_DEPOSIT_RECORD,
+        self::FINANCE_DEPOSIT_REFUND,
         self::FRONT_DESK_RESERVATION_VIEW,
         self::FRONT_DESK_RESERVATION_MANAGE,
         self::FRONT_DESK_RESERVATION_BACKDATE,
@@ -156,6 +160,7 @@ final class Permissions
         self::PLATFORM_ROLE_MANAGE,
         self::FINANCE_INVOICE_REVERSE,
         self::FINANCE_INVOICE_REFUND,
+        self::FINANCE_DEPOSIT_REFUND,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,
         self::FRONT_DESK_RESERVATION_DELETE,
@@ -169,6 +174,7 @@ final class Permissions
         self::FINANCE_COLLECTIONS_VIEW,
         self::FINANCE_INVOICE_VIEW,
         self::FINANCE_INVOICE_SETTLE,
+        self::FINANCE_DEPOSIT_RECORD,
         self::FRONT_DESK_RESERVATION_VIEW,
         self::FRONT_DESK_RESERVATION_MANAGE,
         self::GUESTS_GUEST_VIEW,
@@ -232,6 +238,7 @@ final class Permissions
             self::STAFF_ACCESS_HISTORY_VIEW,
             self::FINANCE_INVOICE_REVERSE,
             self::FINANCE_INVOICE_REFUND,
+            self::FINANCE_DEPOSIT_REFUND,
             self::FRONT_DESK_RESERVATION_BACKDATE,
             self::FRONT_DESK_RESERVATION_CORRECT,
             self::FRONT_DESK_RESERVATION_DELETE,
@@ -266,6 +273,8 @@ final class Permissions
     public const READ_ONLY_KEEPS = [
         self::FINANCE_INVOICE_SETTLE,
         self::FINANCE_INVOICE_REFUND,
+        // Paying a guest back stays possible; taking a new deposit doesn't.
+        self::FINANCE_DEPOSIT_REFUND,
         self::POS_SALE_CANCEL_PAID,
         self::STAFF_ACCOUNT_MANAGE,
         // A lapsed hotel can still take its data (A7, step 10c).

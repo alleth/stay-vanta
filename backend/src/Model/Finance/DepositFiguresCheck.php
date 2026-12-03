@@ -33,6 +33,7 @@ final class DepositFiguresCheck
         // Lines carry no property: through their invoice.
         ['invoice_lines', 'created', 'invoice_id IN (SELECT id FROM invoices WHERE property_id = ?)'],
         ['deposit_events', 'occurred_at', 'property_id = ?'],
+        ['deposits', 'received_at', 'property_id = ?'],
     ];
 
     /**
