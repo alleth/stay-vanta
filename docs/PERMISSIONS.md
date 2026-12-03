@@ -134,7 +134,7 @@ several properties.
 | `POST /invoices/{id}/settle` | `finance.invoice.settle` | Locked, recorded once; a second settle is 400 |
 | `POST /reservations/{id}/reverse-room-charge` | `finance.invoice.reverse` | Front Desk's Reverse room charge: needs `reason`; open invoice only |
 | `POST /invoices/{id}/lines/{lineId}/reverse` | `finance.invoice.reverse` | Needs `reason`; open invoices only (build step 6) |
-| `POST /invoices/{id}/refund` | `finance.invoice.refund` | Needs `reason`, `amount`, `method`; settled invoices only, up to what's refundable; a repeated `refund_key` is 409 (build step 7c) |
+| `POST /invoices/{id}/refund` | `finance.invoice.refund` | Needs `reason`, `amount`, `method`; settled invoices only, up to what was paid (applied deposits included) less earlier refunds; a repeated `refund_key` is 409 (build step 7c) |
 | `POST/PATCH/PUT/DELETE /receipt-series…` | `finance.receipt_series.manage` | |
 | `POST /reservations/{id}/deposits` (and `deposit` on `POST /reservations`) | `finance.deposit.record` | Online or Direct Booking, booked or checked in; booklets registered; never more than the quoted total; a repeated `deposit_key` is 409. Not kept in read-only |
 | `POST /deposits/{id}/refund` | `finance.deposit.refund` | Needs `reason`, `amount`, `method`, `refund_key`; a retained deposit, or a held one in full. Kept in read-only |

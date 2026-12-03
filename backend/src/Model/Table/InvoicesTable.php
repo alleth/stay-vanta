@@ -6,6 +6,7 @@ namespace App\Model\Table;
 use App\Event\EventContext;
 use App\Model\Entity\Invoice;
 use App\Model\Entity\InvoiceLine;
+use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateRefundException;
 use Cake\Datasource\EntityInterface;
 use Cake\I18n\DateTime;
@@ -138,7 +139,8 @@ class InvoicesTable extends Table
 
     /**
      * Append a line to an open invoice and recompute its total from all its
-     * lines. Refused on a settled invoice.
+     * lines. Refused on a settled invoice, and (a negative line) when it would
+     * leave the invoice worth less than the deposits applied to it.
      */
     public function addLine(
         EventContext $context,
@@ -155,6 +157,9 @@ class InvoicesTable extends Table
 
                 $line = $this->insertLine($locked, $description, $amount, $sourceType, $sourceId);
                 $this->retotal($locked, false);
+                if ($amount < 0) {
+                    $this->assertDepositsCovered($locked);
+                }
                 $this->events()->record($context, InvoiceEventsTable::LINE_ADDED, $locked, [
                     'columns' => [
                         'amount' => $amount,
@@ -246,13 +251,13 @@ class InvoicesTable extends Table
     }
 
     /**
-     * What a settled invoice can still give back: the cash it brought in,
-     * less every refund recorded against it. For an invoice from before 7c
-     * with a downpayment refund line, `total` is already net of that line and
-     * the line was cash in and out alike, so this is `total` less the refund
-     * events in both cases. Deposits applied to the invoice were cash in when
-     * they were received, so they aren't part of what settling brought in.
-     * Zero for an open invoice.
+     * What a settled invoice can still give back: all that was paid on it
+     * (the balance collected at settlement and the deposits applied to it,
+     * decided 2026-12-03), less every refund recorded against it. For an
+     * invoice from before 7c with a downpayment refund line, `total` is
+     * already net of that line and the line was cash in and out alike, so this
+     * is `total` less the refund events in both cases. Zero for an open
+     * invoice.
      */
     public function refundable(Invoice $invoice): float
     {
@@ -265,9 +270,7 @@ class InvoicesTable extends Table
         ]);
         $row = $query->select(['s' => $query->func()->sum('amount')])->disableHydration()->first();
 
-        $paidAtSettlement = (float)$invoice->total - $this->deposits()->appliedTo($invoice);
-
-        return max(0.0, round($paidAtSettlement + (float)($row['s'] ?? 0), 2));
+        return max(0.0, round((float)$invoice->total + (float)($row['s'] ?? 0), 2));
     }
 
     /**
@@ -312,13 +315,13 @@ class InvoicesTable extends Table
      * invoice: refuse a change (or a settlement) that would leave it so, since
      * the balance would be negative and the excess couldn't be given back.
      *
-     * @throws \RuntimeException When they are.
+     * @throws \App\Model\Finance\DepositRefusedException When they are.
      */
     public function assertDepositsCovered(Invoice $invoice): void
     {
         $applied = $this->deposits()->appliedTo($invoice);
         if ($applied > round((float)$invoice->total, 2)) {
-            throw new RuntimeException(sprintf(
+            throw new DepositRefusedException(sprintf(
                 'Deposits of %s are applied to this invoice, which would then total only %s.',
                 number_format($applied, 2),
                 number_format((float)$invoice->total, 2),
