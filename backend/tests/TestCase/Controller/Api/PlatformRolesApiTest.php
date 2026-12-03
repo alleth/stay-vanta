@@ -115,14 +115,14 @@ class PlatformRolesApiTest extends TestCase
         $role = $this->create(['name' => 'Operations Manager', 'copy_from' => $this->adminRoleId, 'reason' => 'Ops lead']);
         $this->assertSame('custom', $role['kind']);
         $this->assertSame('Manager', $role['template']['source']['name']);
-        $this->assertCount(45, $role['template']['permissions']);
-        $this->assertCount(45, $this->marked($role, 'template'), 'every held permission came from the template');
+        $this->assertCount(47, $role['template']['permissions']);
+        $this->assertCount(47, $this->marked($role, 'template'), 'every held permission came from the template');
         $this->assertSame(['added' => [], 'removed' => []], $role['since_creation']);
         $this->assertSame(['total' => 0, 'properties' => []], $role['memberships']);
 
         $events = $this->events($role['id']);
         $this->assertSame(RoleEventsTable::ROLE_COPIED, $events[0]->event_type);
-        $this->assertCount(46, $events, 'the copy and one grant per permission');
+        $this->assertCount(48, $events, 'the copy and one grant per permission');
         $this->assertSame([$events[0]->correlation_id], array_values(array_unique(array_map(fn($e) => $e->correlation_id, $events))));
         $this->assertSame($this->userIdFor($this->ownerToken), (int)$events[0]->actor_id);
         $this->assertSame(['web', 'Ops lead'], [$events[0]->source, $events[0]->reason]);
@@ -213,7 +213,7 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([[Permissions::FINANCE_ANALYTICS_VIEW], [Permissions::INVENTORY_ITEM_VIEW]], [$preview['added'], $preview['removed']]);
         $this->assertSame(['inventory'], $preview['modules_lost']);
         $this->assertFalse($preview['stale']);
-        $this->assertCount(16, $this->events($role['id']), 'a preview writes nothing');
+        $this->assertCount(17, $this->events($role['id']), 'a preview writes nothing');
 
         $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
             'permissions' => $wanted, 'version' => $version, 'description' => 'Runs the desk', 'reason' => 'More reporting',
@@ -224,7 +224,7 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $after['since_creation']['removed']);
         $this->assertSame([Permissions::FINANCE_ANALYTICS_VIEW], $this->marked($after, 'added'));
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $this->marked($after, 'removed'));
-        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 16));
+        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 17));
         $this->assertEqualsCanonicalizing([
             [RoleEventsTable::ROLE_DESCRIPTION_CHANGED, null, 'More reporting'],
             [RoleEventsTable::PERMISSION_GRANTED, Permissions::FINANCE_ANALYTICS_VIEW, 'More reporting'],
@@ -341,15 +341,15 @@ class PlatformRolesApiTest extends TestCase
         $roles = array_column($this->responseJson()['roles'], null, 'name');
         $this->assertSame('system', $roles['Manager']['kind']);
         $this->assertGreaterThanOrEqual(1, $roles['Manager']['memberships']['total']);
-        $this->assertSame(['custom', 'Manager', 45], [
+        $this->assertSame(['custom', 'Manager', 47], [
             $roles['Listed Role']['kind'], $roles['Listed Role']['copied_from']['name'], $roles['Listed Role']['permission_count'],
         ]);
         $this->assertArrayNotHasKey('Platform Owner', $roles, 'the history-only platform entry is not a property role');
 
         $this->callAs($this->ownerToken, 'GET', '/api/platform/role-history?role_id=' . $roles['Listed Role']['id']);
         $events = $this->responseJson()['events'];
-        $this->assertCount(46, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
-        $this->assertCount(46, $events, 'filtered to one role');
+        $this->assertCount(48, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
+        $this->assertCount(48, $events, 'filtered to one role');
         $this->assertNotNull($events[0]['actor'], 'who made it');
     }
 }
