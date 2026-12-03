@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
+import { NOTICES } from '../utils/notices'
 import { SkeletonTable, SkeletonTableRows } from '../components/Skeleton'
 import {
   listCategories, createCategory, deleteCategory,
@@ -695,7 +696,7 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
   // Adding stock (restock / acquire) can carry details of what exactly came in.
   const isAddingStock = action === 'in' || action === 'acquire'
   const { run, busy, err } = useSubmit(async () => {
-    await recordMovement(
+    const saved = await recordMovement(
       {
         inventory_item_id: item.id,
         direction: a.direction,
@@ -707,9 +708,10 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
       propertyId,
     )
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.stockMoved(saved, item, a.label) })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{a.label} — {item.name}</Modal.Title>
@@ -750,9 +752,10 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant={a.direction === 'in' ? 'success' : 'danger'} disabled={busy}>
-            {busy ? <Spinner size="sm" /> : a.label}
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" variant={a.direction === 'in' ? 'success' : 'danger'}
+            busy={busy} busyText="Saving…">
+            {a.label}
           </Button>
         </Modal.Footer>
       </Form>

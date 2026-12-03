@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
+import { NOTICES } from '../utils/notices'
 import { formatMoney } from '../utils/format'
 import {
   listMenu, createMenuItem, updateMenuItem, deleteMenuItem,
@@ -681,9 +682,10 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
       }))
     }
     if (guestId) payload.guest_id = Number(guestId)
-    await createOrder(payload, propertyId)
+    const order = await createOrder(payload, propertyId)
     onSaved()
-  })
+    return order
+  }, { notice: NOTICES.orderPlaced })
 
   const needGuest = payment === 'charge_to_room'
   // Charging to room requires an active stay — a guest who already checked
@@ -701,7 +703,7 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
   }, [needGuest, eligibleGuests, guestId])
 
   return (
-    <Modal show onHide={onClose} centered size="xl">
+    <Modal show onHide={onClose} centered size="xl" locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>New order</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -976,9 +978,10 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
           </div>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy || (lines.length === 0 && customLines.length === 0)}>
-            {busy ? <Spinner size="sm" /> : `Place order${count ? ` (${count})` : ''}`}
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Placing…"
+            disabled={lines.length === 0 && customLines.length === 0}>
+            {`Place order${count ? ` (${count})` : ''}`}
           </Button>
         </Modal.Footer>
       </Form>

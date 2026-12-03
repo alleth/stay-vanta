@@ -4,6 +4,8 @@
 // of CLAUDE.md. Built from what the server returned, never from what was
 // typed, and with no contact details, reasons or actor names.
 //
+import { formatMoney } from './format'
+
 // Each entry takes the API's response and the row it acted on, and returns a
 // notice for notify(): { kind, text }.
 
@@ -12,7 +14,28 @@ const stay = (row) => [
   row?.guest?.full_name ?? null,
 ].filter(Boolean).join(' · ')
 
+const ORDER_STATE = { paid: 'Paid', charge_to_room: 'Charged to room', unpaid: 'Unpaid' }
+
 export const NOTICES = {
+  // POS → New order: `order` is the sale the API returned.
+  orderPlaced: (order) => ({
+    kind: 'success',
+    text: ['Sale recorded', [
+      order?.total != null ? formatMoney(order.total) : null,
+      ORDER_STATE[order?.payment_status] ?? null,
+    ].filter(Boolean).join(' · ')].filter(Boolean).join(': '),
+  }),
+
+  // Inventory → a stock movement: `saved` is {movement, item} from the API,
+  // `action` the button's own label ("Restock", "Issue", …).
+  stockMoved: (saved, row, action) => ({
+    kind: 'success',
+    text: `Stock movement recorded (${action}): ${saved?.item?.name ?? row.name}`
+      + (saved?.item?.quantity != null
+        ? ` · ${Number(saved.item.quantity)} ${saved.item.unit ?? ''} ${row.tracking_type === 'reusable' ? 'available' : 'on hand'}`.replace('  ', ' ')
+        : ''),
+  }),
+
   // Front Desk → Add Booking ID: `saved` is the reservation the API returned.
   // `listStale`: the save went through but the list could not be refreshed.
   bookingIdAdded: (saved, row, listStale = false) => ({
