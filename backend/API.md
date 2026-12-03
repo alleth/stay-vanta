@@ -300,7 +300,8 @@ Reading it:
   **owner/admin only**; optional `note` (what was restocked). Receptionists' stock-out happens via
   Food & Orders, which records the movement internally stamped to them.
   `POST` takes an optional **`request_key`** (≤ 64, one per movement meant, reused on retry):
-  taken once per property; a repeat is **409** and moves nothing.
+  taken once per property; a repeat is **409** and moves nothing, even when it would now be
+  refused for stock (the first copy took the last units).
 - `GET /api/receipt-series[?q=][?page=&limit=]` (any authed) — paginated, searchable by `prefix`;
   `limit` defaults to 100, otherwise clamped 5–100.
 - `POST /api/receipt-series` — **owner/admin only**; `type` `invoice`|`official_receipt`, optional
@@ -551,7 +552,8 @@ Reading it:
   **`request_key`** (optional on `POST`, a string ≤ 64, new for each order the person means to
   place and reused when retrying it): the key is taken once per property, and a repeat is **409**
   ("This order was already placed.") and records nothing: no order, stock, invoice line or event.
-  A refused order keeps no key.
+  A refused order keeps no key. A repeat of a placed order is 409 even if the guest has since
+  checked out.
 - `GET /api/food-orders/{id}` · `POST /api/food-orders/{id}/{serve|cancel}` — a **receptionist may
   not cancel a `served` + `paid` order** (owner/admin only). Cancel restocks and removes invoice lines.
   Cancelling a served + paid order takes `{reason}` (the elevated `pos.sale.cancel_paid`): stored on

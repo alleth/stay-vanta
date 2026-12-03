@@ -131,6 +131,31 @@ class RequestKeysApiTest extends TestCase
         $this->assertResponseCode(201);
     }
 
+    public function testARetryIsARepeatEvenWhenItWouldNowBeRefused(): void
+    {
+        $this->move(['request_key' => 'last', 'quantity' => 10]);
+        $this->assertResponseCode(201, (string)$this->_response->getBody());
+        $this->move(['request_key' => 'last', 'quantity' => 10]);
+        $this->assertResponseCode(409, 'the first copy took the last units');
+        $this->assertSame(0.0, $this->onShelf());
+
+        $guest = $this->insertRow('Guests', ['property_id' => $this->propertyId, 'full_name' => 'Gone Home']);
+        $stay = $this->insertRow('Reservations', [
+            'property_id' => $this->propertyId, 'guest_id' => $guest, 'status' => 'checked_in',
+            'check_in' => '2026-01-01', 'check_out' => '2026-01-02', 'source' => 'walk_in',
+        ]);
+        $order = [
+            'request_key' => 'room-1', 'payment_status' => 'charge_to_room', 'guest_id' => $guest,
+            'items' => [['description' => 'Late snack', 'price' => 100, 'quantity' => 1]],
+        ];
+        $this->order($order);
+        $this->assertResponseCode(201, (string)$this->_response->getBody());
+        $this->getTableLocator()->get('Reservations')->updateAll(['status' => 'checked_out'], ['id' => $stay]);
+        $this->order($order);
+        $this->assertResponseCode(409, 'the guest has checked out since');
+        $this->assertSame(1, $this->rows('FoodOrders'));
+    }
+
     public function testARepeatedStockMovementMovesNothing(): void
     {
         $this->move(['request_key' => 'move-1']);

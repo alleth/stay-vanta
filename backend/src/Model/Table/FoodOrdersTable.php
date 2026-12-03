@@ -155,6 +155,12 @@ class FoodOrdersTable extends Table
         }
 
         $this->assertOwnReferences($payload, $propertyId);
+        // A repeat is answered before the rules that may have changed since the
+        // first copy (the guest checked out); checked again in the transaction.
+        $requestKey = $payload['request_key'] ?? null;
+        if ($requestKey !== null && $this->exists(['property_id' => $propertyId, 'request_key' => $requestKey])) {
+            throw new DuplicateRequestException('This order was already placed.');
+        }
 
         $paymentStatus = $payload['payment_status'] ?? 'unpaid';
         $guestId = $payload['guest_id'] ?? null;
@@ -207,7 +213,6 @@ class FoodOrdersTable extends Table
         if ($cookingCharge < 0) {
             throw new InvalidArgumentException('Cooking charge cannot be negative.');
         }
-        $requestKey = $payload['request_key'] ?? null;
 
         return $this->getConnection()->transactional(
             function () use (

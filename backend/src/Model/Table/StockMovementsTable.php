@@ -134,6 +134,16 @@ class StockMovementsTable extends Table
                     throw new RuntimeException('That stock item is not at this property.');
                 }
 
+                // A repeat is answered before the stock checks: the first copy may
+                // have taken the last units.
+                $requestKey = $extra['request_key'] ?? null;
+                if (
+                    $requestKey !== null
+                    && $this->exists(['property_id' => $locked->property_id, 'request_key' => $requestKey])
+                ) {
+                    throw new DuplicateRequestException('This stock movement was already recorded.');
+                }
+
                 $delta = $direction === 'out' ? -$quantity : $quantity;
                 $newQty = (float)$locked->quantity + $delta;
                 if ($newQty < 0) {
@@ -151,14 +161,6 @@ class StockMovementsTable extends Table
                     $locked->set('total_quantity', $newTotal);
                 } elseif ($isReusable && $newQty > (float)$locked->total_quantity) {
                     throw new RuntimeException('Cannot return more than the total owned.');
-                }
-
-                $requestKey = $extra['request_key'] ?? null;
-                if (
-                    $requestKey !== null
-                    && $this->exists(['property_id' => $locked->property_id, 'request_key' => $requestKey])
-                ) {
-                    throw new DuplicateRequestException('This stock movement was already recorded.');
                 }
 
                 $movement = $this->newEntity([
