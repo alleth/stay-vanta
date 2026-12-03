@@ -5,6 +5,7 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
+use App\Model\DuplicateRequestException;
 use App\Model\Finance\DuplicateRefundException;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ConflictException;
@@ -118,6 +119,7 @@ class FoodOrdersController extends AppController
             throw new BadRequestException('property_id is required.');
         }
 
+        $requestKey = $this->requestKey();
         $orders = $this->fetchTable('FoodOrders');
         try {
             $order = $orders->place(
@@ -131,10 +133,13 @@ class FoodOrdersController extends AppController
                     'total_diners' => $this->request->getData('total_diners') ?? 1,
                     'discount_beneficiaries' => $this->request->getData('discount_beneficiaries') ?? [],
                     'cooking_charge' => $this->request->getData('cooking_charge') ?? 0,
+                    'request_key' => $requestKey,
                 ],
                 $propertyId,
                 $this->eventContext(),
             );
+        } catch (DuplicateRequestException $e) {
+            throw new ConflictException($e->getMessage());
         } catch (InvalidArgumentException | RuntimeException $e) {
             // e.g. no items, charge-to-room without guest, or insufficient stock.
             throw new BadRequestException($e->getMessage());

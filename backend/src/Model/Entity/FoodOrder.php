@@ -47,4 +47,11 @@ class FoodOrder extends Entity
         'food_order_items' => true,
         'food_order_discounts' => true,
     ];
+
+    /**
+     * The request key is for refusing repeats, not for showing.
+     *
+     * @var list<string>
+     */
+    protected array $_hidden = ['request_key'];
 }

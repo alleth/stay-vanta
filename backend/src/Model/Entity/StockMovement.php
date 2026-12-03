@@ -33,4 +33,11 @@ class StockMovement extends Entity
         'reference_id' => true,
         'note' => true,
     ];
+
+    /**
+     * The request key is for refusing repeats, not for showing.
+     *
+     * @var list<string>
+     */
+    protected array $_hidden = ['request_key'];
 }

@@ -4,12 +4,14 @@ declare(strict_types=1);
 namespace App\Model\Table;
 
 use App\Event\EventContext;
+use App\Model\DuplicateRequestException;
 use App\Model\Entity\InventoryItem;
 use App\Model\Entity\StockMovement;
 use Cake\Datasource\EntityInterface;
 use Cake\ORM\Table;
 use Cake\Validation\Validator;
 use RuntimeException;
+use Throwable;
 
 /**
  * StockMovements model — the accountability ledger, and the first one that
@@ -151,6 +153,14 @@ class StockMovementsTable extends Table
                     throw new RuntimeException('Cannot return more than the total owned.');
                 }
 
+                $requestKey = $extra['request_key'] ?? null;
+                if (
+                    $requestKey !== null
+                    && $this->exists(['property_id' => $locked->property_id, 'request_key' => $requestKey])
+                ) {
+                    throw new DuplicateRequestException('This stock movement was already recorded.');
+                }
+
                 $movement = $this->newEntity([
                     'property_id' => $locked->property_id,
                     'inventory_item_id' => $locked->id,
@@ -165,23 +175,32 @@ class StockMovementsTable extends Table
                 if ($movement->getErrors()) {
                     throw new RuntimeException('Invalid stock movement: ' . json_encode($movement->getErrors()));
                 }
+                $movement->set('request_key', $requestKey);
                 /** @var \App\Model\Behavior\EventLedgerBehavior $ledger */
                 $ledger = $this->getBehavior('EventLedger');
                 $type = $direction === 'out' ? self::MOVED_OUT : self::MOVED_IN;
-                $ledger->write($context, $type, $movement, $locked, [
-                    'snapshot' => [
-                        'item' => $locked->name,
-                        'unit' => $locked->unit,
-                        'quantity_after' => $newQty,
-                    ],
-                    'summary' => [
-                        'direction' => $direction,
-                        'quantity' => $quantity,
-                        'item' => $locked->name,
-                        'unit' => $locked->unit,
-                        'reason' => $movement->reason,
-                    ],
-                ]);
+                try {
+                    $ledger->write($context, $type, $movement, $locked, [
+                        'snapshot' => [
+                            'item' => $locked->name,
+                            'unit' => $locked->unit,
+                            'quantity_after' => $newQty,
+                        ],
+                        'summary' => [
+                            'direction' => $direction,
+                            'quantity' => $quantity,
+                            'item' => $locked->name,
+                            'unit' => $locked->unit,
+                            'reason' => $movement->reason,
+                        ],
+                    ]);
+                } catch (Throwable $e) {
+                    // The same key on another item at once: the unique index refuses it.
+                    if (DuplicateRequestException::isKeyClash($e)) {
+                        throw new DuplicateRequestException('This stock movement was already recorded.', 0, $e);
+                    }
+                    throw $e;
+                }
 
                 $locked->set('quantity', $newQty);
                 $locked->set('last_receptionist_id', $context->actorId);
