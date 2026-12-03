@@ -37,6 +37,16 @@ const EVENT_LABELS = {
   refunded_on_cancel: 'Downpayment refunded',
 }
 
+// Deposit events share names with invoice ones ("refunded"), so they have their own.
+const DEPOSIT_LABELS = {
+  received: 'Deposit received',
+  applied: 'Deposit applied to invoice',
+  transferred: 'Deposit moved',
+  refunded: 'Deposit refunded',
+  refunded_on_cancel: 'Deposit refunded on cancellation',
+  retained: 'Deposit retained',
+}
+
 const FIELD_LABELS = {
   room_id: 'Room',
   guest_id: 'Guest',
@@ -132,13 +142,16 @@ export default function ReservationHistory({ reservationId, rooms = [] }) {
         <ol className="m-0 list-none space-y-2 p-0">
           {data.history.map((item) => {
             const isInvoice = item.source === 'invoice'
-            const lines = isInvoice ? [] : changeLines(item, roomName)
+            const isDeposit = item.source === 'deposit'
+            const lines = isInvoice || isDeposit ? [] : changeLines(item, roomName)
             return (
               <li key={item.id}
                 className={`flex justify-between gap-3 border-l-2 pl-3 text-sm ${isInvoice ? 'border-line' : 'border-accent'}`}>
                 <div className="min-w-0">
                   <div>
-                    <span className="font-semibold">{EVENT_LABELS[item.event] ?? item.event}</span>
+                    <span className="font-semibold">
+                      {(isDeposit ? DEPOSIT_LABELS : EVENT_LABELS)[item.event] ?? item.event}
+                    </span>
                     {isInvoice && (
                       <span className="text-muted"> · Invoice #{String(item.invoice_id).padStart(4, '0')}</span>
                     )}
@@ -148,6 +161,12 @@ export default function ReservationHistory({ reservationId, rooms = [] }) {
                   {isInvoice && item.line && <div className="text-xs text-muted">{item.line}</div>}
                   {isInvoice && item.method && (
                     <div className="text-xs text-muted">Returned by {refundMethodLabel(item.method)}</div>
+                  )}
+                  {isDeposit && item.method && (
+                    <div className="text-xs text-muted">
+                      {refundMethodLabel(item.method)}
+                      {item.transaction_reference && <> · Ref. {item.transaction_reference}</>}
+                    </div>
                   )}
                   {(item.invoice_number || item.or_number) && (
                     <div className="text-xs text-muted">

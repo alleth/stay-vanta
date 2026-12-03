@@ -101,6 +101,7 @@ export function CollectionsReport({ allowMonthly }) {
           {data && (
             <span className="ml-auto text-sm text-muted">
               {data.invoices.count} settled invoice(s) · {data.food_orders.count} POS sale(s)
+              {data.deposits?.count > 0 && ` · ${data.deposits.count} deposit(s)`}
               {data.outstanding?.count > 0 && ` · ${data.outstanding.count} outstanding invoice(s)`}
             </span>
           )}
@@ -126,8 +127,8 @@ export function CollectionsReport({ allowMonthly }) {
             ]}
           />
           <p className="mb-8 text-xs text-muted">
-            Collected: {formatMoney(data.invoices.total)} from settled invoices and {formatMoney(data.food_orders.total)} from
-            POS sales.{data.refunded?.total > 0 && ' Refunded is money returned to guests on these days.'}
+            Collected: {formatMoney(data.collected.invoices)} from settled invoices,{' '}
+            {formatMoney(data.collected.pos)} from POS sales and {formatMoney(data.collected.deposits ?? 0)} in deposits.{data.refunded?.total > 0 && ' Refunded is money returned to guests on these days.'}
           </p>
           {data.refunds?.length > 0 && <RefundsTable refunds={data.refunds} />}
         </>
@@ -162,8 +163,14 @@ function RefundsTable({ refunds }) {
               <td>
                 {r.kind === 'pos'
                   ? `POS order #${r.order_id}`
-                  : `Invoice #${String(r.invoice_id).padStart(4, '0')}${r.guest ? ` · ${r.guest}` : ''}`}
-                {r.type === 'refunded_on_cancel' && <div className="text-[11px] text-muted">Downpayment, booking cancelled</div>}
+                  : r.kind === 'deposit'
+                    ? `Deposit${r.guest ? ` · ${r.guest}` : ''}`
+                    : `Invoice #${String(r.invoice_id).padStart(4, '0')}${r.guest ? ` · ${r.guest}` : ''}`}
+                {r.type === 'refunded_on_cancel' && (
+                  <div className="text-[11px] text-muted">
+                    {r.kind === 'deposit' ? 'Booking cancelled' : 'Downpayment, booking cancelled'}
+                  </div>
+                )}
               </td>
               <td>{refundMethodLabel(r.method)}</td>
               <td className="text-xs">{actorLabel(r.actor, r.recorded)}</td>

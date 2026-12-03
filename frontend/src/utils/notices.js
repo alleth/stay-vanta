@@ -17,6 +17,17 @@ const stay = (row) => [
 const ORDER_STATE = { paid: 'Paid', charge_to_room: 'Charged to room', unpaid: 'Unpaid' }
 
 export const NOTICES = {
+  // A reservation's deposit: `amount` is what the server accepted.
+  depositRecorded: (amount, row) => ({
+    kind: 'success',
+    text: `Deposit recorded: ${formatMoney(amount)}${stay(row) ? ` · ${stay(row)}` : ''}`,
+  }),
+
+  depositRefunded: (deposit, amount, row) => ({
+    kind: 'success',
+    text: `Deposit refunded: ${formatMoney(amount)}${stay(row) ? ` · ${stay(row)}` : ''}`,
+  }),
+
   // POS → New order: `order` is the sale the API returned.
   orderPlaced: (order) => ({
     kind: 'success',

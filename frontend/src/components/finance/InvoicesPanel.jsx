@@ -119,7 +119,14 @@ export function InvoicesPanel({ propertyId, onSettled }) {
                       : 'No charges yet'}
                   </span>
                 </td>
-                <td className="text-right font-semibold">{formatMoney(inv.total)}</td>
+                <td className="text-right font-semibold">
+                  {formatMoney(inv.total)}
+                  {Number(inv.deposits_applied) > 0 && (
+                    <div className="whitespace-nowrap text-xs font-normal text-muted">
+                      {inv.status === 'settled' ? 'Paid' : 'Balance'} {formatMoney(inv.balance_due)}
+                    </div>
+                  )}
+                </td>
                 <td>
                   <Badge bg={inv.status === 'open' ? 'warning' : 'success'}>{inv.status}</Badge>
                   {inv.settled_at && (
@@ -368,9 +375,33 @@ function InvoiceModal({ id, onClose, onChanged }) {
 
             {/* ---- Grand total ---- */}
             <div className="mt-4 flex items-center justify-between rounded-xl bg-ink px-4 py-3 text-on-ink">
-              <span className="text-sm font-medium opacity-80">Total due (VAT-inclusive)</span>
+              <span className="text-sm font-medium opacity-80">
+                {Number(invoice.deposits_applied) > 0 ? 'Total (VAT-inclusive)' : 'Total due (VAT-inclusive)'}
+              </span>
               <span className="text-xl font-bold tabular-nums">{formatMoney(invoice.total)}</span>
             </div>
+            {Number(invoice.deposits_applied) > 0 && (
+              <div className="mt-2 overflow-hidden rounded-xl border border-line">
+                {Number(invoice.deposits_applied) > 0 && (
+                  <>
+                    <div className="flex justify-between px-3 py-2 text-sm">
+                      <span className="text-muted">Deposits applied</span>
+                      <span className="tabular-nums">−{formatMoney(invoice.deposits_applied)}</span>
+                    </div>
+                    <div className="flex justify-between bg-subtle px-3 py-2 font-bold">
+                      <span>{invoice.status === 'settled' ? 'Paid at settlement' : 'Balance due'}</span>
+                      <span className="tabular-nums">{formatMoney(invoice.balance_due)}</span>
+                    </div>
+                  </>
+                )}
+                {(invoice.deposits ?? []).map((d) => (
+                  <div key={d.id} className="border-t border-line px-3 py-1.5 text-xs text-muted">
+                    Deposit {formatMoney(d.amount)} · {refundMethodLabel(d.method)} · received {fmtDateTime(d.received_at)}
+                    {d.transaction_reference && <> · Ref. {d.transaction_reference}</>}
+                  </div>
+                ))}
+              </div>
+            )}
             {settled && (
               <p className="mt-2 mb-0 text-center text-xs text-muted">
                 Paid in full · settled {fmtDateTime(invoice.settled_at)}
@@ -546,6 +577,18 @@ function SettleModal({ id, onClose, onSettled }) {
               <div className="flex justify-between bg-subtle px-3 py-2 font-bold">
                 <span>Total (VAT-inclusive)</span><span className="tabular-nums">{formatMoney(invoice.total)}</span>
               </div>
+              {Number(invoice.deposits_applied) > 0 && (
+                <>
+                  <div className="flex justify-between border-t border-line px-3 py-2 text-sm">
+                    <span className="text-muted">Deposits applied</span>
+                    <span className="tabular-nums">−{formatMoney(invoice.deposits_applied)}</span>
+                  </div>
+                  <div className="flex justify-between bg-subtle px-3 py-2 font-bold">
+                    <span>{invoice.status === 'settled' ? 'Paid at settlement' : 'Balance due'}</span>
+                    <span className="tabular-nums">{formatMoney(invoice.balance_due)}</span>
+                  </div>
+                </>
+              )}
             </div>
             <div className="space-y-2">
               <Form.Check label="Issued a physical Sales Invoice (stamps the next invoice number)"
@@ -562,7 +605,8 @@ function SettleModal({ id, onClose, onSettled }) {
       <Modal.Footer>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <Button variant="success" disabled={busy || !invoice} onClick={settle}>
-          {busy ? <Spinner size="sm" /> : 'Settle'}
+          {busy ? <Spinner size="sm" />
+            : Number(invoice?.deposits_applied) > 0 ? `Settle ${formatMoney(invoice.balance_due)}` : 'Settle'}
         </Button>
       </Modal.Footer>
     </Modal>

@@ -25,11 +25,13 @@ import { NOTICES } from '../utils/notices'
 import { actorLabel } from '../utils/actors'
 import ReasonModal from '../components/ReasonModal'
 import RefundMethodSelect from '../components/RefundMethodSelect'
+import { newRefundKey } from '../utils/refunds'
 import ReservationHistory from '../components/ReservationHistory'
 import ReservationPrice from '../components/ReservationPrice'
 import { DIRECT, WALK_IN, isChannelSource, sourceLabel } from '../utils/bookingLabels'
 import DepositFields from '../components/DepositFields'
-import { emptyDeposit } from '../utils/deposits'
+import { DepositList, RecordDepositModal, RefundDepositModal } from '../components/ReservationDeposits'
+import { depositAmount, depositBody, depositsOnHand, emptyDeposit, isWallet } from '../utils/deposits'
 
 // Standard check-in is from noon; arriving earlier in the day is an early check-in.
 const isEarlyCheckInNow = () => new Date().getHours() < 12
@@ -433,10 +435,11 @@ export default function FrontDesk() {
       && !window.confirm('Check out this guest? This finalizes the stay and posts the room charge to their invoice.')) {
       return
     }
-    // Cancelling an advance booking retains 10% of the downpayment and returns
-    // 90%: a refund (cash out today), so it asks how the money went back.
-    if (transition === 'cancel' && r.status === 'booked' && Number(r.downpayment) > 0) {
-      setCancelRefund({ reservation: r, method: '', reason: '' })
+    // Cancelling with a deposit (or an earlier downpayment) keeps 10% and
+    // returns 90%: a refund (cash out today), so it asks how the money went back.
+    if (transition === 'cancel'
+      && (depositsOnHand(r) > 0 || (r.status === 'booked' && Number(r.downpayment) > 0))) {
+      setCancelRefund({ reservation: r, method: '', reference: '' })
       return
     }
     // Once money was taken (charges posted, or the guest is in the room with
@@ -650,6 +653,11 @@ export default function FrontDesk() {
                         {Number(r.downpayment) > 0 && (
                           <div className="whitespace-nowrap text-xs text-muted">DP {formatMoney(r.downpayment)}</div>
                         )}
+                        {Number(r.deposit_total) > 0 ? (
+                          <div className="whitespace-nowrap text-xs text-muted">Deposit {formatMoney(r.deposit_total)}</div>
+                        ) : r.source !== WALK_IN && r.status === 'booked' && !(Number(r.downpayment) > 0) && (
+                          <Badge bg="secondary">No deposit</Badge>
+                        )}
                       </td>
                       <td><Badge bg={RES_VARIANT[r.status]}>{r.status.replace('_', ' ')}</Badge></td>
                       <td>
@@ -855,41 +863,37 @@ export default function FrontDesk() {
       )}
 
       {cancelRefund && (() => {
-        const dp = Number(cancelRefund.reservation.downpayment)
+        const r = cancelRefund.reservation
+        const held = depositsOnHand(r)
+        const paid = held + (r.status === 'booked' ? Number(r.downpayment ?? 0) : 0)
+        const wallet = held > 0 && isWallet(cancelRefund.method)
         return (
-          <Modal show onHide={() => setCancelRefund(null)}>
-            <Modal.Header closeButton>
-              <Modal.Title>Cancel advance booking</Modal.Title>
-            </Modal.Header>
-            <Modal.Body>
-              <p className="mb-3 text-sm text-muted">
-                {cancelRefund.reservation.guest?.full_name ?? 'The guest'} paid a {formatMoney(dp)} downpayment.
-                10% ({formatMoney(dp * 0.1)}) is retained and {formatMoney(dp * 0.9)} goes back to the guest,
-                recorded as a refund today.
-              </p>
-              <RefundMethodSelect id="cancel-refund-method" value={cancelRefund.method}
-                onChange={(method) => setCancelRefund({ ...cancelRefund, method })} />
-              <Form.Group>
-                <Form.Label>Reason</Form.Label>
-                <Form.Control id="cancel-refund-reason" as="textarea" rows={2} maxLength={500}
-                  value={cancelRefund.reason} placeholder="e.g. Guest changed travel plans"
-                  onChange={(e) => setCancelRefund({ ...cancelRefund, reason: e.target.value })} />
-                <Form.Text>Saved with the cancellation and can’t be edited later.</Form.Text>
+          <ReasonModal show
+            title="Cancel reservation"
+            description={`${r.guest?.full_name ?? 'The guest'} paid ${formatMoney(paid)} ${held > 0 ? 'as a deposit' : 'as a downpayment'}. `
+              + `10% (${formatMoney(paid * 0.1)}) is retained and ${formatMoney(paid * 0.9)} goes back to the guest, recorded as a refund today.`}
+            confirmLabel={`Cancel and refund ${formatMoney(paid * 0.9)}`}
+            ready={cancelRefund.method !== '' && (!wallet || cancelRefund.reference.trim() !== '')}
+            onHide={() => setCancelRefund(null)}
+            onConfirm={async (reason) => {
+              await transitionReservation(r.id, 'cancel', {
+                refund_method: cancelRefund.method,
+                ...(wallet ? { refund_reference: cancelRefund.reference.trim() } : {}),
+                reason,
+              })
+              setCancelRefund(null)
+              await refresh()
+            }}>
+            <RefundMethodSelect id="cancel-refund-method" value={cancelRefund.method}
+              onChange={(method) => setCancelRefund({ ...cancelRefund, method })} />
+            {wallet && (
+              <Form.Group className="mb-3">
+                <Form.Label>Reference number</Form.Label>
+                <Form.Control value={cancelRefund.reference} maxLength={100}
+                  onChange={(e) => setCancelRefund({ ...cancelRefund, reference: e.target.value })} />
               </Form.Group>
-            </Modal.Body>
-            <Modal.Footer>
-              <Button variant="secondary" onClick={() => setCancelRefund(null)}>Back</Button>
-              <Button variant="danger"
-                disabled={!cancelRefund.method || cancelRefund.reason.trim().length < 5 || pending !== null}
-                onClick={async () => {
-                  const { reservation, method, reason } = cancelRefund
-                  setCancelRefund(null)
-                  await runTransition(reservation.id, 'cancel', { refund_method: method, reason: reason.trim() })
-                }}>
-                Cancel and refund {formatMoney(dp * 0.9)}
-              </Button>
-            </Modal.Footer>
-          </Modal>
+            )}
+          </ReasonModal>
         )
       })()}
       <ReasonModal show={cancelWithReason !== null}
@@ -952,7 +956,8 @@ export default function FrontDesk() {
           extraCharges={extraCharges}
           propertyId={propertyId} defaultRoomId={reservationRoomId} defaultCheckIn={reservationDate}
           reservation={modal.reservation}
-          onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh() }} />
+          onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh() }}
+          onChanged={refresh} />
       )}
 
       {earlyConfirm && (
@@ -1054,7 +1059,7 @@ function BookingIdModal({ reservation, sourceName, onHide, onSaved }) {
 
 function ReservationModal({
   rooms, rates, bookingSources, promoRates, extraCharges = [], propertyId, defaultRoomId, defaultCheckIn, reservation,
-  onClose, onSaved,
+  onClose, onSaved, onChanged,
 }) {
   const editing = Boolean(reservation)
   const firstAvailable = rooms.find((r) => r.status === 'available')
@@ -1134,6 +1139,18 @@ function ReservationModal({
   const isChannel = isChannelSource(form.source)
   const bookingType = isWalkIn ? WALK_IN : isDirect ? DIRECT : ONLINE
   const [deposit, setDeposit] = useState(emptyDeposit)
+  const [depositKey] = useState(newRefundKey) // one booking, one deposit
+  // The reservation's deposits, kept here so recording or refunding one shows
+  // without closing the dialog. {type: 'record'} | {type: 'refund', deposit}
+  const [deposits, setDeposits] = useState(reservation?.deposits ?? [])
+  const [depositDialog, setDepositDialog] = useState(null)
+  const [depositChanges, setDepositChanges] = useState(0)
+  const depositsChanged = (next) => {
+    setDeposits(next)
+    setDepositDialog(null)
+    setDepositChanges((n) => n + 1)
+    onChanged?.()
+  }
   const hasChannels = bookingSources.length > 0
 
   // Only a holder of front_desk.reservation.backdate (a Manager) may record a
@@ -1144,6 +1161,17 @@ function ReservationModal({
   const canBackdate = can(P.FRONT_DESK_RESERVATION_BACKDATE)
   const canCorrect = can(P.FRONT_DESK_RESERVATION_CORRECT)
   const canDelete = can(P.FRONT_DESK_RESERVATION_DELETE)
+  const canDeposit = can(P.FINANCE_DEPOSIT_RECORD)
+  const canRefundDeposit = can(P.FINANCE_DEPOSIT_REFUND)
+  const suggestedPercent = isDirect ? 50 : 0
+  // What a deposit may still be taken for: the quote less what's already held.
+  const depositDue = editing
+    ? Math.max(0, Number(reservation.quote?.total ?? 0) - depositsOnHand({ deposits })
+      - Number(reservation.downpayment ?? 0))
+    : 0
+  const mayRecordDeposit = editing && canDeposit && reservation.source !== WALK_IN && reservation.guest
+    && (reservation.status === 'booked' || reservation.status === 'checked_in')
+    && reservation.billing_state === 'not_billed' && depositDue > 0
   // Opened on a reservation this user can't change (settled, cancelled, or a
   // stay only an admin may correct): same form, every field disabled, no
   // Save/Delete — a view of all its details.
@@ -1335,6 +1363,10 @@ function ReservationModal({
     // Always sent too, so unticking the last one clears them.
     payload.extra_charges = pickedExtras.map((x) => ({ extra_charge_id: x.id, quantity: x.quantity }))
     if (guestId) { payload.guest_id = guestId; delete payload.guest_name }
+    if (!editing && !isWalkIn && canDeposit) {
+      const amount = depositAmount(deposit, estTotal, suggestedPercent)
+      if (amount > 0) payload.deposit = depositBody(deposit, amount, depositKey)
+    }
     return payload
   }
 
@@ -1370,7 +1402,7 @@ function ReservationModal({
 
   return (
     <>
-    <Modal show={!confirmDelete} onHide={onClose} centered size="xl" scrollable>
+    <Modal show={!confirmDelete && !depositDialog} onHide={onClose} centered size="xl" scrollable locked={busy}>
       <Form onSubmit={(e) => { e.preventDefault(); if (!readOnly) book(false) }}>
         <Modal.Header closeButton>
           <Modal.Title>
@@ -1824,11 +1856,15 @@ function ReservationModal({
             )}
           </section>
 
-          {!editing && !isWalkIn && (
+          {!editing && !isWalkIn && canDeposit && (
             <section id="deposit" data-section className="mt-6 border-t border-line pt-5">
               <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.04em] text-muted">Deposit</h3>
               <DepositFields value={deposit} onChange={setDeposit} total={estTotal}
-                suggestedPercent={isDirect ? 50 : 0} />
+                suggestedPercent={suggestedPercent} />
+              <p className="mb-0 text-xs text-muted">
+                A deposit needs a guest on file and registered Sales Invoice and Official Receipt
+                booklets. Enter 0 to book without one.
+              </p>
             </section>
           )}
 
@@ -1859,8 +1895,13 @@ function ReservationModal({
          </fieldset>
           {editing && (
             <div className="px-4 pb-4">
+              {(reservation.source !== WALK_IN || deposits.length > 0) && (
+                <DepositList deposits={deposits}
+                  onRecord={mayRecordDeposit ? () => setDepositDialog({ type: 'record' }) : undefined}
+                  onRefund={canRefundDeposit ? (d) => setDepositDialog({ type: 'refund', deposit: d }) : undefined} />
+              )}
               <ReservationPrice reservationId={reservation.id} rooms={rooms} rates={rates} />
-              <ReservationHistory reservationId={reservation.id} rooms={rooms} />
+              <ReservationHistory key={depositChanges} reservationId={reservation.id} rooms={rooms} />
             </div>
           )}
         </Modal.Body>
@@ -1875,15 +1916,27 @@ function ReservationModal({
                   Delete
                 </Button>
               )}
-              <Button variant="secondary" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={busy || deleting}>
-                {busy ? <Spinner size="sm" /> : editing ? 'Save changes' : 'Book'}
+              <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+              <Button type="submit" busy={busy} busyText="Saving…" disabled={deleting}>
+                {editing ? 'Save changes' : 'Book'}
               </Button>
             </>
           )}
         </Modal.Footer>
       </Form>
     </Modal>
+    {depositDialog?.type === 'record' && (
+      <RecordDepositModal reservation={reservation} due={depositDue}
+        onHide={() => setDepositDialog(null)}
+        onRecorded={(saved) => depositsChanged(saved?.deposits ?? deposits)} />
+    )}
+    {depositDialog?.type === 'refund' && (
+      <RefundDepositModal deposit={depositDialog.deposit} reservation={reservation}
+        onHide={() => setDepositDialog(null)}
+        onRefunded={(saved) => depositsChanged(
+          deposits.map((d) => (d.id === saved?.id ? { ...d, ...saved } : d)),
+        )} />
+    )}
     <ReasonModal show={confirmDelete}
       title="Delete reservation"
       description="Use this only for a reservation entered by mistake. It disappears from every list, but it and its history are kept, and it can’t be restored. To undo a real booking, cancel it instead."
