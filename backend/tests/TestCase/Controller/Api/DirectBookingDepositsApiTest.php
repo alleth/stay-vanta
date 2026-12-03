@@ -98,7 +98,7 @@ class DirectBookingDepositsApiTest extends TestCase
         );
     }
 
-    private function count(string $table): int
+    private function rows(string $table): int
     {
         return $this->getTableLocator()->get($table)->find()->where(['property_id' => $this->propertyId])->count();
     }
@@ -137,8 +137,8 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertNull($row->sold_rate);
         $this->assertNull($row->channel_discount_type);
         $this->assertEquals(0, (float)$row->downpayment);
-        $this->assertSame(0, $this->count('Invoices'));
-        $this->assertSame(0, $this->count('Deposits'));
+        $this->assertSame(0, $this->rows('Invoices'));
+        $this->assertSame(0, $this->rows('Deposits'));
 
         foreach (['agoda', 'walk_in'] as $source) {
             $this->callAs($this->adminToken, 'PATCH', "/api/reservations/$id", ['source' => $source]);
@@ -155,7 +155,7 @@ class DirectBookingDepositsApiTest extends TestCase
             'source_name' => 'Direct', 'multiplier' => 1.1,
         ]);
         $this->assertResponseCode(400, '"Direct" is not a booking source name');
-        $this->assertSame(1, $this->count('BookingSources'));
+        $this->assertSame(1, $this->rows('BookingSources'));
     }
 
     public function testADepositNeedsBookletsAReferenceForWalletsAndFitsTheTotal(): void
@@ -176,8 +176,8 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertResponseCode(400, 'a received date is not accepted');
         $this->take($id, 1000, ['deposit_key' => '']);
         $this->assertResponseCode(400);
-        $this->assertSame(0, $this->count('Deposits'));
-        $this->assertSame(0, $this->count('DepositEvents'));
+        $this->assertSame(0, $this->rows('Deposits'));
+        $this->assertSame(0, $this->rows('DepositEvents'));
 
         $body = $this->deposit(1500, ['method' => 'gcash', 'transaction_reference' => 'GC-1']);
         $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/deposits", $body);
@@ -191,8 +191,8 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertResponseCode(409, 'the same request again');
         $this->take($id, 501);
         $this->assertResponseCode(400, 'counting what is already held');
-        $this->assertSame(1, $this->count('Deposits'));
-        $this->assertSame(1, $this->count('DepositEvents'));
+        $this->assertSame(1, $this->rows('Deposits'));
+        $this->assertSame(1, $this->rows('DepositEvents'));
 
         $event = $this->getTableLocator()->get('DepositEvents')->find()
             ->where(['property_id' => $this->propertyId])->firstOrFail();
@@ -211,7 +211,7 @@ class DirectBookingDepositsApiTest extends TestCase
         $dated = ['check_in' => $this->day(3), 'check_out' => $this->day(5)];
         $this->book($dated + ['deposit' => $this->deposit()]);
         $this->assertResponseCode(400, 'no booklets: no booking either');
-        $this->assertSame(0, $this->count('Reservations'));
+        $this->assertSame(0, $this->rows('Reservations'));
 
         $this->booklets();
         $deposit = $this->deposit();
@@ -219,14 +219,14 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertResponseCode(201, $this->body());
         $this->book($dated + ['deposit' => $deposit]);
         $this->assertResponseCode(409);
-        $this->assertSame(1, $this->count('Reservations'));
-        $this->assertSame(1, $this->count('Deposits'));
+        $this->assertSame(1, $this->rows('Reservations'));
+        $this->assertSame(1, $this->rows('Deposits'));
 
         // An Online Booking's pre-filled zero takes nothing.
         $this->book(['source' => 'agoda', 'check_in' => $this->day(7), 'check_out' => $this->day(8),
             'deposit' => ['amount' => 0]]);
         $this->assertResponseCode(201, $this->body());
-        $this->assertSame(1, $this->count('Deposits'));
+        $this->assertSame(1, $this->rows('Deposits'));
     }
 
     public function testNoDepositOnAWalkInWithoutAGuestOrOnAFinishedStay(): void
@@ -247,7 +247,7 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertResponseOk($this->body());
         $this->take($cancelled);
         $this->assertResponseCode(400, 'cancelled');
-        $this->assertSame(0, $this->count('Deposits'));
+        $this->assertSame(0, $this->rows('Deposits'));
     }
 
     public function testAnotherPropertyCannotTakeOrRefundIt(): void
@@ -266,7 +266,7 @@ class DirectBookingDepositsApiTest extends TestCase
             'amount' => 1000, 'method' => 'cash', 'reason' => 'x', 'refund_key' => 'r-other',
         ]);
         $this->assertResponseCode(404);
-        $this->assertSame(1, $this->count('DepositEvents'));
+        $this->assertSame(1, $this->rows('DepositEvents'));
     }
 
     public function testPostingAppliesItAndSettlingCollectsTheBalance(): void
@@ -306,7 +306,7 @@ class DirectBookingDepositsApiTest extends TestCase
         $invoiceId = $this->chargeInvoice($id);
         $line = $this->getTableLocator()->get('InvoiceLines')->find()
             ->where(['invoice_id' => $invoiceId, 'source_type' => 'reservation'])->firstOrFail();
-        $events = $this->count('InvoiceEvents');
+        $events = $this->rows('InvoiceEvents');
 
         $this->callAs($this->adminToken, 'POST', "/api/invoices/$invoiceId/lines/{$line->id}/reverse", [
             'reason' => 'Test',
@@ -314,7 +314,7 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertResponseCode(400, 'one line');
         $this->callAs($this->adminToken, 'POST', "/api/reservations/$id/reverse-room-charge", ['reason' => 'Test']);
         $this->assertResponseCode(400, 'the room charge');
-        $this->assertSame($events, $this->count('InvoiceEvents'));
+        $this->assertSame($events, $this->rows('InvoiceEvents'));
 
         // Settling an invoice that is somehow worth less than its deposits takes no number.
         $this->getTableLocator()->get('Invoices')->updateAll(['total' => 1000], ['id' => $invoiceId]);
@@ -387,14 +387,14 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertResponseCode(400, 'a held deposit goes back in full');
         $this->callAs($this->adminToken, 'POST', $url, ['method' => 'gcash'] + $body);
         $this->assertResponseCode(400, 'a wallet reference');
-        $this->assertSame(1, $this->count('DepositEvents'));
+        $this->assertSame(1, $this->rows('DepositEvents'));
 
         $this->callAs($this->adminToken, 'POST', $url, $body);
         $this->assertResponseOk($this->body());
         $this->assertSame('refunded', $this->responseJson()['deposit']['state']);
         $this->callAs($this->adminToken, 'POST', $url, $body);
         $this->assertResponseCode(409);
-        $this->assertSame(2, $this->count('DepositEvents'));
+        $this->assertSame(2, $this->rows('DepositEvents'));
         $this->assertEquals(0, $this->figures()['net']);
     }
 
