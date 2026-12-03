@@ -156,8 +156,9 @@ class DepositsController extends AppController
      * caller may enter a deposit for that day (finance.deposit.record) or void
      * one received that day (for=void, finance.deposit.void), why not, and the
      * collections exports already made that cover it (G7): a downloaded file is
-     * never changed. Entering shows them for an earlier day, to someone who
-     * may backdate; voiding for any day.
+     * never changed. Any day, today included (a deposit taken today may be
+     * voided after today was exported): entering shows them to someone who may
+     * backdate, for=void to whoever may void.
      */
     public function dateCheck(): void
     {
@@ -188,7 +189,7 @@ class DepositsController extends AppController
             'backdated' => $backdated,
             'allowed' => $refusal === null,
             'refusal' => $refusal,
-            'exports' => $void || ($backdated && $mayBackdate)
+            'exports' => $void || $mayBackdate
                 ? CollectionExports::covering($propertyId, $value) : [],
         ]);
         $this->viewBuilder()->setOption('serialize', ['deposit_date']);

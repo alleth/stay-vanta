@@ -244,7 +244,9 @@ class DepositDatesApiTest extends TestCase
         $this->assertResponseOk($this->body());
         $this->assertCount(1, $this->changesOf($first, 'voided')['exported_before']);
 
-        // Before voiding one received today, the same file is pointed out.
+        // A file covering today is pointed out too, asked either way.
+        $this->callAs($this->adminToken, 'GET', '/api/deposit-date-check?date=' . $this->day(0));
+        $this->assertCount(1, $this->responseJson()['deposit_date']['exports']);
         $url = '/api/deposit-date-check?date=' . $this->day(0) . '&for=void';
         $this->callAs($this->adminToken, 'GET', $url);
         $this->assertResponseOk($this->body());

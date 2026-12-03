@@ -507,9 +507,10 @@ Reading it:
   `for=void`, `finance.deposit.void`) →
   `{deposit_date: {date, backdated, allowed, refusal, exports}}`: whether you may enter that day,
   why not, and, for someone who may backdate, the collections exports already made that cover it
+  (any day, today included)
   (`{exported_at, exported_by, from, to}`): warn before saving. **Before a void**, ask with the
-  deposit's `received_on` and `for=void`: `exports` then lists covering files for any day, today
-  included, and `allowed`/`refusal` say whether the date rules still open that day. An earlier-day
+  deposit's `received_on` and `for=void`: `exports` then needs only the void permission, and
+  `allowed`/`refusal` say whether the date rules still open that day. An earlier-day
   entry or a void made after such an export notes it on its event.
 - `POST /api/deposits/{id}/void` `{reason}` (`finance.deposit.void`: **Manager**, elevated; not
   in read-only or support access) → `{deposit}` with `state: voided`. For a wrong entry: only a

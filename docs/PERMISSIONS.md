@@ -143,7 +143,7 @@ several properties.
 | `POST /deposits/{id}/refund` | `finance.deposit.refund` | Needs `reason`, `amount`, `method`, `refund_key`; a retained deposit, or a held one in full. Kept in read-only |
 | `received_date` earlier than today (with a deposit, either way above) | `finance.deposit.backdate` | Needs `received_reason`; within the property's deposit date rules. Not kept in read-only |
 | `POST /deposits/{id}/void` | `finance.deposit.void` | Needs `reason`; a held deposit dated a day the rules still open. Not kept in read-only |
-| `GET /deposit-date-check` | `finance.deposit.record` | Whether a received date is allowed; past exports shown to those who may backdate. `for=void` needs `finance.deposit.void` instead and lists exports covering any day |
+| `GET /deposit-date-check` | `finance.deposit.record` | Whether a received date is allowed; covering exports (any day) shown to those who may backdate. `for=void` needs `finance.deposit.void` instead |
 | `GET /deposit-date-rules` | `settings.configuration.view` | |
 | `PATCH /deposit-date-rules` | `settings.deposit_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
 | `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
