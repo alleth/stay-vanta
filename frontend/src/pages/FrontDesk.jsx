@@ -1340,6 +1340,9 @@ function ReservationModal({
     }))
   }
 
+  // A stay that's already over is saved checked out, which takes no deposit.
+  const offersDeposit = !editing && !isWalkIn && canDeposit && !pastEnded
+
   function buildPayload(extra = {}) {
     const payload = { ...form, ...extra }
     if (reasonNeeded) payload.reason = reason.trim()
@@ -1363,7 +1366,7 @@ function ReservationModal({
     // Always sent too, so unticking the last one clears them.
     payload.extra_charges = pickedExtras.map((x) => ({ extra_charge_id: x.id, quantity: x.quantity }))
     if (guestId) { payload.guest_id = guestId; delete payload.guest_name }
-    if (!editing && !isWalkIn && canDeposit) {
+    if (offersDeposit) {
       const amount = depositAmount(deposit, estTotal, suggestedPercent)
       if (amount > 0) payload.deposit = depositBody(deposit, amount, depositKey)
     }
@@ -1856,7 +1859,7 @@ function ReservationModal({
             )}
           </section>
 
-          {!editing && !isWalkIn && canDeposit && (
+          {offersDeposit && (
             <section id="deposit" data-section className="mt-6 border-t border-line pt-5">
               <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.04em] text-muted">Deposit</h3>
               <DepositFields value={deposit} onChange={setDeposit} total={estTotal}

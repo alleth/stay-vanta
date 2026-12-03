@@ -127,8 +127,9 @@ export function CollectionsReport({ allowMonthly }) {
             ]}
           />
           <p className="mb-8 text-xs text-muted">
-            Collected: {formatMoney(data.collected.invoices)} from settled invoices,{' '}
-            {formatMoney(data.collected.pos)} from POS sales and {formatMoney(data.collected.deposits ?? 0)} in deposits.{data.refunded?.total > 0 && ' Refunded is money returned to guests on these days.'}
+            Collected: {formatMoney(data.collected.invoices.total)} from settled invoices,{' '}
+            {formatMoney(data.collected.pos.total)} from POS sales and{' '}
+            {formatMoney(data.collected.deposits?.total ?? 0)} in deposits.{data.refunded?.total > 0 && ' Refunded is money returned to guests on these days.'}
           </p>
           {data.refunds?.length > 0 && <RefundsTable refunds={data.refunds} />}
         </>
