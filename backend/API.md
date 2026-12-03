@@ -501,7 +501,7 @@ Reading it:
   `previous_month_until_day` (earlier months never). `PATCH /api/deposit-date-rules`
   `{max_days_back, previous_month_until_day, reason}` (`settings.deposit_rule.manage`:
   **Manager**; whole numbers 0–31 and 0–28; 0 = no earlier day / never the previous month) →
-  the same object; recorded in `config_changes` (entity `property`). 400 when out of range,
+  the same object; recorded in `config_changes` (entity `deposit_date_rule`). 400 when out of range,
   unchanged, or without a reason.
 - `GET /api/deposit-date-check?date=YYYY-MM-DD` (`finance.deposit.record`) →
   `{deposit_date: {date, backdated, allowed, refusal, exports}}`: whether you may enter that day,

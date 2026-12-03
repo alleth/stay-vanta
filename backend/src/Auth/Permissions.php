@@ -45,6 +45,8 @@ final class Permissions
     public const FINANCE_INVOICE_EXPORT = 'finance.invoice.export';
     public const FINANCE_DEPOSIT_RECORD = 'finance.deposit.record';
     public const FINANCE_DEPOSIT_REFUND = 'finance.deposit.refund';
+    public const FINANCE_DEPOSIT_BACKDATE = 'finance.deposit.backdate';
+    public const FINANCE_DEPOSIT_VOID = 'finance.deposit.void';
 
     // Front Desk
     public const FRONT_DESK_RESERVATION_VIEW = 'front_desk.reservation.view';
@@ -87,6 +89,7 @@ final class Permissions
     public const SETTINGS_EXTRA_CHARGE_MANAGE = 'settings.extra_charge.manage';
     public const SETTINGS_CHANGE_LOG_VIEW = 'settings.change_log.view';
     public const SETTINGS_ROLE_VIEW = 'settings.role.view';
+    public const SETTINGS_DEPOSIT_RULE_MANAGE = 'settings.deposit_rule.manage';
 
     // Staff
     public const STAFF_ACCOUNT_VIEW = 'staff.account.view';
@@ -116,6 +119,8 @@ final class Permissions
         self::FINANCE_INVOICE_EXPORT,
         self::FINANCE_DEPOSIT_RECORD,
         self::FINANCE_DEPOSIT_REFUND,
+        self::FINANCE_DEPOSIT_BACKDATE,
+        self::FINANCE_DEPOSIT_VOID,
         self::FRONT_DESK_RESERVATION_VIEW,
         self::FRONT_DESK_RESERVATION_MANAGE,
         self::FRONT_DESK_RESERVATION_BACKDATE,
@@ -146,6 +151,7 @@ final class Permissions
         self::SETTINGS_EXTRA_CHARGE_MANAGE,
         self::SETTINGS_CHANGE_LOG_VIEW,
         self::SETTINGS_ROLE_VIEW,
+        self::SETTINGS_DEPOSIT_RULE_MANAGE,
         self::STAFF_ACCOUNT_VIEW,
         self::STAFF_ACCOUNT_MANAGE,
         self::STAFF_ACCESS_HISTORY_VIEW,
@@ -161,6 +167,9 @@ final class Permissions
         self::FINANCE_INVOICE_REVERSE,
         self::FINANCE_INVOICE_REFUND,
         self::FINANCE_DEPOSIT_REFUND,
+        self::FINANCE_DEPOSIT_BACKDATE,
+        self::FINANCE_DEPOSIT_VOID,
+        self::SETTINGS_DEPOSIT_RULE_MANAGE,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,
         self::FRONT_DESK_RESERVATION_DELETE,
@@ -239,6 +248,9 @@ final class Permissions
             self::FINANCE_INVOICE_REVERSE,
             self::FINANCE_INVOICE_REFUND,
             self::FINANCE_DEPOSIT_REFUND,
+            self::FINANCE_DEPOSIT_BACKDATE,
+            self::FINANCE_DEPOSIT_VOID,
+            self::SETTINGS_DEPOSIT_RULE_MANAGE,
             self::FRONT_DESK_RESERVATION_BACKDATE,
             self::FRONT_DESK_RESERVATION_CORRECT,
             self::FRONT_DESK_RESERVATION_DELETE,
