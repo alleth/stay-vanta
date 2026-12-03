@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Card, Table, Button, Badge, Modal, Form, InputGroup, Alert, Spinner, ListGroup, Pagination,
+  Card, Table, Button, Badge, Modal, Form, InputGroup, Alert, ListGroup, Pagination,
 } from '../components/ui'
 import { useProperty } from '../context/PropertyContext'
 import { listGuestsPage, guestStats, getGuest, createGuest, updateGuest, matchGuests } from '../api/guests'
@@ -11,6 +11,8 @@ import ExportButton from '../components/ExportButton'
 import GuestRecordHistory from '../components/GuestRecordHistory'
 import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
+import { useSubmit } from '../hooks/useSubmit'
+import { ADMIN_NOTICES } from '../utils/adminNotices'
 
 const TYPE_VARIANT = { local: 'info', foreign: 'warning' }
 
@@ -201,37 +203,34 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
     email: guest?.email ?? '',
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState(null)
   const [duplicates, setDuplicates] = useState(null) // null = not checked; [] = none
   // Why: a rename (GU2) and a guest created despite look-alikes (GU3) both
   // need a reason, recorded in the guest's history.
   const [reason, setReason] = useState('')
   const renaming = editing && form.full_name.trim() !== (guest?.full_name ?? '').trim()
 
-  async function save(force) {
-    setBusy(true)
-    setErr(null)
-    try {
-      if (editing) {
-        await updateGuest(guest.id, renaming ? { ...form, reason } : form)
-      } else {
-        if (!force) {
-          // Warn before creating a look-alike guest (same name + email/contact).
-          const matches = await matchGuests(form, propertyId)
-          if (matches.length) { setDuplicates(matches); setBusy(false); return }
-        }
-        await createGuest(force ? { ...form, force, reason } : form, propertyId)
+  // "Create new anyway" is the same save, told to skip the look-alike check.
+  const forced = useRef(false)
+  const { run, busy, err } = useSubmit(async () => {
+    const force = forced.current
+    let saved
+    if (editing) {
+      saved = await updateGuest(guest.id, renaming ? { ...form, reason } : form)
+    } else {
+      if (!force) {
+        // Warn before creating a look-alike guest (same name + email/contact).
+        const matches = await matchGuests(form, propertyId)
+        if (matches.length) { setDuplicates(matches); return null }
       }
-      onSaved()
-    } catch (ex) {
-      setErr(describeError(ex, 'Save failed. Check the fields and try again.'))
-      setBusy(false)
+      saved = await createGuest(force ? { ...form, force, reason } : form, propertyId)
     }
-  }
+    onSaved()
+    return { guest: saved ?? form }
+  }, { notice: (r) => r && (editing ? ADMIN_NOTICES.guestSaved : ADMIN_NOTICES.guestAdded)(r.guest) })
+  const save = (force) => { forced.current = force; run() }
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={(e) => { e.preventDefault(); save(false) }}>
         <Modal.Header closeButton><Modal.Title>{editing ? 'Edit guest' : 'Add guest'}</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -254,10 +253,11 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
               <Form.Control as="textarea" rows={2} className="mb-2" value={reason} maxLength={500}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Why a separate record? e.g. a different person with the same name" />
-              <Button size="sm" variant="outline-secondary" className="mr-2" onClick={onClose}>
+              <Button size="sm" variant="outline-secondary" className="mr-2" onClick={onClose} disabled={busy}>
                 Keep existing
               </Button>
-              <Button size="sm" variant="warning" disabled={busy || reason.trim().length < 5} onClick={() => save(true)}>
+              <Button size="sm" variant="warning" busy={busy} busyText="Saving…" disabled={reason.trim().length < 5}
+                onClick={() => save(true)}>
                 Create new anyway
               </Button>
             </Alert>
@@ -305,8 +305,8 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : editing ? 'Save' : 'Create'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">{editing ? 'Save' : 'Create'}</Button>
         </Modal.Footer>
       </Form>
     </Modal>

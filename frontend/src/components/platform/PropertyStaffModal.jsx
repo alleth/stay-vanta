@@ -6,6 +6,8 @@ import RolePicker from '../RolePicker'
 import { staffDirectory, updateStaff } from '../../api/staff'
 import { describeError } from '../../utils/apiError'
 import { roleLabel } from '../../utils/roles'
+import { notify } from '../../utils/notify'
+import { ADMIN_NOTICES } from '../../utils/adminNotices'
 
 /**
  * A property's people, for the Platform Owner (step 10b): only they change a
@@ -90,6 +92,7 @@ export default function PropertyStaffModal({ property, onHide }) {
           onHide={() => setChanging(null)}
           onConfirm={async (reason) => {
             await updateStaff(changing.id, { role_id: role, reason })
+            notify(ADMIN_NOTICES.roleChanged(changing.name))
             setChanging(null)
             await load()
           }}
