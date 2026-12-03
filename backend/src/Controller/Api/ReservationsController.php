@@ -390,140 +390,140 @@ class ReservationsController extends AppController
         }
 
         // Rolls back the inline-created guest if the reservation fails to save.
-        $ok = $this->refusingDeposits(fn() => $reservations->getConnection()->transactional(
-            function () use (
-                $reservations,
-                $propertyId,
-                $totalGuests,
-                $beneficiaries,
-                $extras,
-                $backdated,
-                $deposit,
-                &$reservation,
-            ): bool {
-                $guestId = $this->resolveGuestId($propertyId);
-                $source = $this->request->getData('source') ?? BookingSourcesTable::WALK_IN;
-                $roomId = $this->request->getData('room_id');
+        // A variable, not an arrow function, which would hand `&$reservation` its own copy.
+        $create = function () use (
+            $reservations,
+            $propertyId,
+            $totalGuests,
+            $beneficiaries,
+            $extras,
+            $backdated,
+            $deposit,
+            &$reservation,
+        ): bool {
+            $guestId = $this->resolveGuestId($propertyId);
+            $source = $this->request->getData('source') ?? BookingSourcesTable::WALK_IN;
+            $roomId = $this->request->getData('room_id');
 
-                // Serialise bookings for this room so two receptionists can't
-                // both pass the availability rule before either has saved.
-                if ($roomId) {
-                    $reservations->lockRoom((int)$roomId, $propertyId);
-                }
+            // Serialise bookings for this room so two receptionists can't
+            // both pass the availability rule before either has saved.
+            if ($roomId) {
+                $reservations->lockRoom((int)$roomId, $propertyId);
+            }
 
-                if (
-                    BookingSourcesTable::isChannel($source)
-                    && !$this->fetchTable('BookingSources')->exists([
-                        'BookingSources.property_id' => $propertyId,
-                        'BookingSources.code' => $source,
-                    ])
-                ) {
-                    throw new BadRequestException('Unknown booking source.');
-                }
+            if (
+                BookingSourcesTable::isChannel($source)
+                && !$this->fetchTable('BookingSources')->exists([
+                    'BookingSources.property_id' => $propertyId,
+                    'BookingSources.code' => $source,
+                ])
+            ) {
+                throw new BadRequestException('Unknown booking source.');
+            }
 
-                // The rate is never client-supplied, and it's fixed now (step 9,
-                // C1): the room's base rate, and the channel's promo rate (base ×
-                // the admin's multiplier) when one is configured, with where
-                // each came from.
-                $basis = $this->priceBasis($propertyId, $roomId ? (int)$roomId : null, $source);
+            // The rate is never client-supplied, and it's fixed now (step 9,
+            // C1): the room's base rate, and the channel's promo rate (base ×
+            // the admin's multiplier) when one is configured, with where
+            // each came from.
+            $basis = $this->priceBasis($propertyId, $roomId ? (int)$roomId : null, $source);
 
-                // A walk-in is a guest standing at the desk, so it isn't a
-                // future booking at all: the stay starts today and they take
-                // the room on save, rather than being booked and then checked
-                // in a moment later. The date is decided here rather than
-                // trusted from the form — "walk-in" and "arriving next week"
-                // can't both be true. A backdated stay is the exception: an
-                // admin recording a past walk-in keeps the date they entered.
-                $isWalkIn = $source === BookingSourcesTable::WALK_IN;
-                $channelDiscount = $this->resolveChannelDiscount($source);
-                $checkIn = $isWalkIn && !$backdated
-                    ? BusinessTime::today()->format('Y-m-d')
-                    : $this->request->getData('check_in');
-                $checkOut = $this->request->getData('check_out');
+            // A walk-in is a guest standing at the desk, so it isn't a
+            // future booking at all: the stay starts today and they take
+            // the room on save, rather than being booked and then checked
+            // in a moment later. The date is decided here rather than
+            // trusted from the form — "walk-in" and "arriving next week"
+            // can't both be true. A backdated stay is the exception: an
+            // admin recording a past walk-in keeps the date they entered.
+            $isWalkIn = $source === BookingSourcesTable::WALK_IN;
+            $channelDiscount = $this->resolveChannelDiscount($source);
+            $checkIn = $isWalkIn && !$backdated
+                ? BusinessTime::today()->format('Y-m-d')
+                : $this->request->getData('check_in');
+            $checkOut = $this->request->getData('check_out');
 
-                // A past stay is saved as whatever its dates say it is by now,
-                // with the event times taken from those dates rather than from
-                // the moment it was typed in — so it doesn't count toward
-                // today's check-ins/check-outs.
-                $status = $isWalkIn ? 'checked_in' : 'booked';
-                $checkedInAt = $isWalkIn ? new DateTime() : null;
-                $checkedOutAt = null;
-                if ($backdated) {
-                    $ended = is_string($checkOut) && $checkOut <= BusinessTime::today()->format('Y-m-d');
-                    $status = $ended ? 'checked_out' : 'checked_in';
-                    $checkedInAt = BusinessTime::midnightOf($checkIn);
-                    $checkedOutAt = $ended ? BusinessTime::midnightOf($checkOut) : null;
-                }
+            // A past stay is saved as whatever its dates say it is by now,
+            // with the event times taken from those dates rather than from
+            // the moment it was typed in — so it doesn't count toward
+            // today's check-ins/check-outs.
+            $status = $isWalkIn ? 'checked_in' : 'booked';
+            $checkedInAt = $isWalkIn ? new DateTime() : null;
+            $checkedOutAt = null;
+            if ($backdated) {
+                $ended = is_string($checkOut) && $checkOut <= BusinessTime::today()->format('Y-m-d');
+                $status = $ended ? 'checked_out' : 'checked_in';
+                $checkedInAt = BusinessTime::midnightOf($checkIn);
+                $checkedOutAt = $ended ? BusinessTime::midnightOf($checkOut) : null;
+            }
 
-                // A room off service can't take a guest now, and one out of
-                // service can't be booked at all (G4, R3).
-                $this->assertRoomCanTake($propertyId, $roomId ? (int)$roomId : null, $status);
+            // A room off service can't take a guest now, and one out of
+            // service can't be booked at all (G4, R3).
+            $this->assertRoomCanTake($propertyId, $roomId ? (int)$roomId : null, $status);
 
-                $reservation = $reservations->newEntity([
-                    'property_id' => $propertyId,
-                    'room_id' => $roomId,
-                    'guest_id' => $guestId,
-                    'check_in' => $checkIn,
-                    'check_out' => $checkOut,
-                    'status' => $status,
-                    'checked_in_at' => $checkedInAt,
-                    'checked_out_at' => $checkedOutAt,
-                    'source' => $source,
-                    // Both belong to a channel, so a walk-in or Direct Booking
-                    // never carries them however the form was filled in before
-                    // the type was switched.
-                    'booking_reference' => BookingSourcesTable::isChannel($source)
-                        ? $this->trimmedOrNull('booking_reference') : null,
-                    'sold_rate' => BookingSourcesTable::isChannel($source)
-                        ? $this->trimmedOrNull('sold_rate') : null,
-                    'channel_discount_type' => $channelDiscount['type'],
-                    'channel_discount_value' => $channelDiscount['value'],
-                    'total_guests' => $totalGuests,
-                    'discount_amount' => $this->resolveReferralAmount(),
-                    'promo_rate' => $basis['promo_rate'],
-                    'nightly_rate' => $basis['nightly_rate'],
-                    'rate_source' => $basis['rate_source'],
-                    'additional_beds' => (int)($this->request->getData('additional_beds') ?? 0),
-                ]);
+            $reservation = $reservations->newEntity([
+                'property_id' => $propertyId,
+                'room_id' => $roomId,
+                'guest_id' => $guestId,
+                'check_in' => $checkIn,
+                'check_out' => $checkOut,
+                'status' => $status,
+                'checked_in_at' => $checkedInAt,
+                'checked_out_at' => $checkedOutAt,
+                'source' => $source,
+                // Both belong to a channel, so a walk-in or Direct Booking
+                // never carries them however the form was filled in before
+                // the type was switched.
+                'booking_reference' => BookingSourcesTable::isChannel($source)
+                    ? $this->trimmedOrNull('booking_reference') : null,
+                'sold_rate' => BookingSourcesTable::isChannel($source)
+                    ? $this->trimmedOrNull('sold_rate') : null,
+                'channel_discount_type' => $channelDiscount['type'],
+                'channel_discount_value' => $channelDiscount['value'],
+                'total_guests' => $totalGuests,
+                'discount_amount' => $this->resolveReferralAmount(),
+                'promo_rate' => $basis['promo_rate'],
+                'nightly_rate' => $basis['nightly_rate'],
+                'rate_source' => $basis['rate_source'],
+                'additional_beds' => (int)($this->request->getData('additional_beds') ?? 0),
+            ]);
 
-                if ($reservations->save($reservation) === false) {
-                    return false;
-                }
+            if ($reservations->save($reservation) === false) {
+                return false;
+            }
 
-                // Before any deposit below: it is checked against the quote,
-                // which prices from these.
-                $this->saveBeneficiaries($reservation, $beneficiaries);
-                $this->saveExtras($reservation, $extras);
+            // Before any deposit below: it is checked against the quote,
+            // which prices from these.
+            $this->saveBeneficiaries($reservation, $beneficiaries);
+            $this->saveExtras($reservation, $extras);
 
-                // The room is taken from this moment, exactly as transition()
-                // does on check-in. No early check-in fee: that charge is for
-                // arriving ahead of a booked date, which a walk-in has none of,
-                // and there is no confirmation step here to ask about it. A
-                // past stay that has already ended leaves the room as it is.
-                if ($status === 'checked_in' && $reservation->room_id) {
-                    $rooms = $this->fetchTable('Rooms');
-                    $room = $rooms->get($reservation->room_id);
-                    RoomsTable::setOccupied($room, true);
-                    $rooms->saveOrFail($room);
-                }
+            // The room is taken from this moment, exactly as transition()
+            // does on check-in. No early check-in fee: that charge is for
+            // arriving ahead of a booked date, which a walk-in has none of,
+            // and there is no confirmation step here to ask about it. A
+            // past stay that has already ended leaves the room as it is.
+            if ($status === 'checked_in' && $reservation->room_id) {
+                $rooms = $this->fetchTable('Rooms');
+                $room = $rooms->get($reservation->room_id);
+                RoomsTable::setOccupied($room, true);
+                $rooms->saveOrFail($room);
+            }
 
-                // One event per action (build step 8), in this transaction:
-                // a past stay, a walk-in (occupies the room) or a booking (holds it).
-                $this->recordReservationEvent(
-                    $reservation,
-                    $backdated
-                        ? ReservationEventsTable::BACKDATED
-                        : ($isWalkIn ? ReservationEventsTable::WALKED_IN : ReservationEventsTable::BOOKED),
-                    ['after' => $this->stateOf($reservation)],
-                );
+            // One event per action (build step 8), in this transaction:
+            // a past stay, a walk-in (occupies the room) or a booking (holds it).
+            $this->recordReservationEvent(
+                $reservation,
+                $backdated
+                    ? ReservationEventsTable::BACKDATED
+                    : ($isWalkIn ? ReservationEventsTable::WALKED_IN : ReservationEventsTable::BOOKED),
+                ['after' => $this->stateOf($reservation)],
+            );
 
-                if ($deposit !== null) {
-                    $this->takeDeposit($reservation, $deposit);
-                }
+            if ($deposit !== null) {
+                $this->takeDeposit($reservation, $deposit);
+            }
 
-                return true;
-            },
-        ));
+            return true;
+        };
+        $ok = $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($create));
 
         if (!$ok) {
             $this->validationFailed($reservation->getErrors());
