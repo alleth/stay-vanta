@@ -6,6 +6,7 @@ namespace App\Controller\Api;
 use App\Auth\Permissions;
 use App\Auth\StaffHierarchy;
 use App\Model\Subscription;
+use Cake\Http\Exception\BadRequestException;
 
 /**
  * Hotels & resorts. Owners manage these; admins/receptionists can read their
@@ -13,6 +14,8 @@ use App\Model\Subscription;
  */
 class PropertiesController extends AppController
 {
+    use CreatesAccountsTrait;
+
     /**
      * GET /api/properties
      */
@@ -90,6 +93,13 @@ class PropertiesController extends AppController
     {
         $this->request->allowMethod('post');
         $this->authorize(Permissions::PLATFORM_PROPERTY_MANAGE, 'Only the Platform Owner can add properties.');
+        $manager = $this->request->getData('manager');
+        if ($manager !== null) {
+            if (!is_array($manager)) {
+                throw new BadRequestException('Enter the Manager\'s name, email and password.');
+            }
+            $this->authorize(Permissions::STAFF_ACCOUNT_MANAGE, 'Only the Platform Owner can add a Manager.');
+        }
 
         $properties = $this->fetchTable('Properties');
         $property = $properties->newEntity([
@@ -99,16 +109,43 @@ class PropertiesController extends AppController
             'subscription_fee' => $this->request->getData('subscription_fee') ?? 0,
         ]);
 
-        if (!$properties->save($property, $this->auditOptions())) {
+        $user = $manager === null ? null : $this->fetchTable('Users')->newEntity([
+            'name' => $manager['name'] ?? null,
+            'email' => $manager['email'] ?? null,
+            'password' => $manager['password'] ?? null,
+            'is_active' => true,
+        ]);
+        $role = $user === null ? null : StaffHierarchy::propertyRole('admin');
+
+        // The property and its Manager are saved together or not at all, so a
+        // refused account never leaves a property behind to be added twice.
+        $create = function () use ($properties, $property, $user, $role): bool {
+            if (!$properties->save($property, $this->auditOptions() + ['atomic' => false])) {
+                return false;
+            }
+
+            return $user === null || $this->createAccount($user, (int)$role['id'], (int)$property->id);
+        };
+        $saved = $properties->getConnection()->transactional($create);
+        if (!$saved) {
+            $errors = $property->getErrors();
+            foreach ($user?->getErrors() ?? [] as $field => $error) {
+                $errors["manager.$field"] = $error;
+            }
             $this->response = $this->response->withStatus(422);
-            $this->set('errors', $property->getErrors());
+            $this->set('errors', $errors);
             $this->viewBuilder()->setOption('serialize', ['errors']);
 
             return;
         }
 
+        $serialize = ['property'];
         $this->set('property', $property);
-        $this->viewBuilder()->setOption('serialize', ['property']);
+        if ($user !== null) {
+            $this->set('manager', $this->presented($user));
+            $serialize[] = 'manager';
+        }
+        $this->viewBuilder()->setOption('serialize', $serialize);
     }
 
     /**

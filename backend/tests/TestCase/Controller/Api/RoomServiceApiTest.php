@@ -79,6 +79,27 @@ class RoomServiceApiTest extends TestCase
         return $this->getTableLocator()->get('Rooms')->get($id);
     }
 
+    public function testCancellingALaterBookingLeavesTheGuestInTheRoom(): void
+    {
+        $stay = fn(string $status, int $from): int => $this->insertRow('Reservations', [
+            'property_id' => $this->propertyId, 'room_id' => $this->roomId, 'status' => $status, 'source' => 'agoda',
+            'booking_reference' => "AG-$from", 'payment_status' => 'unpaid', 'total_guests' => 1,
+            'check_in' => BusinessTime::today()->addDays($from)->format('Y-m-d'),
+            'check_out' => BusinessTime::today()->addDays($from + 2)->format('Y-m-d'),
+        ]);
+        $here = $stay('checked_in', 0);
+        $later = $stay('booked', 5);
+        $this->getTableLocator()->get('Rooms')->updateAll(['status' => 'occupied'], ['id' => $this->roomId]);
+
+        $this->callAs($this->deskToken, 'POST', "/api/reservations/$later/cancel");
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertSame('occupied', $this->roomRow($this->roomId)->status, 'the first guest is still in it');
+
+        $this->callAs($this->adminToken, 'POST', "/api/reservations/$here/cancel");
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertSame('available', $this->roomRow($this->roomId)->status, 'cancelling the stay in it frees it');
+    }
+
     public function testFrontDeskStartsAndCompletesMaintenanceAndEachIsRecorded(): void
     {
         $this->service($this->deskToken, $this->roomId, 'maintenance');

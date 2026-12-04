@@ -7,6 +7,9 @@ import { describeError } from '../../utils/apiError'
 import { useAuth } from '../../context/AuthContext'
 import { P } from '../../auth/permissions'
 import ReasonModal from '../ReasonModal'
+import RecentRecordWarning from '../RecentRecordWarning'
+import { useRecheck } from '../../hooks/useRecheck'
+import { recentMatch } from '../../utils/recentRecords'
 import RefundMethodSelect from '../RefundMethodSelect'
 import { newRefundKey, refundMethodLabel } from '../../utils/refunds'
 import { fmtDay } from '../../utils/deposits'
@@ -232,16 +235,11 @@ function InvoiceModal({ id, onClose, onChanged }) {
   // Money back on a settled invoice (build step 7c): a Manager, with a reason
   // and method; recorded as its own event, the invoice never changes.
   const canRefund = can(P.FINANCE_INVOICE_REFUND) && settled && Number(invoice?.refundable ?? 0) > 0
-  const [refund, setRefund] = useState(null) // {amount, method, key} while the dialog is open
-  const refundAmount = Number(refund?.amount)
-  const refundReady = refund !== null && refund.method !== '' && refundAmount > 0
-    && refundAmount <= Number(invoice?.refundable ?? 0)
+  const [refunding, setRefunding] = useState(false)
+  const reload = useCallback(() => getInvoice(id).then(setInvoice), [id])
 
-  async function recordRefund(reason) {
-    const updated = await refundInvoice(invoice.id, {
-      amount: refundAmount, method: refund.method, reason, refundKey: refund.key,
-    })
-    setRefund(null)
+  function refunded(updated) {
+    setRefunding(false)
     setInvoice(updated)
     onChanged?.()
   }
@@ -255,7 +253,7 @@ function InvoiceModal({ id, onClose, onChanged }) {
 
   return (
     <>
-    <Modal show={reversing === null && refund === null} onHide={onClose} centered size="lg">
+    <Modal show={reversing === null && !refunding} onHide={onClose} centered size="lg">
       <Modal.Header closeButton className="border-0 px-6 pt-4 pb-0" />
       <Modal.Body className="px-6 pt-0 pb-6">
         {error && <Alert variant="danger">{error}</Alert>}
@@ -475,35 +473,17 @@ function InvoiceModal({ id, onClose, onChanged }) {
       <Modal.Footer className="border-0 px-6 pt-0 pb-6">
         {canRefund && (
           <Button variant="outline-danger" className="mr-auto"
-            onClick={() => setRefund({ amount: '', method: '', key: newRefundKey() })}>
+            onClick={() => setRefunding(true)}>
             Record refund
           </Button>
         )}
         <Button variant="secondary" onClick={onClose}>Close</Button>
       </Modal.Footer>
     </Modal>
-      <ReasonModal show={refund !== null}
-        title="Record refund"
-        description={invoice && `Money returned to ${invoice.guest?.full_name ?? 'the guest'} against invoice #${String(invoice.id).padStart(4, '0')}. `
-          + 'It counts as cash out today. The settled invoice and its receipt numbers stay as they are.'}
-        confirmLabel="Record refund"
-        ready={refundReady}
-        onHide={() => setRefund(null)}
-        onConfirm={recordRefund}>
-        {refund !== null && (
-          <>
-            <Form.Group className="mb-3">
-              <Form.Label>Amount returned</Form.Label>
-              <Form.Control id="invoice-refund-amount" type="number" min="0.01" step="0.01"
-                max={invoice?.refundable ?? undefined} value={refund.amount}
-                onChange={(e) => setRefund({ ...refund, amount: e.target.value })} />
-              <Form.Text>Up to {formatMoney(invoice?.refundable ?? 0)}.</Form.Text>
-            </Form.Group>
-            <RefundMethodSelect id="invoice-refund-method" value={refund.method}
-              onChange={(method) => setRefund({ ...refund, method })} />
-          </>
-        )}
-      </ReasonModal>
+      {refunding && invoice && (
+        <InvoiceRefundModal invoice={invoice} onReload={reload}
+          onHide={() => setRefunding(false)} onRefunded={refunded} />
+      )}
       <ReasonModal show={reversing !== null}
         title="Reverse invoice line"
         description={reversing && `Adds a reversal of “${reversing.description}” (${formatMoney(reversing.amount)}). `
@@ -512,6 +492,49 @@ function InvoiceModal({ id, onClose, onChanged }) {
         onHide={() => setReversing(null)}
         onConfirm={reverse} />
     </>
+  )
+}
+
+// Money returned against a settled invoice. The invoice is read again when this
+// opens and after a failed save, so a refund already recorded shows.
+function InvoiceRefundModal({ invoice, onReload, onHide, onRefunded }) {
+  const [form, setForm] = useState({ amount: '', method: '' })
+  const [key] = useState(newRefundKey)
+  const { state, recheck } = useRecheck(onReload)
+  const amount = Number(form.amount)
+  const ready = state !== 'checking' && form.method !== '' && amount > 0
+    && amount <= Number(invoice.refundable ?? 0)
+
+  return (
+    <ReasonModal show
+      title="Record refund"
+      description={`Money returned to ${invoice.guest?.full_name ?? 'the guest'} against invoice #${String(invoice.id).padStart(4, '0')}. `
+        + 'It counts as cash out today. The settled invoice and its receipt numbers stay as they are.'}
+      confirmLabel="Record refund"
+      ready={ready}
+      onHide={onHide}
+      onConfirm={async (reason) => {
+        let updated
+        try {
+          updated = await refundInvoice(invoice.id, { amount, method: form.method, reason, refundKey: key })
+        } catch (ex) {
+          recheck()
+          throw ex
+        }
+        onRefunded(updated)
+      }}>
+      <RecentRecordWarning match={recentMatch(invoice.refunds, amount, form.method)}
+        done="refunded" check={state} />
+      <Form.Group className="mb-3">
+        <Form.Label>Amount returned</Form.Label>
+        <Form.Control id="invoice-refund-amount" type="number" min="0.01" step="0.01"
+          max={invoice.refundable ?? undefined} value={form.amount}
+          onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+        <Form.Text>Up to {formatMoney(invoice.refundable ?? 0)}.</Form.Text>
+      </Form.Group>
+      <RefundMethodSelect id="invoice-refund-method" value={form.method}
+        onChange={(method) => setForm({ ...form, method })} />
+    </ReasonModal>
   )
 }
 

@@ -15,6 +15,8 @@ import {
 } from '../api/frontdesk'
 import { configChanges } from '../api/settings'
 import { describeError } from '../utils/apiError'
+import { notify } from '../utils/notify'
+import { NOTICES } from '../utils/notices'
 import ReasonModal from '../components/ReasonModal'
 import {
   RoomModal, RateModal, PromoRateModal, ChargeModal,
@@ -53,16 +55,19 @@ const DELETE_TEXT = {
   room: (r) => ({
     title: `Delete room ${r.room_number}`,
     description: 'The room leaves every list. Its reservations and history are kept, and the change log keeps its values.',
+    done: () => NOTICES.deleted('Room', r.room_number),
     run: (reason) => deleteRoom(r.id, reason),
   }),
   promo: (r, sources) => ({
     title: `Delete the ${sourceLabel(sources, r.source)} promo rate`,
     description: 'New bookings from this source use the room rate. Bookings already made keep their rate.',
+    done: () => NOTICES.deleted('Promo rate', sourceLabel(sources, r.source)),
     run: (reason) => deletePromoRate(r.id, reason),
   }),
   charge: (r) => ({
     title: `Delete “${r.name}”`,
     description: 'It can no longer be added to a booking. Bookings that already have it keep it.',
+    done: () => NOTICES.deleted('Charge', r.name),
     run: (reason) => deleteExtraCharge(r.id, reason),
   }),
 }
@@ -408,6 +413,7 @@ export default function Settings() {
         onHide={() => setDeleting(null)}
         onConfirm={async (reason) => {
           await deleteText.run(reason)
+          notify(deleteText.done())
           setDeleting(null)
           await refresh()
         }} />

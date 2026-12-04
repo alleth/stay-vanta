@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Tab, Tabs, Card, Table, Button, Badge, Modal, Form, Alert, Spinner, InputGroup,
+  Tab, Tabs, Card, Table, Button, Badge, Modal, Form, Alert, InputGroup,
   Pagination,
 } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
@@ -8,6 +8,7 @@ import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
 import { NOTICES } from '../utils/notices'
+import { notify } from '../utils/notify'
 import { newRequestKey, sendOnce } from '../utils/requestKeys'
 import { formatMoney } from '../utils/format'
 import {
@@ -121,11 +122,13 @@ export default function Pos() {
   useEffect(() => { loadOrders() }, [loadOrders])
 
   // `key` identifies the in-flight button (spinner + disable the rest).
-  async function act(key, fn, ...args) {
+  // `notice(saved)` words the success from what the API returned.
+  async function act(key, notice, fn, ...args) {
     setPending(key)
     setError(null)
     try {
-      await fn(...args)
+      const saved = await fn(...args)
+      notify(notice(saved))
       await Promise.all([loadOrders(), loadBase()])
     } catch (ex) {
       setError(describeError(ex, 'Action failed.'))
@@ -162,7 +165,8 @@ export default function Pos() {
         onHide={() => setCancelPaid(null)}
         onConfirm={async (reason) => {
           const refund = returned === 'yes' ? { returned: true, method: refundMethod } : { returned: false }
-          await cancelOrder(cancelPaid.id, reason, refund, refundKey)
+          const saved = await cancelOrder(cancelPaid.id, reason, refund, refundKey)
+          notify(NOTICES.orderCancelled(saved, cancelPaid))
           setCancelPaid(null)
           await Promise.all([loadOrders(), loadBase()])
         }}
@@ -197,7 +201,8 @@ export default function Pos() {
         ready={refundMethod !== ''}
         onHide={() => setRefundLater(null)}
         onConfirm={async (reason) => {
-          await refundSale(refundLater.id, { method: refundMethod, reason, refundKey })
+          const saved = await refundSale(refundLater.id, { method: refundMethod, reason, refundKey })
+          notify(NOTICES.saleRefunded(saved, refundLater))
           setRefundLater(null)
           await loadOrders()
         }}
@@ -286,19 +291,19 @@ export default function Pos() {
                       <td className="whitespace-nowrap text-right">
                         {o.status === 'open' && (
                           <Button size="sm" variant="outline-success" className="mr-1"
-                            disabled={pending !== null}
-                            onClick={() => act(`serve-${o.id}`, serveOrder, o.id)}>
-                            {pending === `serve-${o.id}` ? <Spinner size="sm" /> : 'Serve'}
+                            busy={pending === `serve-${o.id}`} busyText="Saving…" disabled={pending !== null}
+                            onClick={() => act(`serve-${o.id}`, (saved) => NOTICES.orderServed(saved, o), serveOrder, o.id)}>
+                            Serve
                           </Button>
                         )}
                         {o.status !== 'cancelled'
                           && !(!can(P.POS_SALE_CANCEL_PAID) && o.status === 'served' && o.payment_status === 'paid') && (
                           <Button size="sm" variant="outline-danger"
-                            disabled={pending !== null}
+                            busy={pending === `cancel-${o.id}`} busyText="Cancelling…" disabled={pending !== null}
                             onClick={() => (o.payment_status === 'paid'
                               ? openRefund(o, setCancelPaid)
-                              : act(`cancel-${o.id}`, cancelOrder, o.id))}>
-                            {pending === `cancel-${o.id}` ? <Spinner size="sm" /> : 'Cancel'}
+                              : act(`cancel-${o.id}`, (saved) => NOTICES.orderCancelled(saved, o), cancelOrder, o.id))}>
+                            Cancel
                           </Button>
                         )}
                         {o.status === 'cancelled' && o.payment_status === 'paid' && o.refunded === false
@@ -372,6 +377,7 @@ export default function Pos() {
         onHide={() => setRemovingMenu(null)}
         onConfirm={async (reason) => {
           await deleteMenuItem(removingMenu.id, reason)
+          notify(NOTICES.deleted('Menu item', removingMenu.name))
           setRemovingMenu(null)
           await loadBase()
         }} />
@@ -1206,13 +1212,13 @@ function MenuModal({ item, defaultType, inventory, propertyId, canSeeHistory, on
       option_groups: validOptionGroups,
       ...(reason.trim() ? { reason: reason.trim() } : {}),
     }
-    if (editing) await updateMenuItem(item.id, payload)
-    else await createMenuItem(payload, propertyId)
+    const saved = editing ? await updateMenuItem(item.id, payload) : await createMenuItem(payload, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.menuItemSaved(saved, !editing) })
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{editing ? 'Edit item' : menuType === 'linen' ? 'Add linen item' : 'Add food item'}</Modal.Title>
@@ -1338,7 +1344,7 @@ function MenuModal({ item, defaultType, inventory, propertyId, canSeeHistory, on
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : editing ? 'Save' : 'Create'}</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">{editing ? 'Save' : 'Create'}</Button>
         </Modal.Footer>
       </Form>
     </Modal>

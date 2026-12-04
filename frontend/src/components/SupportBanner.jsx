@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Spinner } from './ui'
+import { Button } from './ui'
 import { useAuth } from '../context/AuthContext'
 import { endOwnSupport } from '../api/platform'
 import { endSupportSession } from '../api/staff'
 import { describeError } from '../utils/apiError'
+import { notify } from '../utils/notify'
+import { NOTICES } from '../utils/notices'
 
 const time = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
@@ -42,6 +44,7 @@ export default function SupportBanner() {
     setError(null)
     try {
       await action(id)
+      notify(NOTICES.supportEnded())
     } catch (ex) {
       // Already ended or expired: the refresh below shows where things stand.
       setError(describeError(ex, 'Could not end the support session.'))
@@ -66,8 +69,8 @@ export default function SupportBanner() {
             {time(own.expires_at)}. Every page you open is recorded and shown to the property&apos;s Manager.
           </span>
           <Button size="sm" variant="outline-secondary" className="ml-auto" disabled={busy !== null}
-            onClick={() => end(own.id, endOwnSupport)}>
-            {busy === own.id ? <Spinner size="sm" /> : 'End support access'}
+            busy={busy === own.id} busyText="Ending…" onClick={() => end(own.id, endOwnSupport)}>
+            End support access
           </Button>
         </div>
       )}
@@ -79,8 +82,8 @@ export default function SupportBanner() {
             but not change it; every page they open is listed under Staff → Security.
           </span>
           <Button size="sm" variant="outline-secondary" className="ml-auto" disabled={busy !== null}
-            onClick={() => end(s.id, endSupportSession)}>
-            {busy === s.id ? <Spinner size="sm" /> : 'End it now'}
+            busy={busy === s.id} busyText="Ending…" onClick={() => end(s.id, endSupportSession)}>
+            End it now
           </Button>
         </div>
       ))}
