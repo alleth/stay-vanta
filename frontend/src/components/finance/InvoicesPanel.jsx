@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Card, Table, Button, Badge, Modal, Form, Alert, Spinner } from '../ui'
+import { Card, Table, Button, Badge, Modal, Form, Alert } from '../ui'
 import { formatMoney } from '../../utils/format'
 import { listInvoices, getInvoice, settleInvoice, reverseInvoiceLine, refundInvoice } from '../../api/food'
 import { SkeletonTableRows, Skeleton } from '../Skeleton'
@@ -7,6 +7,9 @@ import { describeError } from '../../utils/apiError'
 import { useAuth } from '../../context/AuthContext'
 import { P } from '../../auth/permissions'
 import ReasonModal from '../ReasonModal'
+import { useSubmit } from '../../hooks/useSubmit'
+import { notify } from '../../utils/notify'
+import { DESK_NOTICES } from '../../utils/deskNotices'
 import RecentRecordWarning from '../RecentRecordWarning'
 import { useRecheck } from '../../hooks/useRecheck'
 import { recentMatch } from '../../utils/recentRecords'
@@ -163,7 +166,7 @@ export function InvoicesPanel({ propertyId, onSettled }) {
       )}
       {modal?.type === 'settle' && (
         <SettleModal id={modal.id} onClose={() => setModal(null)}
-          onSettled={() => { setModal(null); load(); onSettled?.() }} />
+          onSettled={() => { load(); onSettled?.() }} />
       )}
     </>
   )
@@ -246,6 +249,7 @@ function InvoiceModal({ id, onClose, onChanged }) {
 
   async function reverse(reason) {
     await reverseInvoiceLine(invoice.id, reversing.id, reason)
+    notify(DESK_NOTICES.lineReversed(reversing))
     setReversing(null)
     setInvoice(await getInvoice(id))
     onChanged?.()
@@ -521,6 +525,7 @@ function InvoiceRefundModal({ invoice, onReload, onHide, onRefunded }) {
           recheck()
           throw ex
         }
+        notify(DESK_NOTICES.invoiceRefunded(amount, updated ?? invoice))
         onRefunded(updated)
       }}>
       <RecentRecordWarning match={recentMatch(invoice.refunds, amount, form.method)}
@@ -546,39 +551,43 @@ function SettleModal({ id, onClose, onSettled }) {
   const [error, setError] = useState(null)
   const [useInvoiceDoc, setUseInvoiceDoc] = useState(false)
   const [useOr, setUseOr] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [settled, setSettled] = useState(null) // the invoice as the server settled it
 
   useEffect(() => {
     getInvoice(id).then(setInvoice).catch((ex) => setError(describeError(ex, 'Could not load the invoice.')))
   }, [id])
 
-  async function settle() {
-    setBusy(true)
-    setError(null)
-    try {
-      await settleInvoice(id, { use_invoice: useInvoiceDoc, use_or: useOr })
-      onSettled()
-    } catch (ex) {
-      setError(describeError(ex, 'Could not settle the invoice.'))
-      setBusy(false)
-    }
-  }
+  // Stays open once settled, so the receipt numbers can be copied to the
+  // printed booklets.
+  const { run: settle, busy, err } = useSubmit(async () => {
+    setSettled(await settleInvoice(id, { use_invoice: useInvoiceDoc, use_or: useOr }))
+    onSettled()
+  })
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Modal.Header closeButton>
         <Modal.Title>Settle invoice #{String(id).padStart(4, '0')}</Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        {error && <Alert variant="danger">{error}</Alert>}
-        {!invoice && !error && (
+        {(err || error) && <Alert variant="danger">{err || error}</Alert>}
+        {settled && (
+          <div role="status">
+            <Alert variant="success" className="mb-0">
+              <div className="font-semibold">Invoice settled: {formatMoney(settled.total)}</div>
+              <div>Sales Invoice no. <strong>{settled.invoice_number ?? 'not issued'}</strong></div>
+              <div>Official Receipt no. <strong>{settled.or_number ?? 'not issued'}</strong></div>
+            </Alert>
+          </div>
+        )}
+        {!settled && !invoice && !error && (
           <div className="space-y-2">
             <Skeleton className="h-5 w-3/4" />
             <Skeleton className="h-5 w-full" />
             <Skeleton className="h-5 w-2/3" />
           </div>
         )}
-        {invoice && (
+        {!settled && invoice && (
           <>
             <div className="mb-2 text-sm text-muted">
               Billed to <span className="font-semibold text-body">{invoice.guest?.full_name ?? 'Walk-in guest'}</span>
@@ -631,11 +640,12 @@ function SettleModal({ id, onClose, onSettled }) {
         )}
       </Modal.Body>
       <Modal.Footer>
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button variant="success" disabled={busy || !invoice} onClick={settle}>
-          {busy ? <Spinner size="sm" />
-            : Number(invoice?.deposits_applied) > 0 ? `Settle ${formatMoney(invoice.balance_due)}` : 'Settle'}
-        </Button>
+        <Button variant="secondary" onClick={onClose} disabled={busy}>{settled ? 'Close' : 'Cancel'}</Button>
+        {!settled && (
+          <Button variant="success" busy={busy} busyText="Settling…" disabled={!invoice} onClick={settle}>
+            {Number(invoice?.deposits_applied) > 0 ? `Settle ${formatMoney(invoice.balance_due)}` : 'Settle'}
+          </Button>
+        )}
       </Modal.Footer>
     </Modal>
   )
