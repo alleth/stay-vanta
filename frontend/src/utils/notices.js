@@ -74,7 +74,11 @@ export const NOTICES = {
 
   // Inventory
   categoryAdded: (saved) => done('Category added', saved?.name),
-  itemSaved: (saved, added) => done(added ? 'Item added' : 'Item saved', saved?.name),
+  // A repeat of a new item (409) means the first try created it.
+  itemSaved: (saved, added) => (saved?.repeat ? {
+    kind: 'info',
+    text: 'This item was already created; nothing was added again. Check the item list: changes made after the first try were not saved.',
+  } : done(added ? 'Item added' : 'Item saved', saved?.name)),
 
   // POS: the menu and a sale's later steps.
   menuItemSaved: (saved, added) => done(added ? 'Menu item added' : 'Menu item saved', saved?.name),
