@@ -590,6 +590,7 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
     quantity: 0,
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const [requestKey] = useState(newRequestKey) // one dialog, one new item
   const reusable = form.tracking_type === 'reusable'
   const typeChanged = editing && form.tracking_type !== item.tracking_type
   const hasChildren = editing && Boolean(item.has_children)
@@ -611,7 +612,9 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
   const { run, busy, err } = useSubmit(async () => {
     const payload = { ...form, parent_id: reusable ? null : form.parent_id || null }
     if (editing) delete payload.quantity // never edit quantity directly
-    const saved = editing ? await updateItem(item.id, payload) : await createItem(payload, propertyId)
+    const saved = editing
+      ? await updateItem(item.id, payload)
+      : await sendOnce(() => createItem({ ...payload, request_key: requestKey }, propertyId))
     onSaved()
     return saved
   }, { notice: (saved) => NOTICES.itemSaved(saved, !editing) })
