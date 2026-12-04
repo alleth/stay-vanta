@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Tab, Tabs, Card, Table, Button, Badge, Modal, Form, Alert, Spinner, ListGroup, InputGroup, Pagination,
 } from '../components/ui'
@@ -22,8 +23,13 @@ import {
 import { describeError } from '../utils/apiError'
 import { useSubmit } from '../hooks/useSubmit'
 import { NOTICES } from '../utils/notices'
+import { DESK_NOTICES } from '../utils/deskNotices'
+import { notify } from '../utils/notify'
 import { actorLabel } from '../utils/actors'
 import ReasonModal from '../components/ReasonModal'
+import NoShowModal from '../components/NoShowModal'
+import { reservationRules } from '../api/settings'
+import { fmtHold, holdInput, holdValue, latestHold } from '../utils/holds'
 import RefundMethodSelect from '../components/RefundMethodSelect'
 import { newRefundKey } from '../utils/refunds'
 import ReservationHistory from '../components/ReservationHistory'
@@ -89,7 +95,10 @@ const ROOM_VARIANT = { available: 'success', occupied: 'danger', maintenance: 'w
 // maintenance from `status` (G8).
 const inService = (r) => (r.service_status ?? 'in_service') === 'in_service'
 const sellable = (r) => r.status !== 'occupied' && inService(r)
-const RES_VARIANT = { booked: 'secondary', checked_in: 'primary', checked_out: 'success', cancelled: 'dark' }
+const RES_VARIANT = { booked: 'secondary', checked_in: 'primary', checked_out: 'success', cancelled: 'dark', no_show: 'dark' }
+const statusLabel = (status) => (status === 'no_show' ? 'No-show' : status.replace('_', ' '))
+// Ended without a stay: they hold no room and can't be billed.
+const neverStayed = (r) => r.status === 'cancelled' || r.status === 'no_show'
 
 // The statutory discounts a guest can qualify for. A booking carries one
 // beneficiary row per qualified guest (a room can hold several), so these are
@@ -114,6 +123,7 @@ function editBlockReason(r, canCorrect) {
     return 'Its invoice is settled, so it can no longer be edited or deleted.'
   }
   if (r.status === 'cancelled') return 'A cancelled reservation can’t be edited.'
+  if (r.status === 'no_show') return 'Marked as a no-show; it can’t be edited.'
   if (r.status !== 'booked' && !canCorrect) return 'Only a Manager can change a stay that’s checked in or out.'
   return null
 }
@@ -124,7 +134,7 @@ const isRealBookingId = (v) => /[\p{L}\p{N}]/u.test(v ?? '')
 
 // An online booking still waiting for its channel's Booking ID.
 const missingBookingId = (r) =>
-  isChannelSource(r.source) && r.status !== 'cancelled' && !r.deleted_at && !isRealBookingId(r.booking_reference)
+  isChannelSource(r.source) && !neverStayed(r) && !r.deleted_at && !isRealBookingId(r.booking_reference)
 
 // Whether this user may add the missing ID now: the same rule as an edit
 // (ReservationsController::editRefusal()). A booking before check-in without a
@@ -294,7 +304,10 @@ export default function FrontDesk() {
   const [reservationRoomId, setReservationRoomId] = useState(null)
   const [reservationDate, setReservationDate] = useState(null)
   const [calDate, setCalDate] = useState(todayStr)
-  const [resFilter, setResFilter] = useState('today') // today | week | all
+  // Operations' "holds past their time" line opens this list.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [resHoldExpired, setResHoldExpired] = useState(() => searchParams.get('hold') === 'expired')
+  const [resFilter, setResFilter] = useState(resHoldExpired ? 'all' : 'today') // today | week | all
   // Set by clicking the Receivables "not billed" figure: the table then lists
   // exactly what that number counts.
   const [resBilling, setResBilling] = useState(null) // null | 'not_billed'
@@ -305,6 +318,8 @@ export default function FrontDesk() {
   const [tab, setTab] = useState('reservations')
   const [pending, setPending] = useState(null) // key of the in-flight inline action
   const [earlyConfirm, setEarlyConfirm] = useState(null) // reservation pending an early check-in
+  const [checkOutOf, setCheckOutOf] = useState(null) // reservation pending check-out
+  const [noShowOf, setNoShowOf] = useState(null) // booking being marked a no-show
   const [reverseFor, setReverseFor] = useState(null) // reservation whose room charge is being reversed
   const [cancelRefund, setCancelRefund] = useState(null) // {reservation, method, reason}: an advance booking being cancelled
   const [cancelWithReason, setCancelWithReason] = useState(null) // a stay with charges being cancelled
@@ -328,6 +343,7 @@ export default function FrontDesk() {
         pageReservations(propertyId, {
           page: resPage, limit: RESERVATIONS_PER_PAGE, since, billing: resBilling ?? undefined, deleted: deletedOnly,
           booking_reference: resMissingId ? 'missing' : undefined,
+          hold: resHoldExpired ? 'expired' : undefined,
         }),
         listReservations(propertyId, { on_date: calDate }),
         reservationStats(propertyId), listExtraCharges(propertyId),
@@ -349,7 +365,7 @@ export default function FrontDesk() {
     } finally {
       setLoading(false)
     }
-  }, [propertyId, resPage, since, resBilling, resMissingId, calDate, deletedOnly])
+  }, [propertyId, resPage, since, resBilling, resMissingId, resHoldExpired, calDate, deletedOnly])
 
   // The active early check-in fee (0 if none) — shown in the warning and billed
   // automatically by the backend when an early check-in is confirmed.
@@ -378,6 +394,7 @@ export default function FrontDesk() {
     reservations: resStats.booked,
     checkedOutToday: resStats.checked_out_today,
     cancelledToday: resStats.cancelled_today,
+    noShowsToday: resStats.no_shows_today ?? 0,
     notBilled: resStats.not_billed ?? 0,
     openInvoices: resStats.open_invoices ?? 0,
   }), [rooms, resStats])
@@ -390,7 +407,7 @@ export default function FrontDesk() {
   const occupiedOnDate = useMemo(() => {
     const occ = new Set()
     for (const r of calReservations) {
-      if (r.status === 'cancelled' || !r.check_in || !r.check_out) continue
+      if (neverStayed(r) || !r.check_in || !r.check_out) continue
       if (r.check_in <= calDate && calDate < r.check_out) occ.add(r.room_id)
     }
     return occ
@@ -405,7 +422,7 @@ export default function FrontDesk() {
   // Reservations touching the date (inclusive of arrival & departure days).
   const reservationsOnDate = useMemo(
     () => calReservations.filter((r) =>
-      r.status !== 'cancelled' && r.check_in && r.check_out
+      !neverStayed(r) && r.check_in && r.check_out
       && r.check_in <= calDate && calDate <= r.check_out),
     [calReservations, calDate],
   )
@@ -414,7 +431,8 @@ export default function FrontDesk() {
     setPending(`${transition}-${id}`)
     setError(null)
     try {
-      await transitionReservation(id, transition, data)
+      const saved = await transitionReservation(id, transition, data)
+      notify(DESK_NOTICES.transition(transition, saved, reservations.find((r) => r.id === id)))
       await refresh()
     } catch (ex) {
       setError(describeError(ex, 'Action failed.'))
@@ -431,10 +449,7 @@ export default function FrontDesk() {
       runTransition(r.id, 'check-in')
       return
     }
-    if (transition === 'check-out'
-      && !window.confirm('Check out this guest? This finalizes the stay and posts the room charge to their invoice.')) {
-      return
-    }
+    if (transition === 'check-out') { setCheckOutOf(r); return }
     // Cancelling with a deposit (or an earlier downpayment) keeps 10% and
     // returns 90%: a refund (cash out today), so it asks how the money went back.
     if (transition === 'cancel'
@@ -459,7 +474,8 @@ export default function FrontDesk() {
     setPending(`charge-${r.id}`)
     setError(null)
     try {
-      await postRoomCharge(r.id)
+      const saved = await postRoomCharge(r.id)
+      notify(DESK_NOTICES.roomChargePosted(saved, r))
       await refresh()
     } catch (ex) {
       setError(describeError(ex, 'Could not post the room charge.'))
@@ -507,6 +523,7 @@ export default function FrontDesk() {
             <SummaryRow value={counts.reservations} label="upcoming bookings" variant="primary" />
             <SummaryRow value={counts.checkedOutToday} label="checked out today" variant="secondary" />
             <SummaryRow value={counts.cancelledToday} label="cancelled today" variant="secondary" />
+            <SummaryRow value={counts.noShowsToday} label="no-shows today" variant="secondary" />
           </SummaryGroup>
           <SummaryGroup label="Receivables" highlight={counts.notBilled + counts.openInvoices > 0}>
             <SummaryRow value={counts.notBilled} label="not billed"
@@ -530,7 +547,7 @@ export default function FrontDesk() {
                   <Form.Select size="sm" value={resFilter} style={{ width: 'auto' }}
                     onChange={(e) => {
                       setResFilter(e.target.value)
-                      if (e.target.value === 'deleted') setResMissingId(false)
+                      if (e.target.value === 'deleted') { setResMissingId(false); setResHoldExpired(false) }
                       setResPage(1)
                     }}>
                     <option value="today">Today&apos;s activity</option>
@@ -561,6 +578,19 @@ export default function FrontDesk() {
                     {resMissingId ? 'Booking ID missing ✕' : 'Booking ID missing'}
                   </Button>
                 )}
+                {resFilter !== 'deleted' && (
+                  <Button size="sm" variant={resHoldExpired ? 'outline-primary' : 'outline-secondary'}
+                    aria-pressed={resHoldExpired}
+                    title={resHoldExpired ? 'Show every reservation again' : 'Bookings whose hold-until has passed'}
+                    onClick={() => {
+                      if (!resHoldExpired) setResFilter('all')
+                      else setSearchParams({}, { replace: true })
+                      setResHoldExpired(!resHoldExpired)
+                      setResPage(1)
+                    }}>
+                    {resHoldExpired ? 'Hold expired ✕' : 'Hold expired'}
+                  </Button>
+                )}
               </div>
               <Button onClick={() => openReservation()} disabled={availableRooms.length === 0}>
                 New reservation
@@ -582,7 +612,7 @@ export default function FrontDesk() {
                   {reservations.map((r) => (
                     <tr key={r.id}
                       className={[
-                        r.status === 'cancelled' && 'text-muted',
+                        neverStayed(r) && 'text-muted',
                         'cursor-pointer',
                       ].filter(Boolean).join(' ')}
                       title={editBlockReason(r, canCorrect)
@@ -659,7 +689,13 @@ export default function FrontDesk() {
                           <Badge bg="secondary">No deposit</Badge>
                         )}
                       </td>
-                      <td><Badge bg={RES_VARIANT[r.status]}>{r.status.replace('_', ' ')}</Badge></td>
+                      <td>
+                        <Badge bg={RES_VARIANT[r.status]}>{statusLabel(r.status)}</Badge>
+                        {r.hold_expired && <div className="mt-1"><Badge bg="warning">Hold expired</Badge></div>}
+                        {r.status === 'booked' && r.hold_until && (
+                          <div className="mt-0.5 whitespace-nowrap text-[11px] text-muted">Held until {fmtHold(r.hold_until)}</div>
+                        )}
+                      </td>
                       <td>
                         {/* Billing comes from the invoice (BL1): Not billed →
                             Billed (charge on an open invoice) → Settled. */}
@@ -685,26 +721,27 @@ export default function FrontDesk() {
                         <div className="inline-flex flex-wrap justify-end gap-1">
                           {r.status === 'booked' && (
                             <Button size="sm" variant="outline-primary"
-                              disabled={pending !== null}
+                              disabled={pending !== null} busy={pending === `check-in-${r.id}`} busyText="Saving…"
                               onClick={() => onTransition(r, 'check-in')}>
-                              {pending === `check-in-${r.id}` ? <Spinner size="sm" /> : 'Check in'}
+                              Check in
                             </Button>
                           )}
                           {r.status === 'checked_in' && (
                             <Button size="sm" variant="outline-success"
                               disabled={pending !== null}
                               onClick={() => onTransition(r, 'check-out')}>
-                              {pending === `check-out-${r.id}` ? <Spinner size="sm" /> : 'Check out'}
+                              Check out
                             </Button>
                           )}
-                          {r.status !== 'cancelled' && r.billing_state === 'not_billed' && (
+                          {!neverStayed(r) && r.billing_state === 'not_billed' && (
                             <Button size="sm" variant="outline-secondary"
                               disabled={pending !== null || !r.guest_id}
                               title={r.guest_id
                                 ? 'Post the room charge to the guest’s invoice'
                                 : 'Add a guest first to post the room charge.'}
+                              busy={pending === `charge-${r.id}`} busyText="Posting…"
                               onClick={() => onPostCharge(r)}>
-                              {pending === `charge-${r.id}` ? <Spinner size="sm" /> : 'Post room charge'}
+                              Post room charge
                             </Button>
                           )}
                           {mayAddBookingId(r, canCorrect) && (
@@ -723,11 +760,21 @@ export default function FrontDesk() {
                               Reverse charge
                             </Button>
                           )}
+                          {r.status === 'booked' && can(P.FRONT_DESK_RESERVATION_MANAGE)
+                            && String(r.check_in).slice(0, 10) <= today && (
+                            <Button size="sm" variant="outline-secondary"
+                              disabled={pending !== null}
+                              title="The guest never arrived"
+                              onClick={() => setNoShowOf(r)}>
+                              Mark no-show
+                            </Button>
+                          )}
                           {(r.status === 'booked' || r.status === 'checked_in') && (
                             <Button size="sm" variant="outline-danger"
                               disabled={pending !== null}
+                              busy={pending === `cancel-${r.id}`} busyText="Cancelling…"
                               onClick={() => onTransition(r, 'cancel')}>
-                              {pending === `cancel-${r.id}` ? <Spinner size="sm" /> : 'Cancel'}
+                              Cancel
                             </Button>
                           )}
                         </div>
@@ -848,7 +895,10 @@ export default function FrontDesk() {
                           <td className="font-semibold">{r.guest?.full_name ?? '—'}</td>
                           <td>{r.room?.room_number ?? '—'}</td>
                           <td className="text-xs">{r.check_in} → {r.check_out}</td>
-                          <td><Badge bg={RES_VARIANT[r.status]}>{r.status.replace('_', ' ')}</Badge></td>
+                          <td>
+                            <Badge bg={RES_VARIANT[r.status]}>{statusLabel(r.status)}</Badge>
+                            {r.hold_expired && <Badge bg="warning" className="ml-1">Hold expired</Badge>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -876,11 +926,12 @@ export default function FrontDesk() {
             ready={cancelRefund.method !== '' && (!wallet || cancelRefund.reference.trim() !== '')}
             onHide={() => setCancelRefund(null)}
             onConfirm={async (reason) => {
-              await transitionReservation(r.id, 'cancel', {
+              const saved = await transitionReservation(r.id, 'cancel', {
                 refund_method: cancelRefund.method,
                 ...(wallet ? { refund_reference: cancelRefund.reference.trim() } : {}),
                 reason,
               })
+              notify(DESK_NOTICES.transition('cancel', saved, r))
               setCancelRefund(null)
               await refresh()
             }}>
@@ -903,7 +954,8 @@ export default function FrontDesk() {
         confirmLabel="Cancel reservation"
         onHide={() => setCancelWithReason(null)}
         onConfirm={async (reason) => {
-          await transitionReservation(cancelWithReason.id, 'cancel', { reason })
+          const saved = await transitionReservation(cancelWithReason.id, 'cancel', { reason })
+          notify(DESK_NOTICES.transition('cancel', saved, cancelWithReason))
           setCancelWithReason(null)
           await refresh()
         }} />
@@ -915,7 +967,8 @@ export default function FrontDesk() {
         confirmLabel="Reverse charge"
         onHide={() => setReverseFor(null)}
         onConfirm={async (reason) => {
-          await reverseRoomCharge(reverseFor.id, reason)
+          const saved = await reverseRoomCharge(reverseFor.id, reason)
+          notify(DESK_NOTICES.roomChargeReversed(saved, reverseFor))
           setReverseFor(null)
           await refresh()
         }} />
@@ -937,6 +990,7 @@ export default function FrontDesk() {
           onHide={() => setServiceChange(null)}
           onConfirm={async (reason) => {
             await setRoomService(serviceChange.room.id, serviceChange.target, reason)
+            notify(DESK_NOTICES.roomService(SERVICE_ACTIONS[serviceChange.target].title, serviceChange.room))
             setServiceChange(null)
             await refresh()
           }} />
@@ -961,42 +1015,93 @@ export default function FrontDesk() {
       )}
 
       {earlyConfirm && (
-        <Modal show onHide={() => setEarlyConfirm(null)} centered>
-          <Modal.Header closeButton><Modal.Title>Early check-in</Modal.Title></Modal.Header>
-          <Modal.Body>
-            <p>
-              It&apos;s before noon, so checking in{' '}
-              <strong>{earlyConfirm.guest?.full_name ?? 'this guest'}</strong> now counts as an{' '}
-              <strong>early check-in</strong>.
-            </p>
-            {earlyFee > 0 ? (
-              earlyConfirm.guest_id ? (
-                <Alert variant="warning" className="mb-0">
-                  An early check-in fee of <strong>{formatMoney(earlyFee)}</strong> will be added
-                  to the guest&apos;s invoice.
-                </Alert>
-              ) : (
-                <Alert variant="secondary" className="mb-0">
-                  This reservation has no guest on file, so the {formatMoney(earlyFee)} fee can&apos;t
-                  be billed — the guest will simply be checked in early.
-                </Alert>
-              )
-            ) : (
-              <Alert variant="secondary" className="mb-0">
-                No early check-in fee is set, so nothing will be charged.
-              </Alert>
-            )}
-          </Modal.Body>
-          <Modal.Footer>
-            <Button variant="secondary" onClick={() => setEarlyConfirm(null)}>Cancel</Button>
-            <Button variant="primary"
-              onClick={() => { const r = earlyConfirm; setEarlyConfirm(null); runTransition(r.id, 'check-in', { early_check_in: true }) }}>
-              Proceed with early check-in
-            </Button>
-          </Modal.Footer>
-        </Modal>
+        <EarlyCheckInModal reservation={earlyConfirm} fee={earlyFee}
+          onHide={() => setEarlyConfirm(null)}
+          onDone={async () => { setEarlyConfirm(null); await refresh() }} />
+      )}
+      {noShowOf && (
+        <NoShowModal reservation={noShowOf}
+          onHide={() => setNoShowOf(null)}
+          onDone={async () => { setNoShowOf(null); await refresh() }} />
+      )}
+      {checkOutOf && (
+        <CheckOutModal reservation={checkOutOf}
+          onHide={() => setCheckOutOf(null)}
+          onDone={async () => { setCheckOutOf(null); await refresh() }} />
       )}
     </div>
+  )
+}
+
+// Check-in before noon: says what it costs before doing it.
+function EarlyCheckInModal({ reservation, fee, onHide, onDone }) {
+  const { run, busy, err } = useSubmit(async () => {
+    const saved = await transitionReservation(reservation.id, 'check-in', { early_check_in: true })
+    await onDone()
+    return saved
+  }, { notice: (saved) => DESK_NOTICES.transition('check-in', saved, reservation) })
+
+  return (
+    <Modal show onHide={onHide} centered locked={busy}>
+      <Modal.Header closeButton><Modal.Title>Early check-in</Modal.Title></Modal.Header>
+      <Modal.Body>
+        {err && <Alert variant="danger">{err}</Alert>}
+        <p>
+          It&apos;s before noon, so checking in{' '}
+          <strong>{reservation.guest?.full_name ?? 'this guest'}</strong> now counts as an{' '}
+          <strong>early check-in</strong>.
+        </p>
+        {fee > 0 ? (
+          reservation.guest_id ? (
+            <Alert variant="warning" className="mb-0">
+              An early check-in fee of <strong>{formatMoney(fee)}</strong> will be added
+              to the guest&apos;s invoice.
+            </Alert>
+          ) : (
+            <Alert variant="secondary" className="mb-0">
+              This reservation has no guest on file, so the {formatMoney(fee)} fee can&apos;t
+              be billed — the guest will simply be checked in early.
+            </Alert>
+          )
+        ) : (
+          <Alert variant="secondary" className="mb-0">
+            No early check-in fee is set, so nothing will be charged.
+          </Alert>
+        )}
+      </Modal.Body>
+      <Modal.Footer>
+        <Button variant="secondary" onClick={onHide} disabled={busy}>Cancel</Button>
+        <Button variant="primary" busy={busy} busyText="Checking in…" onClick={run}>
+          Proceed with early check-in
+        </Button>
+      </Modal.Footer>
+    </Modal>
+  )
+}
+
+// Check-out is confirmed in the app: it finishes the stay and posts the charge.
+function CheckOutModal({ reservation, onHide, onDone }) {
+  const { run, busy, err } = useSubmit(async () => {
+    const saved = await transitionReservation(reservation.id, 'check-out')
+    await onDone()
+    return saved
+  }, { notice: (saved) => DESK_NOTICES.transition('check-out', saved, reservation) })
+
+  return (
+    <Modal show onHide={onHide} centered locked={busy}>
+      <Modal.Header closeButton><Modal.Title>Check out</Modal.Title></Modal.Header>
+      <Modal.Body>
+        {err && <Alert variant="danger">{err}</Alert>}
+        <p className="mb-2 font-semibold">
+          {reservation.guest?.full_name ?? 'This guest'} · Room {reservation.room?.room_number ?? '—'}
+        </p>
+        <p className="mb-0">This finishes the stay and posts the room charge to the guest&apos;s invoice.</p>
+      </Modal.Body>
+      <Modal.Footer>
+        <Button variant="secondary" onClick={onHide} disabled={busy}>Cancel</Button>
+        <Button variant="success" busy={busy} busyText="Checking out…" onClick={run}>Check out</Button>
+      </Modal.Footer>
+    </Modal>
   )
 }
 
@@ -1086,7 +1191,15 @@ function ReservationModal({
     discount_amount: reservation?.discount_amount ?? '',
     guest_name: '', guest_type: 'local', nationality: '',
     contact_number: '', email: '', address: '',
+    // Optional: how long the booking is held (phase 4), the hotel's time.
+    hold_until: holdInput(reservation?.hold_until),
   })
+  // The latest hold the property allows, shown beside the field; the server
+  // decides, so a failed read only hides the hint.
+  const [holdRules, setHoldRules] = useState(null)
+  useEffect(() => {
+    reservationRules(propertyId).then(setHoldRules).catch(() => {})
+  }, [propertyId])
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   // Senior/PWD statutory discount — a room can hold several qualified guests
@@ -1292,8 +1405,7 @@ function ReservationModal({
   const [duplicates, setDuplicates] = useState(null)
   // Booking with a new guest despite look-alikes needs a reason (G3, GU3).
   const [newGuestReason, setNewGuestReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState(null)
+  const forceNewGuest = useRef(false)
   // Guest name autocomplete over previously-registered guests.
   const [suggestions, setSuggestions] = useState([])
   const [showSug, setShowSug] = useState(false)
@@ -1357,8 +1469,15 @@ function ReservationModal({
   // A stay that's already over is saved checked out, which takes no deposit.
   const offersDeposit = !editing && !isWalkIn && canDeposit && !pastEnded
 
+  // Only a booking still to come is held: not a walk-in or a stay already begun.
+  const offersHold = editing ? reservation.status === 'booked' : !isWalkIn && !isPast
+
   function buildPayload(extra = {}) {
     const payload = { ...form, ...extra }
+    // On an edit, left out unless changed, so a passed hold never blocks a save.
+    const holdChanged = editing ? form.hold_until !== holdInput(reservation.hold_until) : form.hold_until !== ''
+    if (offersHold && holdChanged) payload.hold_until = holdValue(form.hold_until)
+    else delete payload.hold_until
     if (reasonNeeded) payload.reason = reason.trim()
     if (!payload.referral) payload.discount_amount = ''
     delete payload.referral
@@ -1387,34 +1506,34 @@ function ReservationModal({
     return payload
   }
 
-  async function book(force) {
-    setBusy(true)
-    setErr(null)
-    try {
-      if (editing) {
-        await updateReservation(reservation.id, buildPayload())
-        onSaved()
-        return
-      }
-      // Warn about a duplicate only when creating a new (typed) guest.
-      if (!force && !guestId && form.guest_name.trim()) {
-        const matches = await matchGuests(
-          { full_name: form.guest_name, email: form.email, contact_number: form.contact_number },
-          propertyId,
-        )
-        if (matches.length) { setDuplicates(matches); setBusy(false); return }
-      }
-      const payload = buildPayload()
-      if (force && !guestId) {
-        payload.new_guest_force = true
-        payload.new_guest_reason = newGuestReason.trim()
-      }
-      await createReservation(payload, propertyId)
+  const { run, busy, err } = useSubmit(async () => {
+    const force = forceNewGuest.current
+    if (editing) {
+      const saved = await updateReservation(reservation.id, buildPayload())
       onSaved()
-    } catch (ex) {
-      setErr(describeError(ex, 'Save failed. Check the fields and try again.'))
-      setBusy(false)
+      return { saved, added: false }
     }
+    // Warn about a duplicate only when creating a new (typed) guest.
+    if (!force && !guestId && form.guest_name.trim()) {
+      const matches = await matchGuests(
+        { full_name: form.guest_name, email: form.email, contact_number: form.contact_number },
+        propertyId,
+      )
+      if (matches.length) { setDuplicates(matches); return null }
+    }
+    const payload = buildPayload()
+    if (force && !guestId) {
+      payload.new_guest_force = true
+      payload.new_guest_reason = newGuestReason.trim()
+    }
+    const saved = await createReservation(payload, propertyId)
+    onSaved()
+    return { saved, added: true }
+  }, { notice: (r) => r && DESK_NOTICES.reservationSaved(r.saved, r.added, reservation) })
+
+  function book(force) {
+    forceNewGuest.current = force
+    run()
   }
 
   return (
@@ -1429,7 +1548,7 @@ function ReservationModal({
         <Modal.Body className="p-0">
          {readOnly && (
           <div className="border-b border-line bg-subtle px-4 py-3 text-sm">
-            <span className="font-medium">{reservation.status.replace('_', ' ')}</span>
+            <span className="font-medium">{statusLabel(reservation.status)}</span>
             {' · '}{BILLING_STATE[reservation.billing_state]?.label ?? 'Not billed'}
             <span className="text-muted"> — view only. {readOnlyReason}</span>
             {reservation.room_charge_invoice && (
@@ -1546,6 +1665,20 @@ function ReservationModal({
                 max={reservation?.status === 'checked_out' ? todayStr() : undefined} required />
             </Form.Group>
           </div>
+          {offersHold && (
+            <div className="grid grid-cols-1 gap-x-4 md:grid-cols-12">
+              <Form.Group className="mb-4 md:col-span-6">
+                <Form.Label>Hold until (optional)</Form.Label>
+                <Form.Control type="datetime-local" value={form.hold_until} onChange={set('hold_until')} />
+                <Form.Text muted>
+                  {holdRules && form.check_in
+                    ? `Latest allowed: ${fmtHold(latestHold(form.check_in, holdRules))}. `
+                    : ''}
+                  A passed hold is flagged; the room stays held.
+                </Form.Text>
+              </Form.Group>
+            </div>
+          )}
           {/* No "extra beds" count here: an extra bed is an Extra Charge the
               admin prices, picked under Pricing, so it's actually billed. */}
           {isPast ? (
@@ -1970,6 +2103,7 @@ function ReservationModal({
       onHide={() => setConfirmDelete(false)}
       onConfirm={async (deleteReason) => {
         await deleteReservation(reservation.id, deleteReason)
+        notify(DESK_NOTICES.reservationDeleted(reservation))
         setConfirmDelete(false)
         onSaved()
       }} />

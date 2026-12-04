@@ -23,6 +23,7 @@ const EVENT_LABELS = {
   checked_out: 'Checked out',
   cancelled: 'Cancelled',
   cancelled_after_payment: 'Cancelled after payment',
+  marked_no_show: 'Marked no-show',
   deleted: 'Deleted',
   booking_reference_added: 'Booking ID added',
   // Invoice
@@ -65,6 +66,8 @@ const FIELD_LABELS = {
   additional_beds: 'Additional beds',
   checked_in_at: 'Checked in at',
   checked_out_at: 'Checked out at',
+  hold_until: 'Held until',
+  no_show_at: 'Marked no-show at',
   beneficiaries: 'Senior/PWD',
   extras: 'Extra charges',
 }
@@ -92,7 +95,7 @@ function describeValue(field, value, roomName) {
   if (field === 'extras') {
     return value.length ? value.map((x) => `${x.name} ×${x.quantity}`).join(', ') : 'none'
   }
-  if (field === 'checked_in_at' || field === 'checked_out_at') return fmtWhen(`${value}Z`.replace(' ', 'T'))
+  if (['checked_in_at', 'checked_out_at', 'hold_until', 'no_show_at'].includes(field)) return fmtWhen(`${value}Z`.replace(' ', 'T'))
   return String(value)
 }
 
@@ -102,6 +105,10 @@ function changeLines(item, roomName) {
   if (changes.after || changes.before) return [] // creation / deletion: the whole reservation, not a diff
   const lines = []
   for (const [field, change] of Object.entries(changes)) {
+    if (field === 'deposit_retained') {
+      if (Number(change) > 0) lines.push(`deposit kept: ${formatMoney(change)}`)
+      continue
+    }
     if (FLAG_TEXT[field]) {
       if (change === true) lines.push(FLAG_TEXT[field])
       continue
