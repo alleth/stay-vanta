@@ -83,6 +83,8 @@ several properties.
 | `finance.invoice.export` | M | Manager, Accountant | | Finance |
 | `finance.deposit.record` | M, FD | Manager, Front Desk, Accountant | | Finance |
 | `finance.deposit.refund` | M | Manager, Accountant | yes | Finance |
+| `finance.deposit.backdate` | M | Manager, Accountant | yes | Finance |
+| `finance.deposit.void` | M | Manager, Accountant | yes | Finance |
 | `front_desk.reservation.view` | M, FD | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Front Desk |
 | `front_desk.reservation.manage` | M, FD | Manager, Front Desk | | Front Desk |
 | `front_desk.reservation.backdate` | M | Manager | yes | Front Desk |
@@ -113,6 +115,7 @@ several properties.
 | `settings.extra_charge.manage` | M | Manager | | Settings |
 | `settings.change_log.view` | M | Manager, Property Owner | | Settings |
 | `settings.role.view` | M | Manager, Property Owner | | Settings |
+| `settings.deposit_rule.manage` | M | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
@@ -138,6 +141,11 @@ several properties.
 | `POST/PATCH/PUT/DELETE /receipt-series…` | `finance.receipt_series.manage` | |
 | `POST /reservations/{id}/deposits` (and `deposit` on `POST /reservations`) | `finance.deposit.record` | Online or Direct Booking, booked or checked in; booklets registered; never more than the quoted total; a repeated `deposit_key` is 409. Not kept in read-only |
 | `POST /deposits/{id}/refund` | `finance.deposit.refund` | Needs `reason`, `amount`, `method`, `refund_key`; a retained deposit, or a held one in full. Kept in read-only |
+| `received_date` earlier than today (with a deposit, either way above) | `finance.deposit.backdate` | Needs `received_reason`; within the property's deposit date rules. Not kept in read-only |
+| `POST /deposits/{id}/void` | `finance.deposit.void` | Needs `reason`; a held deposit dated a day the rules still open. Not kept in read-only |
+| `GET /deposit-date-check` | `finance.deposit.record` | Whether a received date is allowed; past exports shown to those who may backdate |
+| `GET /deposit-date-rules` | `settings.configuration.view` | |
+| `PATCH /deposit-date-rules` | `settings.deposit_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
 | `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |
 | Booking or moving a check-in before today | `front_desk.reservation.backdate` | Rule kept: a walk-in without it is forced to today, not refused. Needs `reason` (step 8) |

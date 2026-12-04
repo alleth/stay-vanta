@@ -4,11 +4,14 @@ declare(strict_types=1);
 namespace App\Model\Table;
 
 use App\Event\EventContext;
+use App\Model\BusinessTime;
 use App\Model\Entity\Deposit;
 use App\Model\Entity\Invoice;
 use App\Model\Entity\Reservation;
+use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
+use Cake\I18n\Date;
 use Cake\ORM\Table;
 use Cake\ORM\TableRegistry;
 use Throwable;
@@ -27,7 +30,8 @@ use Throwable;
  *
  * States: `held` (taken, waiting), `applied` (put against an invoice),
  * `retained` (the share kept after a cancellation, until a Manager gives it
- * back), `refunded` (nothing left to give back). A transfer to another
+ * back), `refunded` (nothing left to give back), `voided` (a wrong entry,
+ * which counts on no day). A transfer to another
  * reservation moves the row and is an event, not a state.
  *
  * Staff take a deposit through take(), which holds the rules (phase 3);
@@ -43,8 +47,9 @@ class DepositsTable extends Table
     public const APPLIED = 'applied';
     public const RETAINED = 'retained';
     public const REFUNDED = 'refunded';
+    public const VOIDED = 'voided';
 
-    public const STATES = [self::HELD, self::APPLIED, self::RETAINED, self::REFUNDED];
+    public const STATES = [self::HELD, self::APPLIED, self::RETAINED, self::REFUNDED, self::VOIDED];
 
     /** How a deposit is paid, and how it is paid back: the same list as POS sales and invoice refunds. */
     public const METHODS = FoodOrdersTable::PAYMENT_METHODS;
@@ -83,6 +88,9 @@ class DepositsTable extends Table
      * @param \App\Event\EventContext $context Who is taking it.
      * @param \App\Model\Entity\Reservation $reservation The reservation.
      * @param float $quotedTotal The reservation's quoted total, read in the same transaction.
+     * @param string|null $receivedOn An earlier hotel day it was received (Y-m-d), or null for today.
+     *   The caller checks who may backdate; the property's date rules are checked here.
+     * @param string|null $receivedReason Why it is entered late; required with `$receivedOn`.
      * @throws \App\Model\Finance\DuplicateDepositException On a repeat of the same key.
      * @throws \App\Model\Finance\DepositRefusedException When a rule refuses it.
      */
@@ -94,11 +102,23 @@ class DepositsTable extends Table
         string $method,
         ?string $reference,
         string $key,
+        ?string $receivedOn = null,
+        ?string $receivedReason = null,
     ): Deposit {
         $amount = round($amount, 2);
 
         return $this->getConnection()->transactional(
-            function () use ($context, $reservation, $quotedTotal, $amount, $method, $reference, $key): Deposit {
+            function () use (
+                $context,
+                $reservation,
+                $quotedTotal,
+                $amount,
+                $method,
+                $reference,
+                $key,
+                $receivedOn,
+                $receivedReason,
+            ): Deposit {
                 $locator = TableRegistry::getTableLocator();
                 /** @var \App\Model\Entity\Reservation $locked */
                 $locked = $locator->get('Reservations')->find()
@@ -150,6 +170,8 @@ class DepositsTable extends Table
                             ? self::DEFAULT_RATE_DIRECT : 0.0,
                         'retention_rate' => self::RETENTION_RATE,
                     ]],
+                    $receivedOn,
+                    $receivedReason,
                 );
             },
         );
@@ -186,6 +208,9 @@ class DepositsTable extends Table
      * @param string $method One of METHODS.
      * @param string|null $reference The e-wallet or bank transaction reference, up to 100 characters.
      * @param string|null $key The request's duplicate-request key: the same key is taken once.
+     * @param array<string, mixed> $changes Extra facts for the event.
+     * @param string|null $receivedOn An earlier hotel day it was received (Y-m-d), or null for today.
+     * @param string|null $receivedReason Why it is entered late; required with `$receivedOn`.
      * @throws \App\Model\Finance\DuplicateDepositException On a repeat of the same key.
      * @throws \App\Model\Finance\DepositRefusedException When the deposit isn't allowed.
      */
@@ -199,6 +224,8 @@ class DepositsTable extends Table
         ?string $reference = null,
         ?string $key = null,
         array $changes = [],
+        ?string $receivedOn = null,
+        ?string $receivedReason = null,
     ): Deposit {
         $amount = round($amount, 2);
         if ($amount <= 0) {
@@ -214,6 +241,17 @@ class DepositsTable extends Table
             throw new DepositRefusedException('A duplicate request key can be at most 64 characters.');
         }
 
+        $today = DepositDateRules::dayOf($context->now);
+        $day = $receivedOn === null ? $today : new Date($receivedOn);
+        $late = !$day->equals($today);
+        $receivedReason = trim((string)$receivedReason);
+        if ($late && $receivedReason === '') {
+            throw new DepositRefusedException('Say why this deposit is entered after the day it was received.');
+        }
+        if (mb_strlen($receivedReason) > 255) {
+            throw new DepositRefusedException('The reason can be at most 255 characters.');
+        }
+
         return $this->getConnection()->transactional(
             function () use (
                 $context,
@@ -225,6 +263,10 @@ class DepositsTable extends Table
                 $reference,
                 $key,
                 $changes,
+                $today,
+                $day,
+                $late,
+                $receivedReason,
             ): Deposit {
                 $locator = TableRegistry::getTableLocator();
                 if (
@@ -243,6 +285,18 @@ class DepositsTable extends Table
                     throw new DuplicateDepositException('This deposit was already recorded.');
                 }
 
+                $receivedAt = $context->now;
+                if ($late) {
+                    $refusal = DepositDateRules::of($propertyId)->refusal($day, $today);
+                    if ($refusal !== null) {
+                        throw new DepositRefusedException($refusal);
+                    }
+                    // The time of day isn't known: noon of that hotel day.
+                    $receivedAt = BusinessTime::midnightOf($day->format('Y-m-d'))->addHours(12);
+                    $context = $context->withReason($receivedReason);
+                    $changes['received_on'] = $day->format('Y-m-d');
+                }
+
                 /** @var \App\Model\Entity\Deposit $deposit */
                 $deposit = $this->newEmptyEntity();
                 $deposit->set([
@@ -253,8 +307,9 @@ class DepositsTable extends Table
                     'method' => $method,
                     'transaction_reference' => $reference,
                     'duplicate_request_key' => $key,
-                    // The recording time. TODO(phase3-backdating): G1-G10, awaiting Alleth.
-                    'received_at' => $context->now,
+                    // The recording time, or the earlier day it was received (G1-G3).
+                    'received_at' => $receivedAt,
+                    'received_reason' => $late ? $receivedReason : null,
                     'state' => self::HELD,
                     'applied_invoice_id' => null,
                 ], ['guard' => false]);
@@ -492,6 +547,70 @@ class DepositsTable extends Table
                 return $locked;
             },
         );
+    }
+
+    /**
+     * Void a wrong entry (G8): a held deposit with nothing refunded, received
+     * on a day the property's date rules still open today. It then counts on
+     * no day; its received date is never edited, so it is entered again. With a
+     * reason (the context's). Outside the limits a Manager refunds it instead.
+     *
+     * @throws \App\Model\Finance\DuplicateDepositException When it is already voided.
+     * @throws \App\Model\Finance\DepositRefusedException When it can't be voided.
+     */
+    public function void(EventContext $context, Deposit $deposit): Deposit
+    {
+        return $this->getConnection()->transactional(function () use ($context, $deposit): Deposit {
+            $locked = $this->lock($deposit);
+            if ($locked->state === self::VOIDED) {
+                throw new DuplicateDepositException('This deposit is already voided.');
+            }
+            if ($locked->state !== self::HELD) {
+                throw new DepositRefusedException('Only a held deposit can be voided.');
+            }
+            $today = DepositDateRules::dayOf($context->now);
+            $day = DepositDateRules::dayOf($locked->received_at);
+            if (DepositDateRules::of((int)$locked->property_id)->refusal($day, $today) !== null) {
+                throw new DepositRefusedException(
+                    'It is too late to void this deposit: refund it to the guest instead.',
+                );
+            }
+
+            $locked->set('state', self::VOIDED);
+            $this->saveOrFail($locked, ['atomic' => false]);
+            $this->events()->record($context, DepositEventsTable::VOIDED, $locked, [
+                'changes' => ['state' => [self::HELD, self::VOIDED], 'received_on' => $day->format('Y-m-d')],
+                'columns' => [
+                    'amount' => -round((float)$locked->amount, 2),
+                    'reservation_id' => $locked->reservation_id,
+                    'method' => $locked->method,
+                ],
+            ]);
+
+            return $locked;
+        });
+    }
+
+    /**
+     * Set what a response shows beside the stored columns: what a Manager could
+     * give back, the hotel day it was received and when it was recorded,
+     * whether it was entered late, and whether it could be voided today.
+     *
+     * @param \App\Model\Entity\Deposit $deposit The deposit.
+     * @param \App\Model\Finance\DepositDateRules $rules Its property's date rules.
+     */
+    public function describe(Deposit $deposit, DepositDateRules $rules): Deposit
+    {
+        $received = DepositDateRules::dayOf($deposit->received_at);
+        $recorded = $deposit->created ?? $deposit->received_at;
+        $deposit->set('refundable', $this->refundable($deposit));
+        $deposit->set('received_on', $received->format('Y-m-d'));
+        $deposit->set('recorded_at', $recorded);
+        $deposit->set('backdated', $deposit->received_reason !== null);
+        $deposit->set('voidable', $deposit->state === self::HELD
+            && $rules->refusal($received, BusinessTime::today()) === null);
+
+        return $deposit;
     }
 
     /**

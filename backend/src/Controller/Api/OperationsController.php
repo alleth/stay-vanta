@@ -67,6 +67,7 @@ class OperationsController extends AppController
         DepositEventsTable::REFUNDED_ON_CANCEL,
         DepositEventsTable::RETAINED,
         DepositEventsTable::REFUNDED,
+        DepositEventsTable::VOIDED,
     ];
 
     /** The trailing window for the sales trend, top sellers and most-used stock. */

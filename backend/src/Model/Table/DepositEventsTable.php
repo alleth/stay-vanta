@@ -36,6 +36,9 @@ class DepositEventsTable extends Table
     /** A Manager gave money back (a retained deposit, or one recorded by mistake): cash out. */
     public const REFUNDED = 'refunded';
 
+    /** A wrong entry cancelled by a Manager (G8): it counts on no day, and no money moved. */
+    public const VOIDED = 'voided';
+
     /** Cash out: what Collections counts as Refunded. */
     public const REFUND_TYPES = [self::REFUNDED_ON_CANCEL, self::REFUNDED];
 
@@ -46,9 +49,10 @@ class DepositEventsTable extends Table
         self::RETAINED,
         self::TRANSFERRED,
         self::REFUNDED,
+        self::VOIDED,
     ];
 
-    public const REQUIRES_REASON = [self::REFUNDED];
+    public const REQUIRES_REASON = [self::REFUNDED, self::VOIDED];
 
     public const REASON_GRACE = [];
 
