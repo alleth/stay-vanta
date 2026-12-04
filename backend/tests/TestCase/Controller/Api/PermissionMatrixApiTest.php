@@ -103,6 +103,7 @@ class PermissionMatrixApiTest extends TestCase
         ['PATCH', '/api/reservation-rules', 'settings.reservation_rule.manage', '', ['reason' => 'Matrix probe']],
         ['GET', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
         ['POST', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
+        ['POST', '/api/reservations/{id}/rebook', 'front_desk.reservation.manage', '', ['reason' => 'Matrix probe']],
         // Guests
         ['GET', '/api/guests', 'guests.guest.view'],
         ['GET', '/api/guests/stats', 'guests.guest.view'],

@@ -245,6 +245,9 @@ return function (RouteBuilder $routes): void {
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->post('/reservations/{id}/no-show', ['controller' => 'Reservations', 'action' => 'markNoShow'])
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Reservation Types phase 5: close a booking holding a deposit and book anew.
+        $builder->post('/reservations/{id}/rebook', ['controller' => 'Reservations', 'action' => 'rebook'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         // Reservation Types phase 1: fill in a missing online Booking ID later.
         $builder->post(
             '/reservations/{id}/booking-reference',

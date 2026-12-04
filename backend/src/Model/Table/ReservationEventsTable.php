@@ -40,6 +40,8 @@ class ReservationEventsTable extends Table
     public const CANCELLED_AFTER_PAYMENT = 'cancelled_after_payment';
     /** The guest never arrived (phase 4); a reason when posted charges are reversed (the controller asks). */
     public const MARKED_NO_SHOW = 'marked_no_show';
+    /** Closed and booked anew (phase 5); one on each of the two reservations, with a reason. */
+    public const REBOOKED = 'rebooked';
     /** A Manager deletes a reservation entered by mistake: soft, with a reason. */
     public const DELETED = 'deleted';
     /** A missing online Booking ID is filled in later, while the reservation can still be edited. */
@@ -57,6 +59,7 @@ class ReservationEventsTable extends Table
         self::CANCELLED,
         self::CANCELLED_AFTER_PAYMENT,
         self::MARKED_NO_SHOW,
+        self::REBOOKED,
         self::DELETED,
         self::BOOKING_REFERENCE_ADDED,
     ];
@@ -65,6 +68,7 @@ class ReservationEventsTable extends Table
         self::BACKDATED,
         self::CORRECTED,
         self::CANCELLED_AFTER_PAYMENT,
+        self::REBOOKED,
         self::DELETED,
     ];
 
