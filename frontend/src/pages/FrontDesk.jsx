@@ -1559,6 +1559,9 @@ function ReservationModal({
     picked: pickedExtras.map((x) => ({ id: x.id, name: x.name })),
   })
 
+  // The reservation as the dialog knows it now: a deposit recorded here counts.
+  const asNow = () => ({ ...reservation, deposits, deposit_total: depositsOnHand({ deposits }) })
+
   // The other side of a Rebook.
   const [opening, setOpening] = useState(null)
   const [openError, setOpenError] = useState(null)
@@ -1719,7 +1722,7 @@ function ReservationModal({
           {err && <Alert variant="danger">{err}</Alert>}
           {needsRebook && (mayRebook ? (
             <div className="mb-4">
-              <Button size="sm" variant="primary" onClick={() => onRebook(reservation, rebookValues())}>
+              <Button size="sm" variant="primary" onClick={() => onRebook(asNow(), rebookValues())}>
                 Rebook with these values
               </Button>
             </div>
@@ -2215,7 +2218,7 @@ function ReservationModal({
             <>
               {mayRebook && (
                 <Button variant="outline-secondary" className={canDelete && !rebooked ? '' : 'mr-auto'}
-                  disabled={busy || deleting} onClick={() => onRebook(reservation, rebookValues())}>
+                  disabled={busy || deleting} onClick={() => onRebook(asNow(), rebookValues())}>
                   Rebook…
                 </Button>
               )}
