@@ -374,8 +374,7 @@ class HoldNoShowApiTest extends TestCase
         $this->callAs($this->adminToken, 'GET', "/api/guests/export?$range");
         $this->assertResponseOk($this->body());
         $guest = array_values(array_filter(
-            array_map(fn(string $line): array => str_getcsv($line, ',', '"', ''), explode("
-", trim($this->body()))),
+            array_map(fn(string $line): array => str_getcsv($line, ',', '"', ''), explode("\n", trim($this->body()))),
             fn(array $row): bool => $row[0] === 'Hana Reyes',
         ))[0];
         $this->assertSame(['0', '', ''], array_map('trim', array_slice($guest, 6, 3)), 'not a stay');
