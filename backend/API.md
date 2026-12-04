@@ -389,6 +389,8 @@ Reading it:
   taken (a deposit, downpayment or posted charges), deleting. Deleted reservations are hidden from every
   endpoint (404).
 - `POST /api/reservations`
+  - `check_in` and `check_out` are written `YYYY-MM-DD`, here and on `PATCH` and Rebook; any other
+    spelling (such as `2027-1-5`) is 422.
   - **Three types, by `source`:** `walk_in`, `direct` (Direct Booking: no channel sold it) and
     online (a booking source's code). A booking source can't be named "Direct". The type never
     changes (`PATCH` with a source of another type is 400). A `direct` booking, like a walk-in,
