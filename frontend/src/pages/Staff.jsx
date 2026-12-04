@@ -192,9 +192,10 @@ function AddStaffModal({ roles, propertyId, onClose, onSaved }) {
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const { run, busy, err } = useSubmit(async () => {
-    await createStaff(form, propertyId)
+    const user = await createStaff(form, propertyId)
     onSaved()
-  }, { notice: () => ADMIN_NOTICES.staffCreated(form.name) })
+    return user
+  }, { notice: (user) => ADMIN_NOTICES.staffCreated(user?.name) })
 
   return (
     <Modal show onHide={onClose} centered locked={busy}>

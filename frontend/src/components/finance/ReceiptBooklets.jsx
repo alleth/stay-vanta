@@ -219,9 +219,10 @@ function SeriesModal({ propertyId, onClose, onSaved }) {
   const [form, setForm] = useState({ type: 'invoice', prefix: '', start_number: '', end_number: '' })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const { run, busy, err } = useSubmit(async () => {
-    await createReceiptSeries(form, propertyId)
+    const series = await createReceiptSeries(form, propertyId)
     onSaved()
-  }, { notice: () => ADMIN_NOTICES.seriesRegistered(`${SERIES_TYPE_LABEL[form.type]} ${form.prefix}${form.start_number}`) })
+    return series
+  }, { notice: (series) => ADMIN_NOTICES.seriesRegistered(seriesName(series)) })
 
   const preview = form.start_number
     ? `${form.prefix}${form.start_number}`
