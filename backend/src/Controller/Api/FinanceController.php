@@ -6,6 +6,7 @@ namespace App\Controller\Api;
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
 use App\Model\Finance\Collections;
+use App\Model\Table\ReservationsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ForbiddenException;
 use Cake\Http\Response;
@@ -341,7 +342,7 @@ class FinanceController extends AppController
             $count = $reservations->find()
                 ->where([
                     'property_id' => $propertyId,
-                    'status !=' => 'cancelled',
+                    'status NOT IN' => ReservationsTable::NEVER_STAYED,
                     'check_in >=' => $firstDay,
                     'check_in <' => $nextFirstDay,
                 ])

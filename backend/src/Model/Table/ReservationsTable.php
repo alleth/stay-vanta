@@ -9,6 +9,7 @@ use App\Model\StatutoryDiscount;
 use ArrayObject;
 use Cake\Event\EventInterface;
 use Cake\I18n\Date;
+use Cake\I18n\DateTime;
 use Cake\ORM\Query\SelectQuery;
 use Cake\ORM\RulesChecker;
 use Cake\ORM\Table;
@@ -24,7 +25,13 @@ use Closure;
  */
 class ReservationsTable extends Table
 {
-    public const STATUSES = ['booked', 'checked_in', 'checked_out', 'cancelled'];
+    public const STATUSES = ['booked', 'checked_in', 'checked_out', 'cancelled', 'no_show'];
+
+    /** The guest never stayed: not a stay anywhere stays are listed or counted. */
+    public const NEVER_STAYED = ['cancelled', 'no_show'];
+
+    /** Over: nothing more happens to the reservation. */
+    public const FINISHED = ['checked_out', 'cancelled', 'no_show'];
 
     /**
      * Statuses that actually hold a room. A checked-out or cancelled booking
@@ -154,6 +161,21 @@ class ReservationsTable extends Table
             ->allowEmptyString('channel_discount_value');
 
         return $validator;
+    }
+
+    /**
+     * Bookings whose hold has passed: the same set as the entity's
+     * `hold_expired`.
+     *
+     * @return array<string, mixed>
+     */
+    public static function holdExpiredConditions(): array
+    {
+        return [
+            'Reservations.status' => 'booked',
+            'Reservations.hold_until IS NOT' => null,
+            'Reservations.hold_until <=' => DateTime::now(),
+        ];
     }
 
     /**

@@ -11,6 +11,7 @@ use App\Model\Finance\Collections;
 use App\Model\Table\DepositEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
+use App\Model\Table\ReservationsTable;
 use Cake\Http\Exception\BadRequestException;
 
 /**
@@ -55,6 +56,7 @@ class OperationsController extends AppController
         ReservationEventsTable::CHECKED_OUT,
         ReservationEventsTable::CANCELLED,
         ReservationEventsTable::CANCELLED_AFTER_PAYMENT,
+        ReservationEventsTable::MARKED_NO_SHOW,
         ReservationEventsTable::DELETED,
     ];
 
@@ -323,6 +325,10 @@ class OperationsController extends AppController
             'departures_pending' => $pending($departures, ['due', 'overdue']),
             'overdue_departures' => $overdueDepartures,
             'new_bookings' => $newBookings,
+            // Whatever the arrival date: Front Desk's `?hold=expired` lists them.
+            'holds_expired' => $this->fetchTable('Reservations')->find()
+                ->where(['Reservations.property_id' => $propertyId] + ReservationsTable::holdExpiredConditions())
+                ->count(),
         ];
 
         return [$count, $guests, $attention];

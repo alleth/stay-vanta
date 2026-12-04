@@ -57,6 +57,7 @@ export const P = {
   SETTINGS_CHANGE_LOG_VIEW: 'settings.change_log.view',
   SETTINGS_ROLE_VIEW: 'settings.role.view',
   SETTINGS_DEPOSIT_RULE_MANAGE: 'settings.deposit_rule.manage',
+  SETTINGS_RESERVATION_RULE_MANAGE: 'settings.reservation_rule.manage',
   STAFF_ACCOUNT_VIEW: 'staff.account.view',
   STAFF_ACCOUNT_MANAGE: 'staff.account.manage',
   STAFF_ACCESS_HISTORY_VIEW: 'staff.access_history.view',

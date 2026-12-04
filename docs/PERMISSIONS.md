@@ -116,11 +116,12 @@ several properties.
 | `settings.change_log.view` | M | Manager, Property Owner | | Settings |
 | `settings.role.view` | M | Manager, Property Owner | | Settings |
 | `settings.deposit_rule.manage` | M | Manager | yes | Settings |
+| `settings.reservation_rule.manage` | M | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
 
-50 permissions: 3 platform, 47 property.
+51 permissions: 3 platform, 48 property.
 
 ## Endpoint map
 
@@ -147,6 +148,9 @@ several properties.
 | `GET /deposit-date-rules` | `settings.configuration.view` | |
 | `PATCH /deposit-date-rules` | `settings.deposit_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
 | `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
+| `GET /reservation-rules` | `front_desk.reservation.view` | How long a booking may be held; no names of who changed it |
+| `PATCH /reservation-rules` | `settings.reservation_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
+| `GET /reservations/{id}/no-show`, `POST /reservations/{id}/no-show` | `front_desk.reservation.manage` | Only a booking, from its check-in date; needs `reason` when posted charges are reversed. Not wind-down |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |
 | Booking or moving a check-in before today | `front_desk.reservation.backdate` | Rule kept: a walk-in without it is forced to today, not refused. Needs `reason` (step 8) |
 | Editing a checked-in/checked-out stay | `front_desk.reservation.correct` | Refused with **400**, not 403, today; Phase 1 keeps the status code. Needs `reason` (step 8) |
