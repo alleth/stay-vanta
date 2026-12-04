@@ -242,7 +242,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -479,14 +479,16 @@ Phase 3c.
 
 Deposits taken against reservations (Reservation Types phase 2, approved 2026-12-02). Subject
 `deposit_id` (a `deposits` row: one per payment, never deleted; state `held`, `applied`, `retained`
-or `refunded`). A deposit is a payment record, not an invoice line: the guest's invoice keeps its
+, `refunded` or `voided`). A deposit is a payment record, not an invoice line: the guest's invoice keeps its
 full total and an applied deposit comes off the balance due. Written only by `DepositsTable`, under
 a `FOR UPDATE` lock on the deposit row (and the invoice, when applying); a repeat of any action is
 refused and records nothing. Typed columns `amount` (signed: positive for money taken, applied,
 retained or moved; negative for money given back), `reservation_id`, `invoice_id`, `method`,
 `transaction_reference`. Snapshot: guest id and display name only, reservation id, state, amount,
-method. **Money:** a deposit is Collected on the day of its `deposits.received_at` (today always the
-recording time); a deposit can't be applied for more than its invoice still owes;
+method. **Money:** a deposit is Collected on the day of its `deposits.received_at` (the recording
+time, or an earlier day a Manager entered with a reason, within the property's deposit date rules:
+the `received` event keeps when it was recorded, and `changes.received_on` the day); a voided
+deposit counts on no day; a deposit can't be applied for more than its invoice still owes;
 `refunded_on_cancel` and `refunded` are Refunded on the day the money went back; `applied`,
 `retained` and `transferred` move no money. A Manager refund carries a request key, taken once per
 property. A `received` event's `changes` copy the policy in force (default rate for the type, the
@@ -502,6 +504,11 @@ feed. Cancelling a reservation releases an applied deposit from its open invoice
 | `retained` | | | The share kept after a cancellation |
 | `transferred` | | | A held deposit moves to another reservation of the property (Rebook) |
 | `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
+| `voided` | yes | | A Manager cancels a wrong entry still held, within the date rules; no money moves |
+
+A `received` event for an earlier day, and a `voided` event, carry `changes.exported_before`
+(`[{exported_at, exported_by, from, to}]`) when a collections export covering that day had already
+been made (G7); the key is absent otherwise.
 
 ## Retention (final review G5)
 

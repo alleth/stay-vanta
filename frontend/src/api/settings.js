@@ -18,3 +18,12 @@ export const listRoles = () =>
 // Every change to a role definition (G7), newest first → { events, page, has_more }. Managers.
 export const roleHistory = (page = 1) =>
   client.get('/roles/history', { params: { page } }).then((r) => r.data)
+
+// The property's limits on dating a deposit earlier → {max_days_back,
+// previous_month_until_day, defaults, today, earliest_date}. Changing them
+// (Manager) needs a reason.
+export const depositDateRules = (propertyId) =>
+  client.get('/deposit-date-rules', { params: withProp({}, propertyId) }).then((r) => r.data.deposit_date_rules)
+
+export const saveDepositDateRules = (data, propertyId) =>
+  client.patch('/deposit-date-rules', withProp(data, propertyId)).then((r) => r.data.deposit_date_rules)

@@ -16,6 +16,7 @@ export const ENTITY_LABELS = {
   inventory_category: 'Inventory category',
   inventory_item: 'Inventory item',
   property: 'Property',
+  deposit_date_rule: 'Deposit date limits',
 }
 
 export const EVENT_LABELS = {
@@ -67,11 +68,14 @@ const FIELD_LABELS = {
   recipe: 'Recipe',
   options: 'Options',
   option_prices: 'Option prices',
+  max_days_back: 'Days back',
+  previous_month_until_day: 'Previous month open until day',
 }
 
 const MONEY = new Set(['base_rate', 'amount', 'price', 'subscription_fee'])
 // What a creation or baseline shows of the row: the fields that say what it is.
-const SUMMARY_FIELDS = ['base_rate', 'multiplier', 'amount', 'price', 'subscription_fee', 'room_type', 'is_active']
+const SUMMARY_FIELDS = ['base_rate', 'multiplier', 'amount', 'price', 'subscription_fee', 'room_type', 'is_active',
+  'max_days_back', 'previous_month_until_day']
 
 export const entityLabel = (type) => ENTITY_LABELS[type] ?? type
 export const eventLabel = (event) => EVENT_LABELS[event] ?? event

@@ -7,6 +7,8 @@ import { P } from '../../auth/permissions'
 import { changeEnforcement, getEnforcement } from '../../api/platform'
 import { describeError } from '../../utils/apiError'
 import { BEFORE_RECORDING, actorWithRole } from '../../utils/actors'
+import { notify } from '../../utils/notify'
+import { ADMIN_NOTICES } from '../../utils/adminNotices'
 
 const PHASES = {
   report: 'Report only',
@@ -167,6 +169,7 @@ export default function EnforcementPanel({ onChanged }) {
         onConfirm={async (reason) => {
           // A refusal (skipped phase, same phase) stays in the dialog with its reference.
           setData(await changeEnforcement(target, reason))
+          notify(ADMIN_NOTICES.enforcementChanged(phaseLabel(target)))
           setTarget(null)
           setRollbackTo('')
           onChanged?.()

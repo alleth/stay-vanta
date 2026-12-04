@@ -28,6 +28,13 @@ export const NOTICES = {
     text: `Deposit refunded: ${formatMoney(amount)}${stay(row) ? ` · ${stay(row)}` : ''}`,
   }),
 
+  depositVoided: (amount, row) => ({
+    kind: 'success',
+    text: `Deposit voided: ${formatMoney(amount)}${stay(row) ? ` · ${stay(row)}` : ''}`,
+  }),
+
+  depositRulesSaved: () => ({ kind: 'success', text: 'Deposit date limits saved' }),
+
   // POS → New order: `order` is the sale the API returned.
   orderPlaced: (order) => (order?.repeat ? {
     kind: 'info',

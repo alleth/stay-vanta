@@ -4,10 +4,16 @@ declare(strict_types=1);
 namespace App\Controller\Api;
 
 use App\Auth\Permissions;
+use App\Model\BusinessTime;
+use App\Model\Entity\Deposit;
+use App\Model\Finance\CollectionExports;
+use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ConflictException;
+use Cake\I18n\Date;
+use DateTimeImmutable;
 
 /**
  * Deposits (Reservation Types phase 3). Taking one belongs to the
@@ -54,9 +60,172 @@ class DepositsController extends AppController
         } catch (DepositRefusedException $e) {
             throw new BadRequestException($e->getMessage());
         }
-        $deposit->set('refundable', $deposits->refundable($deposit));
+        $this->respondWithDeposit($deposit);
+    }
 
+    /**
+     * POST /api/deposits/{id}/void {reason} (finance.deposit.void, a Manager,
+     * with a reason): cancel a wrong entry (G8). Only a held deposit with
+     * nothing refunded, dated a day the property's rules still open; it then
+     * counts on no day. 409 when already voided. Returns {deposit}.
+     */
+    public function void(int $id): void
+    {
+        $this->request->allowMethod('post');
+        $this->authorizeElevated(Permissions::FINANCE_DEPOSIT_VOID, 'Only a Manager can void a deposit.');
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $deposit = $this->scopeToProperty($deposits->find()->where(['Deposits.id' => $id]))->firstOrFail();
+
+        try {
+            $deposit = $deposits->void($this->eventContext(), $deposit);
+        } catch (DuplicateDepositException $e) {
+            throw new ConflictException($e->getMessage());
+        } catch (DepositRefusedException $e) {
+            throw new BadRequestException($e->getMessage());
+        }
+        $this->respondWithDeposit($deposit);
+    }
+
+    /**
+     * GET /api/deposit-date-rules (settings.configuration.view): the
+     * property's limits on earlier received dates, and the earliest day open
+     * today.
+     */
+    public function dateRules(): void
+    {
+        $this->request->allowMethod('get');
+        $this->authorize(Permissions::SETTINGS_CONFIGURATION_VIEW);
+        $this->respondWithRules(DepositDateRules::of($this->requiredPropertyId()));
+    }
+
+    /**
+     * PATCH /api/deposit-date-rules {max_days_back, previous_month_until_day,
+     * reason} (settings.deposit_rule.manage, a Manager, with a reason): the
+     * two limits (G4, G5), recorded in config_changes. 400 out of range or
+     * unchanged.
+     */
+    public function updateDateRules(): void
+    {
+        $this->request->allowMethod('patch');
+        $this->authorizeElevated(
+            Permissions::SETTINGS_DEPOSIT_RULE_MANAGE,
+            'Only a Manager can change the deposit date rules.',
+        );
+        $propertyId = $this->requiredPropertyId();
+        $values = [];
+        $limits = [
+            'max_days_back' => DepositDateRules::LIMIT_MAX_DAYS_BACK,
+            'previous_month_until_day' => DepositDateRules::LIMIT_PREVIOUS_MONTH_UNTIL_DAY,
+        ];
+        foreach ($limits as $field => $max) {
+            $given = $this->request->getData($field);
+            $value = is_bool($given) ? false : filter_var($given, FILTER_VALIDATE_INT);
+            if ($value === false || $value < 0 || $value > $max) {
+                throw new BadRequestException("{$field} must be a whole number from 0 to {$max}.");
+            }
+            $values[$field] = $value;
+        }
+
+        $rules = $this->fetchTable('DepositDateRules');
+        $rules->getConnection()->transactional(function () use ($rules, $propertyId, $values): void {
+            // The property is the lock: its rules row may not exist yet.
+            $this->fetchTable('Properties')->find()->where(['Properties.id' => $propertyId])
+                ->epilog('FOR UPDATE')->firstOrFail();
+            // Checked here: saving an unchanged row never reaches the audit.
+            $current = DepositDateRules::of($propertyId);
+            if (
+                $values['max_days_back'] === $current->maxDaysBack
+                && $values['previous_month_until_day'] === $current->previousMonthUntilDay
+            ) {
+                throw new BadRequestException('Nothing to change: it already reads like this.');
+            }
+            $row = $rules->find()->where(['property_id' => $propertyId])->first();
+            if ($row === null) {
+                $row = $rules->newEmptyEntity();
+                $row->set('property_id', $propertyId, ['guard' => false]);
+            }
+            $row->patch($values, ['guard' => false]);
+            $rules->saveOrFail($row, $this->auditOptions() + ['atomic' => false]);
+        });
+        $this->respondWithRules(DepositDateRules::of($propertyId));
+    }
+
+    /**
+     * GET /api/deposit-date-check?date=YYYY-MM-DD[&for=void]: whether the
+     * caller may enter a deposit for that day (finance.deposit.record) or void
+     * one received that day (for=void, finance.deposit.void), why not, and the
+     * collections exports already made that cover it (G7): a downloaded file is
+     * never changed. Any day, today included (a deposit taken today may be
+     * voided after today was exported): entering shows them to someone who may
+     * backdate, for=void to whoever may void.
+     */
+    public function dateCheck(): void
+    {
+        $this->request->allowMethod('get');
+        $void = $this->request->getQuery('for') === 'void';
+        if ($void) {
+            $this->authorize(Permissions::FINANCE_DEPOSIT_VOID, 'Only a Manager can void a deposit.');
+        } else {
+            $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD, 'You can\'t take deposits.');
+        }
+        $propertyId = $this->requiredPropertyId();
+        $value = (string)$this->request->getQuery('date');
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        if ($date === false || $date->format('Y-m-d') !== $value) {
+            throw new BadRequestException('Choose a date (YYYY-MM-DD).');
+        }
+        $today = BusinessTime::today();
+        $day = new Date($value);
+        $backdated = $day < $today;
+        $mayBackdate = $this->can(Permissions::FINANCE_DEPOSIT_BACKDATE);
+        $refusal = DepositDateRules::of($propertyId)->refusal($day, $today);
+        if ($backdated && !$mayBackdate && !$void) {
+            $refusal = 'Only a Manager can enter a deposit received on an earlier day.';
+        }
+
+        $this->set('deposit_date', [
+            'date' => $value,
+            'backdated' => $backdated,
+            'allowed' => $refusal === null,
+            'refusal' => $refusal,
+            'exports' => $void || $mayBackdate
+                ? CollectionExports::covering($propertyId, $value) : [],
+        ]);
+        $this->viewBuilder()->setOption('serialize', ['deposit_date']);
+    }
+
+    /**
+     * The request's property; 400 without one.
+     */
+    private function requiredPropertyId(): int
+    {
+        $propertyId = $this->effectivePropertyId();
+        if ($propertyId === null) {
+            throw new BadRequestException('property_id is required.');
+        }
+
+        return $propertyId;
+    }
+
+    /**
+     * Answer {deposit} as every response shows one.
+     */
+    private function respondWithDeposit(Deposit $deposit): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $deposits->describe($deposit, DepositDateRules::of((int)$deposit->property_id));
         $this->set('deposit', $deposit);
         $this->viewBuilder()->setOption('serialize', ['deposit']);
+    }
+
+    /**
+     * Answer {deposit_date_rules}.
+     */
+    private function respondWithRules(DepositDateRules $rules): void
+    {
+        $this->set('deposit_date_rules', $rules->toArray(BusinessTime::today()));
+        $this->viewBuilder()->setOption('serialize', ['deposit_date_rules']);
     }
 }

@@ -5,6 +5,7 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
+use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DuplicateRefundException;
 use App\Model\Table\InvoiceEventsTable;
 use Cake\Database\Expression\QueryExpression;
@@ -140,9 +141,14 @@ class InvoicesController extends AppController
         )));
         $invoice->set('refundable', $invoices->refundable($invoice));
         $this->withBalances([$invoice]);
-        $invoice->set('deposits', $this->fetchTable('Deposits')->find()
-            ->where(['applied_invoice_id' => $invoice->id, 'state' => 'applied'])
-            ->orderBy(['id' => 'ASC'])->all()->toList());
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $rules = DepositDateRules::of((int)$invoice->property_id);
+        $invoice->set('deposits', array_map(
+            fn($d) => $deposits->describe($d, $rules),
+            $deposits->find()->where(['applied_invoice_id' => $invoice->id, 'state' => 'applied'])
+                ->orderBy(['id' => 'ASC'])->all()->toList(),
+        ));
 
         $this->set('invoice', $invoice);
         $this->viewBuilder()->setOption('serialize', ['invoice']);

@@ -707,7 +707,9 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
 
   return (
     <Modal show onHide={onClose} centered size="xl" locked={busy}>
-      <Form onSubmit={run}>
+      {/* Enter in a field never places the order: only the Place order button does. */}
+      <Form onSubmit={run}
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') e.preventDefault() }}>
         <Modal.Header closeButton><Modal.Title>New order</Modal.Title></Modal.Header>
         <Modal.Body>
           {err && <Alert variant="danger">{err}</Alert>}
