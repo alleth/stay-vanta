@@ -354,7 +354,9 @@ class InvoicesTable extends Table
     private function writeReversal(EventContext $context, InvoiceLine $line, string $type): InvoiceLine
     {
         return $this->getConnection()->transactional(function () use ($context, $line, $type): InvoiceLine {
-            $invoice = $this->lock($this->get($line->invoice_id));
+            // Locked by id, with nothing read first: under repeatable read an
+            // earlier plain read would hide a reversal committed while we waited.
+            $invoice = $this->lockById((int)$line->invoice_id);
             $this->assertOpen($invoice);
 
             $lines = $this->InvoiceLines;
@@ -363,7 +365,13 @@ class InvoicesTable extends Table
             if ($fresh->reverses_line_id !== null) {
                 throw new RuntimeException('A reversal line can\'t itself be reversed.');
             }
-            if ($lines->exists(['reverses_line_id' => $fresh->id])) {
+            // A locking read: it sees the latest rows even when the caller's
+            // transaction had already read something (cancel reads the lines first).
+            $reversed = $lines->find()
+                ->where(['invoice_id' => $invoice->id, 'reverses_line_id' => $fresh->id])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($reversed !== null) {
                 throw new RuntimeException('This line has already been reversed.');
             }
 
@@ -460,8 +468,16 @@ class InvoicesTable extends Table
      */
     private function lock(Invoice $invoice): Invoice
     {
+        return $this->lockById((int)$invoice->id);
+    }
+
+    /**
+     * The same lock when only the id is known: no read comes before it.
+     */
+    private function lockById(int $id): Invoice
+    {
         /** @var \App\Model\Entity\Invoice $locked */
-        $locked = $this->find()->where(['Invoices.id' => $invoice->id])->epilog('FOR UPDATE')->firstOrFail();
+        $locked = $this->find()->where(['Invoices.id' => $id])->epilog('FOR UPDATE')->firstOrFail();
 
         return $locked;
     }
@@ -507,7 +523,8 @@ class InvoicesTable extends Table
      */
     private function retotal(Invoice $invoice, bool $floorAtZero): void
     {
-        $query = $this->InvoiceLines->find()->where(['invoice_id' => $invoice->id]);
+        // A locking read too, so a line committed since our first read is counted.
+        $query = $this->InvoiceLines->find()->where(['invoice_id' => $invoice->id])->epilog('FOR UPDATE');
         $sum = $query->select(['s' => $query->func()->sum('amount')])->disableHydration()->first();
         $total = round((float)($sum['s'] ?? 0), 2);
         $invoice->set('total', $floorAtZero ? max(0, $total) : $total);

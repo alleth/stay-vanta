@@ -473,7 +473,7 @@ Reading it:
     downpayment invoice never changes. Cancel also reverses room charge, credit and early check-in fee.
 - `POST /api/reservations/{id}/post-room-charge` (Manager + Front Desk Staff) — **Post room
   charge**: posts the itemized room charge (+ any downpayment credit) to the guest's open
-  invoice, so the stay reads Billed (Settled once that invoice is settled). Idempotent. **400**
+  invoice, so the stay reads Billed (Settled once that invoice is settled). Idempotent, also for simultaneous requests. **400**
   with a reason when nothing can be posted: cancelled ("A cancelled reservation can't be
   billed."), no guest ("Add a guest first to post the room charge."), no resolvable room rate
   (rolled back, no empty invoice left). Also sets `payment_status = paid` (nothing reads it).
