@@ -298,6 +298,8 @@ class OperationsController extends AppController
         $newBookings = $this->fetchTable('Reservations')->find()->where([
             'property_id' => $propertyId,
             'source !=' => 'walk_in',
+            // A Rebook replacement is the same booking again, not a new one.
+            'rebooked_from_id IS' => null,
             'created >=' => $dayStart,
             'created <' => $dayEnd,
         ])->count();

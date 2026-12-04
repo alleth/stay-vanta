@@ -167,7 +167,8 @@ Reading it:
     food orders merged, each with its `actor`.
   - `attention` — the counts behind the computed "Needs attention" panel (no stored
     notifications): `arrivals_pending`, `late_arrivals`, `departures_pending`,
-    `overdue_departures`, `new_bookings` (non-walk-in reservations created today),
+    `overdue_departures`, `new_bookings` (non-walk-in reservations created today, not counting a
+    Rebook's replacement),
     `open_food_orders` (today's), `out_of_stock`, `low_stock`, `maintenance_rooms`,
     `holds_expired` (bookings whose hold-until has passed, any arrival date). Operational
     only: not-billed stays and open invoices belong to Finance (`/reservations?billing=not_billed`,

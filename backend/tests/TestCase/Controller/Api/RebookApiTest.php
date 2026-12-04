@@ -195,6 +195,22 @@ class RebookApiTest extends TestCase
         $this->assertCount(2, $lines);
     }
 
+    public function testARebookAddsNothingToNewBookings(): void
+    {
+        $id = $this->booked();
+        $newBookings = function (): int {
+            $this->callAs($this->adminToken, 'GET', '/api/operations/today');
+            $this->assertResponseOk($this->body());
+
+            return $this->responseJson()['operations']['attention']['new_bookings'];
+        };
+        $this->assertSame(1, $newBookings());
+
+        $this->rebook($id, $this->stay(1, ['reason' => 'Leaving early']));
+        $this->assertResponseCode(201, $this->body());
+        $this->assertSame(1, $newBookings());
+    }
+
     public function testARefusedRebookLeavesEverythingAsItWas(): void
     {
         $id = $this->booked();
