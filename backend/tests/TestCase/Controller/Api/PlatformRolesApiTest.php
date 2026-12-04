@@ -349,8 +349,8 @@ class PlatformRolesApiTest extends TestCase
         $this->callAs($this->ownerToken, 'GET', '/api/platform/role-history?role_id=' . $roles['Listed Role']['id']);
         $events = $this->responseJson()['events'];
         // 51 events (the copy and one grant per permission): a page holds 50.
-        $this->assertCount(51, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
-        $this->assertCount(51, $events, 'filtered to one role');
+        $this->assertCount(50, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
+        $this->assertCount(50, $events, 'filtered to one role');
         $this->assertTrue($this->responseJson()['has_more']);
         $this->assertNotNull($events[0]['actor'], 'who made it');
     }
