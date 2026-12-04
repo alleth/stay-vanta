@@ -9,6 +9,7 @@ import { P } from '../../auth/permissions'
 import ReasonModal from '../ReasonModal'
 import RefundMethodSelect from '../RefundMethodSelect'
 import { newRefundKey, refundMethodLabel } from '../../utils/refunds'
+import { fmtDay } from '../../utils/deposits'
 // Who did it, from the invoice's ledger; imported history names nobody.
 import { actorLabel, byActor } from '../../utils/actors'
 
@@ -396,7 +397,11 @@ function InvoiceModal({ id, onClose, onChanged }) {
                 )}
                 {(invoice.deposits ?? []).map((d) => (
                   <div key={d.id} className="border-t border-line px-3 py-1.5 text-xs text-muted">
-                    Deposit {formatMoney(d.amount)} · {refundMethodLabel(d.method)} · received {fmtDateTime(d.received_at)}
+                    Deposit {formatMoney(d.amount)} · {refundMethodLabel(d.method)} ·{' '}
+                    {d.backdated
+                      // Dated earlier: only the day is known; the stored time is a placeholder.
+                      ? <>received {fmtDay(d.received_on)} · recorded {fmtDateTime(d.recorded_at)}</>
+                      : <>received {fmtDateTime(d.received_at)}</>}
                     {d.transaction_reference && <> · Ref. {d.transaction_reference}</>}
                   </div>
                 ))}

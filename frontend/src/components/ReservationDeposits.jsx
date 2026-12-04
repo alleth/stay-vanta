@@ -99,7 +99,7 @@ export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
   useEffect(() => {
     let active = true
     // Only a warning: if it can't be checked, the void is still allowed.
-    checkDepositDate(deposit.received_on)
+    checkDepositDate(deposit.received_on, { forVoid: true })
       .then((r) => { if (active) setExported(r?.exports ?? []) })
       .catch(() => {})
     return () => { active = false }
@@ -117,7 +117,7 @@ export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
         onVoided(saved)
         notify(NOTICES.depositVoided(deposit.amount, reservation))
       }}>
-      <ExportWarning date={deposit.received_on} exports={exported} effect="That file still counts this deposit." />
+      <ExportWarning date={deposit.received_on} exports={exported} effect="A file made after the deposit was recorded still counts it." />
     </ReasonModal>
   )
 }

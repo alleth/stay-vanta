@@ -118,8 +118,11 @@ export const voidDeposit = (id, reason) =>
 
 // May a deposit be dated `date`, why not, and which collections exports
 // already cover that day → {date, backdated, allowed, refusal, exports}.
-export const checkDepositDate = (date) =>
-  client.get('/deposit-date-check', { params: { date } }).then((r) => r.data.deposit_date)
+// `forVoid`: asked before voiding a deposit received that day, so the exports
+// (today included) need only the void permission.
+export const checkDepositDate = (date, { forVoid = false } = {}) =>
+  client.get('/deposit-date-check', { params: { date, ...(forVoid ? { for: 'void' } : {}) } })
+    .then((r) => r.data.deposit_date)
 
 // Reverse room charge (Manager, reason required): reverses the stay's room
 // charge lines and downpayment credit on the open invoice (Billed → Not
