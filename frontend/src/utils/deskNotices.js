@@ -22,6 +22,13 @@ const SERVICE_DONE = {
 export const DESK_NOTICES = {
   transition: (transition, saved, row) => done(TRANSITION[transition] ?? 'Saved', stay(saved, row)),
   reservationSaved: (saved, added, row) => done(added ? 'Reservation booked' : 'Reservation saved', stay(saved, row)),
+  // `result` is null when a retry found the booking already closed.
+  rebooked: (result, row) => (result
+    ? done('Rebooked', stay(result.reservation, row))
+    : {
+      kind: 'info',
+      text: 'This booking was already closed; nothing was rebooked again. Check the list: if the first try went through, the new booking is there.',
+    }),
   reservationDeleted: (row) => done('Reservation deleted', stay(null, row)),
   roomChargePosted: (saved, row) => done('Room charge posted', stay(saved, row)),
   roomChargeReversed: (saved, row) => done('Room charge reversed', stay(saved, row)),

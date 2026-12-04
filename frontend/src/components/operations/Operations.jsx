@@ -676,6 +676,7 @@ const RESERVATION_TEXT = {
   cancelled_after_payment: 'Cancelled reservation (after payment)',
   deleted: 'Deleted reservation',
   marked_no_show: 'Marked no-show',
+  rebooked: 'Rebooked',
 }
 
 function reservationText(e) {
@@ -684,7 +685,9 @@ function reservationText(e) {
   const dates = e.check_in ? ` · ${e.check_in} → ${e.check_out ?? '?'}` : ''
   const after = e.backdated_entry ? ' · entered after the stay' : ''
   const why = e.reason ? ` · “${e.reason}”` : ''
-  return `${RESERVATION_TEXT[e.event] ?? e.event} · ${guest}${room}${dates}${after}${why}`
+  const link = e.rebooked_to ? ` · replaced by #${e.rebooked_to}`
+    : e.rebooked_from ? ` · replaces #${e.rebooked_from}` : ''
+  return `${RESERVATION_TEXT[e.event] ?? e.event} · ${guest}${room}${dates}${link}${after}${why}`
 }
 
 // Configuration lines (build step 9): price changes and deletions only —
