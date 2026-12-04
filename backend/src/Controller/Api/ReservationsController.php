@@ -785,7 +785,6 @@ class ReservationsController extends AppController
                 if ($locked->status !== $reservation->status || $locked->modified != $reservation->modified) {
                     throw new BadRequestException('This reservation was changed meanwhile; reload it and try again.');
                 }
-                $this->assertNoDowngradeAfterDeposit($reservation, $roomId ? (int)$roomId : null);
                 $before = $this->stateOf($reservation);
                 if ($holdChanged) {
                     $reservation->set('hold_until', $holdUntil);
@@ -816,6 +815,9 @@ class ReservationsController extends AppController
                     'additional_beds' => (int)($this->request->getData('additional_beds')
                         ?? $reservation->additional_beds),
                 ], ['accessibleFields' => ['property_id' => false]]);
+
+                // Judged on the dates and room as they will be saved.
+                $this->assertNoDowngradeAfterDeposit($reservation);
 
                 $previousRoomId = $reservation->getOriginal('room_id');
                 if ($reservation->room_id && (int)$previousRoomId !== (int)$reservation->room_id) {
@@ -3227,47 +3229,35 @@ class ReservationsController extends AppController
      * Once a deposit is held or applied, a shorter stay or a cheaper room is not
      * an edit (phase 5, the accountant's rule): it goes through Rebook.
      *
-     * @param \App\Model\Entity\Reservation $reservation As it stands, before the edit.
-     * @param int|null $roomId The room the edit asks for.
+     * @param \App\Model\Entity\Reservation $reservation Patched with the edit, not yet saved.
      * @throws \Cake\Http\Exception\BadRequestException
      */
-    private function assertNoDowngradeAfterDeposit(Reservation $reservation, ?int $roomId): void
+    private function assertNoDowngradeAfterDeposit(Reservation $reservation): void
     {
         /** @var \App\Model\Table\DepositsTable $deposits */
         $deposits = $this->fetchTable('Deposits');
         if ($deposits->totalOn((int)$reservation->id) <= 0) {
             return;
         }
-        $checkIn = $reservation->check_in?->format('Y-m-d');
-        $checkOut = $reservation->check_out?->format('Y-m-d');
-        $nights = $this->nightsBetween($checkIn, $checkOut);
-        $asked = $this->nightsBetween(
-            $this->request->getData('check_in') ?? $checkIn,
-            $this->request->getData('check_out') ?? $checkOut,
-        );
-        if ($nights !== null && $asked !== null && $asked < $nights) {
+        $checkIn = $reservation->getOriginal('check_in');
+        $checkOut = $reservation->getOriginal('check_out');
+        if (
+            $checkIn instanceof Date && $checkOut instanceof Date
+            && $reservation->check_in instanceof Date && $reservation->check_out instanceof Date
+            && $reservation->check_in->diffInDays($reservation->check_out) < $checkIn->diffInDays($checkOut)
+        ) {
             throw new BadRequestException('A shorter stay after a deposit: use Rebook.');
         }
-        if ((int)$roomId !== (int)$reservation->room_id) {
+        $roomId = $reservation->room_id;
+        $previousRoomId = $reservation->getOriginal('room_id');
+        if ((int)$roomId !== (int)$previousRoomId) {
             $propertyId = (int)$reservation->property_id;
-            $current = (float)($reservation->nightly_rate
-                ?? $this->resolveBaseRate($propertyId, $reservation->room_id));
+            $current = (float)($reservation->getOriginal('nightly_rate')
+                ?? $this->resolveBaseRate($propertyId, $previousRoomId));
             if (round($this->resolveBaseRate($propertyId, $roomId), 2) < round($current, 2)) {
                 throw new BadRequestException('A cheaper room after a deposit: use Rebook.');
             }
         }
-    }
-
-    /** Nights from one date to another, or null when either isn't a date (validation says so). */
-    private function nightsBetween(mixed $from, mixed $to): ?int
-    {
-        foreach ([$from, $to] as $day) {
-            if (!is_string($day) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) {
-                return null;
-            }
-        }
-
-        return (int)round((strtotime($to . ' UTC') - strtotime($from . ' UTC')) / 86400);
     }
 
     /**

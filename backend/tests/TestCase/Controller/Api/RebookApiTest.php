@@ -301,6 +301,38 @@ class RebookApiTest extends TestCase
         $this->assertSame($written, $this->written());
     }
 
+    public function testAStartedStayIsNotShortenedByACorrectionEither(): void
+    {
+        $id = $this->booked(800, 0);
+        $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/check-in");
+        $this->assertResponseOk($this->body());
+        $written = $this->written();
+
+        $this->callAs($this->adminToken, 'PATCH', "/api/reservations/$id", [
+            'check_out' => $this->day(1), 'reason' => 'Wrong nights',
+        ]);
+        $this->assertResponseCode(400, $this->body());
+        $this->assertResponseContains('use Rebook');
+        $this->assertSame($written, $this->written());
+    }
+
+    public function testACancelBehindARebookIsRefused(): void
+    {
+        $id = $this->booked();
+        $written = $this->written();
+        $this->whileAnotherHolds([
+            ['SELECT id FROM reservations WHERE id = ? FOR UPDATE', [$id]],
+            ["UPDATE reservations SET status = 'cancelled' WHERE id = ?", [$id]],
+        ], function () use ($id): void {
+            $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/cancel", [
+                'reason' => 'Second tab', 'refund_method' => 'cash',
+            ]);
+        });
+
+        $this->assertResponseCode(400, $this->body());
+        $this->assertSame($written, $this->written());
+    }
+
     public function testADepositTakenAtTheSameMomentMovesToo(): void
     {
         $id = $this->booked();
