@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Card, Table, Button, Badge, Modal, Form, Alert, Spinner, ButtonGroup, InputGroup, Pagination, Dropdown,
+  Card, Table, Button, Badge, Modal, Form, Alert, ButtonGroup, InputGroup, Pagination, Dropdown,
 } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
 import { NOTICES } from '../utils/notices'
+import { notify } from '../utils/notify'
 import { newRequestKey, sendOnce } from '../utils/requestKeys'
 import { SkeletonTable, SkeletonTableRows } from '../components/Skeleton'
 import {
@@ -183,7 +184,7 @@ export default function Inventory() {
           </small>
         </div>
         {(canManageCategories || canManageItems) && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {canManageCategories && (
               <>
                 <Button variant="outline-secondary" onClick={() => setModal('categories')}>
@@ -424,6 +425,7 @@ export default function Inventory() {
         onHide={() => setDeletingItem(null)}
         onConfirm={async (reason) => {
           await deleteItem(deletingItem.id, reason)
+          notify(NOTICES.deleted('Item', deletingItem.name))
           setDeletingItem(null)
           refresh()
         }} />
@@ -469,11 +471,12 @@ function CategoryModal({ propertyId, onClose, onSaved }) {
   const [name, setName] = useState('')
   const [kind, setKind] = useState('food_stock')
   const { run, busy, err } = useSubmit(async () => {
-    await createCategory({ name, kind }, propertyId)
+    const saved = await createCategory({ name, kind }, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: NOTICES.categoryAdded })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>New category</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -490,8 +493,8 @@ function CategoryModal({ propertyId, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Create'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">Create</Button>
         </Modal.Footer>
       </Form>
     </Modal>
@@ -565,6 +568,7 @@ function CategoriesModal({ categories, propertyId, onClose, onChanged }) {
       onHide={() => setDeleting(null)}
       onConfirm={async (reason) => {
         await deleteCategory(deleting.id, reason)
+        notify(NOTICES.deleted('Category', deleting.name))
         setDeleting(null)
         await onChanged()
       }} />
@@ -606,16 +610,13 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
 
   const { run, busy, err } = useSubmit(async () => {
     const payload = { ...form, parent_id: reusable ? null : form.parent_id || null }
-    if (editing) {
-      delete payload.quantity // never edit quantity directly
-      await updateItem(item.id, payload)
-    } else {
-      await createItem(payload, propertyId)
-    }
+    if (editing) delete payload.quantity // never edit quantity directly
+    const saved = editing ? await updateItem(item.id, payload) : await createItem(payload, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.itemSaved(saved, !editing) })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>{editing ? 'Edit item' : 'New item'}</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -676,8 +677,8 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
           )}
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : editing ? 'Save' : 'Create'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">{editing ? 'Save' : 'Create'}</Button>
         </Modal.Footer>
       </Form>
     </Modal>
