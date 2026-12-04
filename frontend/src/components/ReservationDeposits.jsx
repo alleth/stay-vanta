@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Alert, Badge, Button, Form, Modal } from './ui'
 import DepositFields from './DepositFields'
 import { ExportWarning } from './DepositDate'
 import ReasonModal from './ReasonModal'
 import RefundMethodSelect from './RefundMethodSelect'
+import RecentRecordWarning from './RecentRecordWarning'
 import { useSubmit } from '../hooks/useSubmit'
-import { checkDepositDate, recordDeposit, refundDeposit, voidDeposit } from '../api/frontdesk'
+import { useRecheck } from '../hooks/useRecheck'
+import { checkDepositDate, recordDeposit, refundDeposit, reservationHistory, voidDeposit } from '../api/frontdesk'
+import { depositsReturned, depositsTaken, recentMatch } from '../utils/recentRecords'
 import { formatMoney } from '../utils/format'
 import { newRefundKey, refundMethodLabel } from '../utils/refunds'
 import { DEPOSIT_STATE, depositAmount, depositBody, emptyDeposit, fmtDay, isWallet } from '../utils/deposits'
@@ -60,14 +63,32 @@ export function DepositList({ deposits, onRecord, onRefund, onVoid }) {
   )
 }
 
-export function RecordDepositModal({ reservation, due, onHide, onRecorded }) {
+// The reservation's deposit history and its deposit list, read again together.
+function useDepositRecheck(reservationId, onReload) {
+  const [history, setHistory] = useState([])
+  const load = useCallback(() => Promise.all([
+    reservationHistory(reservationId).then((r) => setHistory(r.history ?? [])),
+    onReload(),
+  ]), [reservationId, onReload])
+  return { history, ...useRecheck(load) }
+}
+
+export function RecordDepositModal({ reservation, due, onHide, onRecorded, onReload }) {
   const [value, setValue] = useState(emptyDeposit)
   const [key] = useState(newRefundKey)
   const amount = depositAmount(value, due)
-  const ready = amount > 0 && (!isWallet(value.method) || value.reference.trim() !== '')
+  const { history, state, recheck } = useDepositRecheck(reservation.id, onReload)
+  const checking = state === 'checking'
+  const ready = !checking && amount > 0 && (!isWallet(value.method) || value.reference.trim() !== '')
   const { run, busy, err } = useSubmit(async () => {
     if (!ready) return null
-    const saved = await recordDeposit(reservation.id, depositBody(value, amount, key))
+    let saved
+    try {
+      saved = await recordDeposit(reservation.id, depositBody(value, amount, key))
+    } catch (ex) {
+      recheck()
+      throw ex
+    }
     onRecorded(saved)
     return { amount }
   }, { notice: (r) => r && NOTICES.depositRecorded(r.amount, reservation) })
@@ -82,6 +103,8 @@ export function RecordDepositModal({ reservation, due, onHide, onRecorded }) {
             {reservation.guest?.full_name ?? 'This booking'} · Room {reservation.room?.room_number ?? '—'}
             {' · '}up to {formatMoney(due)}. It counts as collected on the day it was received.
           </p>
+          <RecentRecordWarning match={recentMatch(depositsTaken(history), amount, value.method)}
+            done="recorded as a deposit" check={state} />
           <DepositFields value={value} onChange={setValue} total={due} />
         </Modal.Body>
         <Modal.Footer>
@@ -122,14 +145,16 @@ export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
   )
 }
 
-export function RefundDepositModal({ deposit, reservation, onHide, onRefunded }) {
+export function RefundDepositModal({ deposit, reservation, onHide, onRefunded, onReload }) {
   const full = deposit.state === 'held'
   const [form, setForm] = useState({
     amount: String(deposit.refundable), method: '', reference: '',
   })
   const [key] = useState(newRefundKey)
   const amount = Number(form.amount)
-  const ready = amount > 0 && amount <= Number(deposit.refundable) && form.method !== ''
+  const { history, state, recheck } = useDepositRecheck(reservation.id, onReload)
+  const ready = state !== 'checking' && refundableHere(deposit)
+    && amount > 0 && amount <= Number(deposit.refundable) && form.method !== ''
     && (!isWallet(form.method) || form.reference.trim() !== '')
 
   return (
@@ -140,16 +165,24 @@ export function RefundDepositModal({ deposit, reservation, onHide, onRefunded })
       ready={ready}
       onHide={onHide}
       onConfirm={async (reason) => {
-        const saved = await refundDeposit(deposit.id, {
-          amount,
-          method: form.method,
-          ...(isWallet(form.method) ? { transaction_reference: form.reference.trim() } : {}),
-          reason,
-          refund_key: key,
-        })
+        let saved
+        try {
+          saved = await refundDeposit(deposit.id, {
+            amount,
+            method: form.method,
+            ...(isWallet(form.method) ? { transaction_reference: form.reference.trim() } : {}),
+            reason,
+            refund_key: key,
+          })
+        } catch (ex) {
+          recheck()
+          throw ex
+        }
         onRefunded(saved)
         notify(NOTICES.depositRefunded(saved, amount, reservation))
       }}>
+      <RecentRecordWarning match={recentMatch(depositsReturned(history), amount, form.method)}
+        done="refunded" check={state} />
       <Form.Group className="mb-3">
         <Form.Label>Amount returned</Form.Label>
         <Form.Control type="number" min="0.01" step="0.01" max={deposit.refundable} value={form.amount}

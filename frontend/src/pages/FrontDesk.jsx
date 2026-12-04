@@ -17,7 +17,7 @@ import {
   listReservations, pageReservations, reservationStats,
   createReservation, updateReservation, deleteReservation, transitionReservation,
   postRoomCharge, reverseRoomCharge, addBookingReference,
-  listExtraCharges,
+  listExtraCharges, findReservation,
 } from '../api/frontdesk'
 import { describeError } from '../utils/apiError'
 import { useSubmit } from '../hooks/useSubmit'
@@ -1151,6 +1151,19 @@ function ReservationModal({
     setDepositChanges((n) => n + 1)
     onChanged?.()
   }
+  // Read the deposits again for an open deposit dialog; if something was
+  // recorded meanwhile, the history below and the list behind follow.
+  const reloadDeposits = async () => {
+    const fresh = await findReservation(reservation, propertyId)
+    if (!fresh) throw new Error('Reservation not found.')
+    const next = fresh.deposits ?? []
+    const stamp = (rows) => rows.map((d) => `${d.id}:${d.state}:${d.refundable}`).sort().join()
+    if (stamp(next) === stamp(deposits)) return
+    setDeposits(next)
+    setDepositChanges((n) => n + 1)
+    onChanged?.()
+  }
+  const liveDeposit = (d) => deposits.find((x) => x.id === d.id) ?? d
   const hasChannels = bookingSources.length > 0
 
   // Only a holder of front_desk.reservation.backdate (a Manager) may record a
@@ -1931,7 +1944,7 @@ function ReservationModal({
       </Form>
     </Modal>
     {depositDialog?.type === 'record' && (
-      <RecordDepositModal reservation={reservation} due={depositDue}
+      <RecordDepositModal reservation={reservation} due={depositDue} onReload={reloadDeposits}
         onHide={() => setDepositDialog(null)}
         onRecorded={(saved) => depositsChanged(saved?.deposits ?? deposits)} />
     )}
@@ -1943,7 +1956,8 @@ function ReservationModal({
         )} />
     )}
     {depositDialog?.type === 'refund' && (
-      <RefundDepositModal deposit={depositDialog.deposit} reservation={reservation}
+      <RefundDepositModal deposit={liveDeposit(depositDialog.deposit)} reservation={reservation}
+        onReload={reloadDeposits}
         onHide={() => setDepositDialog(null)}
         onRefunded={(saved) => depositsChanged(
           deposits.map((d) => (d.id === saved?.id ? { ...d, ...saved } : d)),
