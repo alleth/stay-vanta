@@ -10,6 +10,7 @@ use App\Model\Entity\Reservation;
 use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
+use App\Model\ReservationRules;
 use App\Model\StatutoryDiscount;
 use App\Model\Table\BookingSourcesTable;
 use App\Model\Table\DepositsTable;
@@ -31,6 +32,7 @@ use Cake\I18n\DateTime;
 use Cake\ORM\Query\SelectQuery;
 use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use RuntimeException;
 
 /**
@@ -53,6 +55,9 @@ class ReservationsController extends AppController
 
     /** Share of an earlier booking's automatic downpayment retained when an advance booking is cancelled. */
     private const CANCELLATION_RETENTION = 0.1;
+
+    /** The invoice lines of a booking a no-show reverses (as cancel does). */
+    private const NO_SHOW_REVERSES = ['early_check_in', 'reservation', 'downpayment_credit'];
 
     /** Allowed status transitions and the room status each implies. */
     private const TRANSITIONS = [
@@ -128,7 +133,7 @@ class ReservationsController extends AppController
             }
             $query->where([
                 'Reservations.source NOT IN' => [BookingSourcesTable::WALK_IN, BookingSourcesTable::DIRECT],
-                'Reservations.status !=' => 'cancelled',
+                'Reservations.status NOT IN' => ReservationsTable::NEVER_STAYED,
                 'OR' => [
                     'Reservations.booking_reference IS' => null,
                     'Reservations.booking_reference NOT REGEXP' => '[[:alnum:]]',
@@ -143,13 +148,24 @@ class ReservationsController extends AppController
                 'Reservations.status IN' => ReservationsTable::HOLDS_ROOM,
                 ['Reservations.status' => 'checked_out', 'Reservations.checked_out_at >=' => $from],
                 ['Reservations.status' => 'cancelled', 'Reservations.cancelled_at >=' => $from],
+                ['Reservations.status' => 'no_show', 'Reservations.no_show_at >=' => $from],
             ]]);
+        }
+
+        // `hold=expired` (phase 4): bookings whose hold has passed, the list
+        // behind Operations' count.
+        $hold = $this->request->getQuery('hold');
+        if ($hold !== null && $hold !== '') {
+            if ($hold !== 'expired') {
+                throw new BadRequestException('hold must be expired.');
+            }
+            $query->where(ReservationsTable::holdExpiredConditions());
         }
 
         $onDate = $this->queryDate('on_date');
         if ($onDate !== null) {
             $query->where([
-                'Reservations.status !=' => 'cancelled',
+                'Reservations.status NOT IN' => ReservationsTable::NEVER_STAYED,
                 'Reservations.check_in <=' => $onDate,
                 'Reservations.check_out >=' => $onDate,
             ]);
@@ -187,7 +203,8 @@ class ReservationsController extends AppController
     }
 
     /**
-     * GET /api/reservations/stats → {booked, checked_out_today, cancelled_today, not_billed, open_invoices}
+     * GET /api/reservations/stats
+     *   → {booked, checked_out_today, cancelled_today, no_shows_today, not_billed, open_invoices}
      *
      * The Front Desk summary cards, counted in the database rather than from
      * whatever page of reservations the table happens to have loaded.
@@ -209,6 +226,10 @@ class ReservationsController extends AppController
                 'Reservations.status' => 'cancelled',
                 'Reservations.cancelled_at >=' => BusinessTime::startOf($today),
             ]),
+            'no_shows_today' => $count([
+                'Reservations.status' => 'no_show',
+                'Reservations.no_show_at >=' => BusinessTime::startOf($today),
+            ]),
             'not_billed' => $this->notBilled($this->scopeToProperty($reservations->find()))->count(),
             // Every open invoice (room charges, food charged to the room…):
             // money charged but not yet collected until someone settles it.
@@ -218,7 +239,7 @@ class ReservationsController extends AppController
         ]);
         $this->viewBuilder()->setOption(
             'serialize',
-            ['booked', 'checked_out_today', 'cancelled_today', 'not_billed', 'open_invoices'],
+            ['booked', 'checked_out_today', 'cancelled_today', 'no_shows_today', 'not_billed', 'open_invoices'],
         );
     }
 
@@ -461,6 +482,12 @@ class ReservationsController extends AppController
             // service can't be booked at all (G4, R3).
             $this->assertRoomCanTake($propertyId, $roomId ? (int)$roomId : null, $status);
 
+            // Only a booking is held: a walk-in or past stay stores none.
+            $holdUntil = $status === 'booked' ? $this->parseHoldUntil() : null;
+            if ($holdUntil !== null) {
+                $this->assertHoldAllowed($propertyId, $holdUntil, $checkIn, true);
+            }
+
             $reservation = $reservations->newEntity([
                 'property_id' => $propertyId,
                 'room_id' => $roomId,
@@ -488,6 +515,7 @@ class ReservationsController extends AppController
                 'additional_beds' => (int)($this->request->getData('additional_beds') ?? 0),
             ]);
 
+            $reservation->set('hold_until', $holdUntil);
             if ($reservations->save($reservation) === false) {
                 return false;
             }
@@ -647,6 +675,25 @@ class ReservationsController extends AppController
             }
         }
 
+        // The hold (phase 4): omitting the key leaves it, empty clears it. Its
+        // rules apply when it or the check-in date changes, so a passed hold
+        // never blocks an unrelated edit.
+        $holdGiven = array_key_exists('hold_until', (array)$this->request->getData());
+        $holdUntil = $holdGiven ? $this->parseHoldUntil() : $reservation->hold_until;
+        $holdChanged = $holdUntil?->format('Y-m-d H:i') !== $reservation->hold_until?->format('Y-m-d H:i');
+        $checkInChanged = $newCheckIn !== null && $newCheckIn !== $reservation->check_in?->format('Y-m-d');
+        if ($holdChanged && $holdUntil !== null && $reservation->status !== 'booked') {
+            throw new BadRequestException('Only a booking that hasn\'t checked in yet can be held.');
+        }
+        if ($reservation->status === 'booked' && $holdUntil !== null && ($holdChanged || $checkInChanged)) {
+            $this->assertHoldAllowed(
+                $propertyId,
+                $holdUntil,
+                $newCheckIn ?? $reservation->check_in?->format('Y-m-d'),
+                $holdChanged,
+            );
+        }
+
         // Build step 8: which event this edit is, and the reasons it needs,
         // asked before anything changes. Correcting a stay (Manager), moving a
         // check-in before today (Manager) and setting a referral discount (R3)
@@ -686,6 +733,8 @@ class ReservationsController extends AppController
                 $extras,
                 $isStay,
                 $movesIntoPast,
+                $holdUntil,
+                $holdChanged,
             ): bool {
                 // Lock, then check (build step 8): a second request for the
                 // same reservation waits here, then sees what the first did.
@@ -697,6 +746,9 @@ class ReservationsController extends AppController
                     throw new BadRequestException('This reservation was changed meanwhile; reload it and try again.');
                 }
                 $before = $this->stateOf($reservation);
+                if ($holdChanged) {
+                    $reservation->set('hold_until', $holdUntil);
+                }
 
                 if ($roomId) {
                     $reservations->lockRoom((int)$roomId, $propertyId);
@@ -959,7 +1011,8 @@ class ReservationsController extends AppController
             if ($blocker !== null) {
                 throw new BadRequestException(
                     "This reservation can't be deleted: {$blocker}."
-                    . ($reservation->status === 'cancelled' || $this->isSettled($reservation)
+                    . (in_array($reservation->status, ReservationsTable::NEVER_STAYED, true)
+                        || $this->isSettled($reservation)
                         ? ''
                         : ' Cancel it instead.'),
                 );
@@ -1324,6 +1377,188 @@ class ReservationsController extends AppController
         }
 
         $this->respondWithReservation($reservation, 200);
+    }
+
+    /**
+     * GET /api/reservations/{id}/no-show → what marking it would do now, for
+     * the confirmation: {allowed, refusal, reason_required, deposit_kept,
+     * downpayment_kept}. Changes nothing; the POST works it out again.
+     */
+    public function previewNoShow(int $id): void
+    {
+        $this->request->allowMethod('get');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_MANAGE);
+        $reservation = $this->scopeToProperty($this->fetchTable('Reservations')->find()
+            ->where(['Reservations.id' => $id]))->firstOrFail();
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $refusal = $this->noShowRefusal($reservation);
+
+        $this->set('no_show', [
+            'allowed' => $refusal === null,
+            'refusal' => $refusal,
+            'reason_required' => $refusal === null && $this->hasPostedCharges($reservation),
+            'deposit_kept' => round(array_sum(array_map(
+                fn($d) => (float)$d->amount,
+                $deposits->openOn((int)$reservation->id),
+            )), 2),
+            'downpayment_kept' => round((float)$reservation->downpayment, 2),
+        ]);
+        $this->viewBuilder()->setOption('serialize', ['no_show']);
+    }
+
+    /**
+     * POST /api/reservations/{id}/no-show {reason?}: the guest never arrived
+     * (phase 4, N1/N2). Only a booking, from its check-in date; no undo. Held
+     * and applied deposits are kept in full (a Manager may refund one later),
+     * as is an earlier downpayment; charges already posted are reversed, which
+     * needs a reason. The room is not touched: a booking never occupied it.
+     * Locked, checked, changed and recorded in one transaction, so a repeat is
+     * refused and records nothing.
+     */
+    public function markNoShow(int $id): void
+    {
+        $this->request->allowMethod('post');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_MANAGE);
+        $reservations = $this->fetchTable('Reservations');
+        $reservation = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))
+            ->firstOrFail();
+
+        $mark = function () use ($reservations, &$reservation): void {
+            $locked = $reservations->lockReservation((int)$reservation->id);
+            if ($locked === null) {
+                throw new NotFoundException('Reservation not found.');
+            }
+            $reservation = $locked;
+            $refusal = $this->noShowRefusal($reservation);
+            if ($refusal !== null) {
+                throw new BadRequestException($refusal);
+            }
+            $reverses = $this->hasPostedCharges($reservation);
+            if ($reverses) {
+                $this->requireReason('Charges are already posted for it, so marking a no-show needs a reason.');
+            }
+            $reservation->set('status', 'no_show');
+            $reservation->set('no_show_at', new DateTime());
+            $reservations->saveOrFail($reservation);
+
+            // Deposits first: an applied one is released from the invoice
+            // before its charge is reversed.
+            /** @var \App\Model\Table\DepositsTable $deposits */
+            $deposits = $this->fetchTable('Deposits');
+            $kept = 0.0;
+            foreach ($deposits->openOn((int)$reservation->id) as $deposit) {
+                $kept += (float)$deposit->amount;
+                $deposits->retainOnNoShow($this->eventContext(), $deposit);
+            }
+            $changes = ['status' => ['before' => 'booked', 'after' => 'no_show']];
+            if ($kept > 0) {
+                $changes['deposit_retained'] = round($kept, 2);
+            }
+            if ($reverses) {
+                /** @var \App\Model\Table\InvoicesTable $invoices */
+                $invoices = $this->fetchTable('Invoices');
+                foreach (self::NO_SHOW_REVERSES as $source) {
+                    $invoices->reverseLinesFor($this->eventContext(), $source, (int)$reservation->id);
+                }
+                $changes['charges_reversed'] = true;
+            }
+            $this->recordReservationEvent($reservation, ReservationEventsTable::MARKED_NO_SHOW, $changes);
+        };
+        try {
+            $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($mark));
+        } catch (RuntimeException $e) {
+            throw new BadRequestException($e->getMessage());
+        }
+
+        $this->respondWithReservation($reservation, 200);
+    }
+
+    /**
+     * Why this reservation can't be marked a no-show now, or null when it can.
+     */
+    private function noShowRefusal(Reservation $reservation): ?string
+    {
+        if ($reservation->status !== 'booked') {
+            return "Cannot mark a reservation that is {$reservation->status} as a no-show.";
+        }
+        if ($reservation->check_in?->format('Y-m-d') > BusinessTime::todayString()) {
+            return 'Before the check-in date this is a cancellation.';
+        }
+        if ($this->isSettled($reservation)) {
+            return 'Its invoice is already settled, so it can no longer be marked a no-show.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether anything of this booking is on an invoice, to be reversed.
+     */
+    private function hasPostedCharges(Reservation $reservation): bool
+    {
+        $invoices = $this->fetchTable('Invoices');
+        foreach (self::NO_SHOW_REVERSES as $source) {
+            if ($invoices->invoiceForLine($source, (int)$reservation->id) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * There is no stay to bill for a cancellation or a no-show.
+     */
+    private function refuseBillingNeverStayed(Reservation $reservation): void
+    {
+        if ($reservation->status === 'cancelled') {
+            throw new BadRequestException("A cancelled reservation can't be billed.");
+        }
+        if ($reservation->status === 'no_show') {
+            throw new BadRequestException("A no-show can't be billed.");
+        }
+    }
+
+    /**
+     * The hold-until asked for ("YYYY-MM-DD HH:MM", hotel time), or null when
+     * empty.
+     */
+    private function parseHoldUntil(): ?DateTime
+    {
+        $value = $this->request->getData('hold_until');
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $parsed = is_string($value)
+            ? DateTimeImmutable::createFromFormat('!Y-m-d H:i', $value, new DateTimeZone(BusinessTime::timezone()))
+            : false;
+        if ($parsed === false || $parsed->format('Y-m-d H:i') !== $value) {
+            throw new BadRequestException('hold_until must be a date and time as YYYY-MM-DD HH:MM.');
+        }
+
+        return DateTime::createFromInterface($parsed)->setTimezone(date_default_timezone_get());
+    }
+
+    /**
+     * A hold ends no later than the property allows for that arrival, and a
+     * newly set one is in the future.
+     */
+    private function assertHoldAllowed(int $propertyId, DateTime $holdUntil, mixed $checkIn, bool $isNew): void
+    {
+        if ($isNew && $holdUntil <= DateTime::now()) {
+            throw new BadRequestException('Hold it until a time that hasn\'t passed.');
+        }
+        if (!is_string($checkIn) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkIn) !== 1) {
+            return; // The check-in date's own validation answers.
+        }
+        $latest = ReservationRules::of($propertyId)->latestHold(new Date($checkIn));
+        if ($holdUntil > $latest) {
+            throw new BadRequestException(sprintf(
+                'For this arrival it can be held until %s at the latest.',
+                $latest->setTimezone(BusinessTime::timezone())->format('Y-m-d H:i'),
+            ));
+        }
     }
 
     /**
@@ -1850,9 +2085,7 @@ class ReservationsController extends AppController
      */
     private function postChargeOrFail(Reservation $reservation): void
     {
-        if ($reservation->status === 'cancelled') {
-            throw new BadRequestException("A cancelled reservation can't be billed.");
-        }
+        $this->refuseBillingNeverStayed($reservation);
         if (!$reservation->guest_id) {
             throw new BadRequestException('Add a guest first to post the room charge.');
         }
@@ -1866,9 +2099,7 @@ class ReservationsController extends AppController
             if ($locked === null) {
                 throw new NotFoundException('Reservation not found.');
             }
-            if ($locked->status === 'cancelled') {
-                throw new BadRequestException("A cancelled reservation can't be billed.");
-            }
+            $this->refuseBillingNeverStayed($locked);
             if (!$locked->guest_id) {
                 throw new BadRequestException('Add a guest first to post the room charge.');
             }
@@ -2462,7 +2693,7 @@ class ReservationsController extends AppController
      */
     private function assertRoomCanTake(int $propertyId, ?int $roomId, string $status): void
     {
-        if ($roomId === null || $status === 'checked_out' || $status === 'cancelled') {
+        if ($roomId === null || in_array($status, ReservationsTable::FINISHED, true)) {
             return;
         }
         $room = $this->fetchTable('Rooms')->find()
@@ -2836,7 +3067,7 @@ class ReservationsController extends AppController
     ];
     private const TRACKED_TEXT = ['status', 'source', 'booking_reference', 'channel_discount_type'];
     private const TRACKED_DATES = ['check_in', 'check_out'];
-    private const TRACKED_MOMENTS = ['checked_in_at', 'checked_out_at'];
+    private const TRACKED_MOMENTS = ['checked_in_at', 'checked_out_at', 'hold_until', 'no_show_at'];
     /** The parts of a reservation that are its discounts (a change records `discount_changed`). */
     private const DISCOUNT_STATE = [
         'channel_discount_type',

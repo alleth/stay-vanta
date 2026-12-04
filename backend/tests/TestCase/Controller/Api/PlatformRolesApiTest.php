@@ -115,14 +115,14 @@ class PlatformRolesApiTest extends TestCase
         $role = $this->create(['name' => 'Operations Manager', 'copy_from' => $this->adminRoleId, 'reason' => 'Ops lead']);
         $this->assertSame('custom', $role['kind']);
         $this->assertSame('Manager', $role['template']['source']['name']);
-        $this->assertCount(50, $role['template']['permissions']);
-        $this->assertCount(50, $this->marked($role, 'template'), 'every held permission came from the template');
+        $this->assertCount(51, $role['template']['permissions']);
+        $this->assertCount(51, $this->marked($role, 'template'), 'every held permission came from the template');
         $this->assertSame(['added' => [], 'removed' => []], $role['since_creation']);
         $this->assertSame(['total' => 0, 'properties' => []], $role['memberships']);
 
         $events = $this->events($role['id']);
         $this->assertSame(RoleEventsTable::ROLE_COPIED, $events[0]->event_type);
-        $this->assertCount(51, $events, 'the copy and one grant per permission');
+        $this->assertCount(52, $events, 'the copy and one grant per permission');
         $this->assertSame([$events[0]->correlation_id], array_values(array_unique(array_map(fn($e) => $e->correlation_id, $events))));
         $this->assertSame($this->userIdFor($this->ownerToken), (int)$events[0]->actor_id);
         $this->assertSame(['web', 'Ops lead'], [$events[0]->source, $events[0]->reason]);
@@ -349,8 +349,8 @@ class PlatformRolesApiTest extends TestCase
         $this->callAs($this->ownerToken, 'GET', '/api/platform/role-history?role_id=' . $roles['Listed Role']['id']);
         $events = $this->responseJson()['events'];
         // 51 events (the copy and one grant per permission): a page holds 50.
-        $this->assertCount(50, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
-        $this->assertCount(50, $events, 'filtered to one role');
+        $this->assertCount(51, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
+        $this->assertCount(51, $events, 'filtered to one role');
         $this->assertTrue($this->responseJson()['has_more']);
         $this->assertNotNull($events[0]['actor'], 'who made it');
     }
