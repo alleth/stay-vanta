@@ -23,9 +23,12 @@ use Cake\ORM\Entity;
  * @property string $reorder_level
  * @property int|null $last_receptionist_id
  * @property \Cake\I18n\DateTime|null $deleted_at  soft-delete marker (hidden when set)
+ * @property string|null $request_key     the create request's key, taken once per property
  */
 class InventoryItem extends Entity
 {
+    protected array $_hidden = ['request_key'];
+
     protected array $_accessible = [
         'property_id' => true,
         'inventory_category_id' => true,

@@ -156,6 +156,40 @@ class RequestKeysApiTest extends TestCase
         $this->assertSame(1, $this->rows('FoodOrders'));
     }
 
+    public function testARepeatedNewItemAddsNoSecondItemOrStock(): void
+    {
+        $category = (int)$this->getTableLocator()->get('InventoryItems')->get($this->itemId)->inventory_category_id;
+        $create = function (array $extra) use ($category): void {
+            $this->callAs($this->token, 'POST', '/api/inventory-items', $extra + [
+                'inventory_category_id' => $category, 'name' => 'Water', 'unit' => 'bottle', 'quantity' => 24,
+            ]);
+        };
+        $counts = fn(): array => [
+            $this->rows('InventoryItems'), $this->rows('StockMovements'),
+            $this->rows('ConfigChanges'), $this->rows('ActivityIndex'),
+        ];
+
+        $create(['request_key' => 'item-1', 'name' => '']);
+        $this->assertResponseCode(422, 'a refused create keeps no key');
+        $create(['request_key' => 'item-1']);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertArrayNotHasKey('request_key', $this->responseJson()['item']);
+        $before = $counts();
+
+        $create(['request_key' => 'item-1']);
+        $this->assertResponseCode(409);
+        $this->assertSame($before, $counts(), 'a repeat records nothing');
+
+        $create(['request_key' => 'item-2']);
+        $this->assertResponseOk();
+        $create([]);
+        $create([]);
+        $this->assertResponseOk();
+        $this->assertSame($before[0] + 3, $this->rows('InventoryItems'));
+        $create(['request_key' => str_repeat('k', 65)]);
+        $this->assertResponseCode(400);
+    }
+
     public function testARepeatedStockMovementMovesNothing(): void
     {
         $this->move(['request_key' => 'move-1']);
