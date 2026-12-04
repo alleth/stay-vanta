@@ -115,14 +115,14 @@ class PlatformRolesApiTest extends TestCase
         $role = $this->create(['name' => 'Operations Manager', 'copy_from' => $this->adminRoleId, 'reason' => 'Ops lead']);
         $this->assertSame('custom', $role['kind']);
         $this->assertSame('Manager', $role['template']['source']['name']);
-        $this->assertCount(50, $role['template']['permissions']);
-        $this->assertCount(50, $this->marked($role, 'template'), 'every held permission came from the template');
+        $this->assertCount(51, $role['template']['permissions']);
+        $this->assertCount(51, $this->marked($role, 'template'), 'every held permission came from the template');
         $this->assertSame(['added' => [], 'removed' => []], $role['since_creation']);
         $this->assertSame(['total' => 0, 'properties' => []], $role['memberships']);
 
         $events = $this->events($role['id']);
         $this->assertSame(RoleEventsTable::ROLE_COPIED, $events[0]->event_type);
-        $this->assertCount(51, $events, 'the copy and one grant per permission');
+        $this->assertCount(52, $events, 'the copy and one grant per permission');
         $this->assertSame([$events[0]->correlation_id], array_values(array_unique(array_map(fn($e) => $e->correlation_id, $events))));
         $this->assertSame($this->userIdFor($this->ownerToken), (int)$events[0]->actor_id);
         $this->assertSame(['web', 'Ops lead'], [$events[0]->source, $events[0]->reason]);
@@ -341,7 +341,7 @@ class PlatformRolesApiTest extends TestCase
         $roles = array_column($this->responseJson()['roles'], null, 'name');
         $this->assertSame('system', $roles['Manager']['kind']);
         $this->assertGreaterThanOrEqual(1, $roles['Manager']['memberships']['total']);
-        $this->assertSame(['custom', 'Manager', 50], [
+        $this->assertSame(['custom', 'Manager', 51], [
             $roles['Listed Role']['kind'], $roles['Listed Role']['copied_from']['name'], $roles['Listed Role']['permission_count'],
         ]);
         $this->assertArrayNotHasKey('Platform Owner', $roles, 'the history-only platform entry is not a property role');

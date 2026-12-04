@@ -106,7 +106,9 @@ export default function Operations() {
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
             onPickInventory={() => jumpTo(inventoryRef)}
-            onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null} />
+            onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
+            onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
+              ? () => navigate('/front-desk?hold=expired') : null} />
 
           {/* Rooms overview beside Today + POS sales. */}
           <TopRow data={data} onPickGuests={pickGuests} roomFilter={roomFilter} onRoomFilter={setRoomFilter}

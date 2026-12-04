@@ -22,6 +22,7 @@ import {
 import ChangeLog from '../components/settings/ChangeLog'
 import RolesPanel from '../components/settings/RolesPanel'
 import DepositRules from '../components/settings/DepositRules'
+import HoldRules from '../components/settings/HoldRules'
 
 // Settings (build step 9): the property's configuration — rooms, room rates,
 // promo rates, extra charges and booking sources — and the change log that
@@ -367,6 +368,12 @@ export default function Settings() {
           {can(P.SETTINGS_CONFIGURATION_VIEW) && (
             <Tab eventKey="deposits" title="Deposits">
               <DepositRules propertyId={propertyId} canManage={can(P.SETTINGS_DEPOSIT_RULE_MANAGE)} />
+            </Tab>
+          )}
+
+          {can(P.SETTINGS_CONFIGURATION_VIEW) && (
+            <Tab eventKey="holds" title="Holds">
+              <HoldRules propertyId={propertyId} canManage={can(P.SETTINGS_RESERVATION_RULE_MANAGE)} />
             </Tab>
           )}
 
