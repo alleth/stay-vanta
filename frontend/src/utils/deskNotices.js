@@ -15,13 +15,17 @@ const done = (...parts) => ({ kind: 'success', text: parts.filter(Boolean).join(
 
 const TRANSITION = { 'check-in': 'Checked in', 'check-out': 'Checked out', cancel: 'Reservation cancelled' }
 
+const SERVICE_DONE = {
+  maintenance: 'Maintenance started', out_of_service: 'Taken out of service', in_service: 'Back in service',
+}
+
 export const DESK_NOTICES = {
   transition: (transition, saved, row) => done(TRANSITION[transition] ?? 'Saved', stay(saved, row)),
   reservationSaved: (saved, added, row) => done(added ? 'Reservation booked' : 'Reservation saved', stay(saved, row)),
   reservationDeleted: (row) => done('Reservation deleted', stay(null, row)),
   roomChargePosted: (saved, row) => done('Room charge posted', stay(saved, row)),
   roomChargeReversed: (saved, row) => done('Room charge reversed', stay(saved, row)),
-  roomService: (what, room) => done(what, `Room ${room.room_number}`),
+  roomService: (target, room) => done(SERVICE_DONE[target] ?? 'Room service changed', `Room ${room.room_number}`),
   lineReversed: (line) => done('Invoice line reversed', line?.description),
   invoiceRefunded: (amount, invoice) => done('Refund recorded',
     `${formatMoney(amount)} · invoice #${String(invoice.id).padStart(4, '0')}`),

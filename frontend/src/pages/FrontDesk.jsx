@@ -944,7 +944,7 @@ export default function FrontDesk() {
           onHide={() => setServiceChange(null)}
           onConfirm={async (reason) => {
             await setRoomService(serviceChange.room.id, serviceChange.target, reason)
-            notify(DESK_NOTICES.roomService(SERVICE_ACTIONS[serviceChange.target].title, serviceChange.room))
+            notify(DESK_NOTICES.roomService(serviceChange.target, serviceChange.room))
             setServiceChange(null)
             await refresh()
           }} />
