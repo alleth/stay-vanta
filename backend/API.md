@@ -605,7 +605,9 @@ Reading it:
   recorded as a `refunded` event (cash out today). The invoice, its lines and receipt numbers never
   change. 400: open invoice, amount ≤ 0, unknown method, more than `refundable`; 409: the same
   `refund_key` again (records nothing). Returns the invoice as `GET /invoices/{id}`, which also
-  carries `refunds` (its refund events) and `refundable` (collected less refunds; 0 when open).
+  carries `refunds` (its refund events) and `refundable` (all that was paid, **applied deposits
+  included**, less refunds; 0 when open). A refund is Refunded on the day the money goes back; the
+  deposit stays `applied` and the day it was Collected doesn't change.
 - `POST /api/invoices/{id}/settle` — stamps `settled_at`; optional `{use_invoice, use_or}` each
   consume the next number from the property's active receipt series of that type
   (`ReceiptSeriesTable::assignNext()`) onto `invoice_number`/`or_number`; 400 if no active series
@@ -616,5 +618,6 @@ Reading it:
   (`finance.invoice.reverse`, elevated: 400 without a reason). Adds a negative line pointing at the
   line (`reverses_line_id`), recomputes the total, records `line_reversed`; returns the invoice with
   its lines. 400 on a settled invoice, a line already reversed, a reversal line, or a reversal that
-  would leave the total below the deposits applied (also refuses a POS cancel that would). Lines are never
+  would leave the total below the deposits applied (also refuses a POS cancel, or a negative line,
+  that would). Lines are never
   deleted: folios now show reversals (`Reversed: …`, negative) where lines used to disappear.
