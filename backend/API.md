@@ -82,7 +82,12 @@ Reading it:
 > The old `/api/reports/*` paths were removed in G8 (404), as were CakePHP's catch-all
 > `/api/<controller>/<action>` routes: only the routes listed here exist.
 
-- `GET|POST /api/properties` — owner-only create; the owner's index contains each property's
+- `POST /api/properties { name, type?, address?, subscription_fee?, manager? }` — owner-only
+  create. With `manager { name, email, password }` the property and its Manager account are
+  saved in one transaction (also needs `staff.account.manage`) → `{property, manager}`; a
+  refused account answers **422** with its fields as `errors["manager.email"]` etc. and
+  creates nothing. `manager` that isn't an object is **400**.
+- `GET /api/properties` — the owner's index contains each property's
   Managers as `users` (Phase 3c-2: people whose active membership's role holds
   `staff.account.manage`, by permission, never `users.role`).
 - `PATCH|PUT /api/properties/{id}` — owner-only edit, incl. `subscription_status` & `subscription_fee`.
