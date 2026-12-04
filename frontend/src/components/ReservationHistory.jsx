@@ -24,6 +24,7 @@ const EVENT_LABELS = {
   cancelled: 'Cancelled',
   cancelled_after_payment: 'Cancelled after payment',
   marked_no_show: 'Marked no-show',
+  rebooked: 'Rebooked',
   deleted: 'Deleted',
   booking_reference_added: 'Booking ID added',
   // Invoice
@@ -102,6 +103,15 @@ function describeValue(field, value, roomName) {
 // Before → after lines for a reservation event, and the flags a transition set.
 function changeLines(item, roomName) {
   const changes = item.changes ?? {}
+  // Rebook records one event on each side, naming the other.
+  if (item.event === 'rebooked') {
+    return [
+      changes.rebooked_to && `replaced by reservation #${changes.rebooked_to}`,
+      changes.rebooked_from && `replaces reservation #${changes.rebooked_from}`,
+      Number(changes.deposit_moved) > 0 && `deposit moved: ${formatMoney(changes.deposit_moved)}`,
+      changes.charges_reversed === true && FLAG_TEXT.charges_reversed,
+    ].filter(Boolean)
+  }
   if (changes.after || changes.before) return [] // creation / deletion: the whole reservation, not a diff
   const lines = []
   for (const [field, change] of Object.entries(changes)) {

@@ -18,7 +18,7 @@ import {
   listReservations, pageReservations, reservationStats,
   createReservation, updateReservation, deleteReservation, transitionReservation,
   postRoomCharge, reverseRoomCharge, addBookingReference,
-  listExtraCharges, findReservation,
+  listExtraCharges, findReservation, findReservationById, rebookReservation,
 } from '../api/frontdesk'
 import { describeError } from '../utils/apiError'
 import { useSubmit } from '../hooks/useSubmit'
@@ -97,6 +97,10 @@ const inService = (r) => (r.service_status ?? 'in_service') === 'in_service'
 const sellable = (r) => r.status !== 'occupied' && inService(r)
 const RES_VARIANT = { booked: 'secondary', checked_in: 'primary', checked_out: 'success', cancelled: 'dark', no_show: 'dark' }
 const statusLabel = (status) => (status === 'no_show' ? 'No-show' : status.replace('_', ' '))
+// A reservation replaced by Rebook stays `cancelled`, and reads as Rebooked.
+const reservationStatus = (r) => (r.status === 'cancelled' && r.rebooked_to_id ? 'Rebooked' : statusLabel(r.status))
+// The server's refusal of a second Rebook: the booking is already closed.
+const ALREADY_REBOOKED = /rebook a reservation that is cancelled/i
 // Ended without a stay: they hold no room and can't be billed.
 const neverStayed = (r) => r.status === 'cancelled' || r.status === 'no_show'
 
@@ -122,6 +126,7 @@ function editBlockReason(r, canCorrect) {
   if (r.room_charge_invoice === 'settled') {
     return 'Its invoice is settled, so it can no longer be edited or deleted.'
   }
+  if (r.rebooked_to_id) return 'It was rebooked: the new booking replaces it.'
   if (r.status === 'cancelled') return 'A cancelled reservation can’t be edited.'
   if (r.status === 'no_show') return 'Marked as a no-show; it can’t be edited.'
   if (r.status !== 'booked' && !canCorrect) return 'Only a Manager can change a stay that’s checked in or out.'
@@ -690,7 +695,7 @@ export default function FrontDesk() {
                         )}
                       </td>
                       <td>
-                        <Badge bg={RES_VARIANT[r.status]}>{statusLabel(r.status)}</Badge>
+                        <Badge bg={RES_VARIANT[r.status]}>{reservationStatus(r)}</Badge>
                         {r.hold_expired && <div className="mt-1"><Badge bg="warning">Hold expired</Badge></div>}
                         {r.status === 'booked' && r.hold_until && (
                           <div className="mt-0.5 whitespace-nowrap text-[11px] text-muted">Held until {fmtHold(r.hold_until)}</div>
@@ -896,7 +901,7 @@ export default function FrontDesk() {
                           <td>{r.room?.room_number ?? '—'}</td>
                           <td className="text-xs">{r.check_in} → {r.check_out}</td>
                           <td>
-                            <Badge bg={RES_VARIANT[r.status]}>{statusLabel(r.status)}</Badge>
+                            <Badge bg={RES_VARIANT[r.status]}>{reservationStatus(r)}</Badge>
                             {r.hold_expired && <Badge bg="warning" className="ml-1">Hold expired</Badge>}
                           </td>
                         </tr>
@@ -1005,8 +1010,18 @@ export default function FrontDesk() {
         </Modal>
       )}
 
+      {modal?.type === 'rebook' && (
+        <ReservationModal key={`rebook-${modal.of.id}`} rooms={rooms} rates={rates}
+          bookingSources={bookingSources} promoRates={promoRates} extraCharges={extraCharges}
+          propertyId={propertyId} rebookOf={modal.of} initial={modal.initial}
+          onClose={() => setModal({ type: 'reservation', reservation: modal.of })}
+          onSaved={() => { setModal(null); refresh() }} />
+      )}
       {modal?.type === 'reservation' && (
-        <ReservationModal rooms={rooms} rates={rates} bookingSources={bookingSources} promoRates={promoRates}
+        <ReservationModal key={modal.reservation?.id ?? 'new'}
+          onRebook={(of, initial) => setModal({ type: 'rebook', of, initial })}
+          onOpen={(next) => setModal({ type: 'reservation', reservation: next })}
+          rooms={rooms} rates={rates} bookingSources={bookingSources} promoRates={promoRates}
           extraCharges={extraCharges}
           propertyId={propertyId} defaultRoomId={reservationRoomId} defaultCheckIn={reservationDate}
           reservation={modal.reservation}
@@ -1162,11 +1177,28 @@ function BookingIdModal({ reservation, sourceName, onHide, onSaved }) {
   )
 }
 
+// Money beside money: what a booking costs and what has been taken for it.
+function DepositSummary({ rows }) {
+  return (
+    <dl className="m-0 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+      {rows.map(([label, amount]) => (
+        <div key={label}>
+          <dt className="text-xs text-muted">{label}</dt>
+          <dd className="m-0 font-semibold tabular-nums">{formatMoney(amount)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 function ReservationModal({
   rooms, rates, bookingSources, promoRates, extraCharges = [], propertyId, defaultRoomId, defaultCheckIn, reservation,
   onClose, onSaved, onChanged,
+  // Rebook: the booking being replaced and the values the form starts with.
+  rebookOf, initial, onRebook, onOpen,
 }) {
   const editing = Boolean(reservation)
+  const rebooking = Boolean(rebookOf)
   const firstAvailable = rooms.find((r) => r.status === 'available')
   // New bookings start as a walk-in, since that's the common case at a desk —
   // but opening the form from a future date on the Calendar clearly isn't one,
@@ -1174,7 +1206,7 @@ function ReservationModal({
   // Never walk-in for a future date: a walk-in checks the guest in today
   // whatever date the form shows. With no channel it is a Direct Booking.
   const forFutureDate = Boolean(defaultCheckIn) && defaultCheckIn > todayStr()
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => initial?.form ?? {
     room_id: reservation?.room_id ?? defaultRoomId ?? firstAvailable?.id ?? '',
     // Never blank: a walk-in's date field is disabled, so an empty default
     // would leave a required field nobody can fill.
@@ -1208,18 +1240,18 @@ function ReservationModal({
   // guest count to divide by. [{key, discount_type, name, id_number}], exactly
   // as Food & Orders records the diners on an order.
   const [beneficiaries, setBeneficiaries] = useState(
-    () => (reservation?.reservation_discounts ?? []).map((d, i) => ({
+    () => initial?.beneficiaries ?? (reservation?.reservation_discounts ?? []).map((d, i) => ({
       key: i, discount_type: d.discount_type, name: d.beneficiary_name, id_number: d.id_number,
     })),
   )
-  const [totalGuests, setTotalGuests] = useState(Number(reservation?.total_guests) || 1)
+  const [totalGuests, setTotalGuests] = useState(initial?.totalGuests ?? (Number(reservation?.total_guests) || 1))
 
   // The admin's custom extra charges (Settings → Extra charges), each with a
   // quantity: {extra_charge_id: qty}. A charge already on the booking is
   // offered at the name/amount it was picked at, even if it has since been
   // repriced or switched off — the backend keeps that snapshot too. Early
   // check-in isn't offered: check-in itself bills that.
-  const [extraQty, setExtraQty] = useState(() => Object.fromEntries(
+  const [extraQty, setExtraQty] = useState(() => initial?.extraQty ?? Object.fromEntries(
     (reservation?.reservation_extra_charges ?? []).map((x) => [x.extra_charge_id, x.quantity]),
   ))
   const onBooking = reservation?.reservation_extra_charges ?? []
@@ -1232,6 +1264,8 @@ function ReservationModal({
   const pickedExtras = extraOptions
     .filter((o) => extraQty[o.id] > 0)
     .map((o) => ({ ...o, quantity: extraQty[o.id] }))
+  // A new booking is priced from today's charges: say which picked ones are gone.
+  const droppedExtras = (initial?.picked ?? []).filter((x) => !extraOptions.some((o) => o.id === x.id))
   const setExtra = (id, qty) => setExtraQty((q) => ({ ...q, [id]: qty }))
   const addBeneficiary = () => {
     setBeneficiaries((bs) => [...bs, { key: Date.now(), discount_type: 'senior', name: '', id_number: '' }])
@@ -1296,6 +1330,12 @@ function ReservationModal({
     ? Math.max(0, Number(reservation.quote?.total ?? 0) - depositsOnHand({ deposits })
       - Number(reservation.downpayment ?? 0))
     : 0
+  // What a Rebook would move, and whether this booking may be rebooked.
+  const received = editing ? depositsOnHand({ deposits }) : 0
+  const moving = rebooking ? depositsOnHand(rebookOf) : 0
+  const mayRebook = editing && can(P.FRONT_DESK_RESERVATION_MANAGE) && reservation.status === 'booked'
+    && received > 0 && !(Number(reservation.downpayment) > 0) && reservation.room_charge_invoice !== 'settled'
+  const rebooked = editing && Boolean(reservation.rebooked_from_id || reservation.rebooked_to_id)
   const mayRecordDeposit = editing && canDeposit && reservation.source !== WALK_IN && reservation.guest
     && (reservation.status === 'booked' || reservation.status === 'checked_in')
     && reservation.billing_state === 'not_billed' && depositDue > 0
@@ -1316,7 +1356,8 @@ function ReservationModal({
     && form.check_in < todayStr() && form.check_in !== reservation.check_in
   const referralSet = Boolean(form.referral) && Number(form.discount_amount) > 0
     && (!editing || Number(form.discount_amount) !== Number(reservation.discount_amount ?? 0))
-  const reasonNeeded = editing && isStay ? 'Correcting a stay'
+  const reasonNeeded = rebooking ? 'Rebooking'
+    : editing && isStay ? 'Correcting a stay'
     : (isPast || movesIntoPast) ? 'Entering a stay before today'
       : referralSet ? 'Giving a referral discount' : null
   // Any room may be picked for nights that are already over; today's status
@@ -1467,7 +1508,7 @@ function ReservationModal({
   }
 
   // A stay that's already over is saved checked out, which takes no deposit.
-  const offersDeposit = !editing && !isWalkIn && canDeposit && !pastEnded
+  const offersDeposit = !editing && !rebooking && !isWalkIn && canDeposit && !pastEnded
 
   // Only a booking still to come is held: not a walk-in or a stay already begun.
   const offersHold = editing ? reservation.status === 'booked' : !isWalkIn && !isPast
@@ -1506,8 +1547,52 @@ function ReservationModal({
     return payload
   }
 
+  // The values on screen, to start a Rebook from.
+  const rebookValues = () => ({
+    form: {
+      ...form,
+      hold_until: form.hold_until && new Date(form.hold_until) > new Date() ? form.hold_until : '',
+    },
+    beneficiaries,
+    totalGuests,
+    extraQty,
+    picked: pickedExtras.map((x) => ({ id: x.id, name: x.name })),
+  })
+
+  // The other side of a Rebook.
+  const [opening, setOpening] = useState(null)
+  const [openError, setOpenError] = useState(null)
+  async function openLinked(id, filter) {
+    setOpening(id)
+    setOpenError(null)
+    try {
+      const found = await findReservationById(id, propertyId, filter)
+      if (found) onOpen(found)
+      else setOpenError(`Reservation #${id} is not in the list.`)
+    } catch (ex) {
+      setOpenError(describeError(ex, `Could not open reservation #${id}.`))
+    } finally {
+      setOpening(null)
+    }
+  }
+
   const { run, busy, err } = useSubmit(async () => {
     const force = forceNewGuest.current
+    if (rebooking) {
+      const payload = buildPayload()
+      // The guest is kept and deposits move: the request carries neither.
+      for (const field of ['guest_id', 'guest_name', 'guest_type', 'nationality', 'contact_number', 'email', 'address']) {
+        delete payload[field]
+      }
+      let result = null
+      try {
+        result = await rebookReservation(rebookOf.id, payload, propertyId)
+      } catch (ex) {
+        if (!ALREADY_REBOOKED.test(ex?.response?.data?.message ?? '')) throw ex
+      }
+      onSaved()
+      return { rebook: true, result }
+    }
     if (editing) {
       const saved = await updateReservation(reservation.id, buildPayload())
       onSaved()
@@ -1529,7 +1614,13 @@ function ReservationModal({
     const saved = await createReservation(payload, propertyId)
     onSaved()
     return { saved, added: true }
-  }, { notice: (r) => r && DESK_NOTICES.reservationSaved(r.saved, r.added, reservation) })
+  }, {
+    notice: (r) => r && (r.rebook
+      ? DESK_NOTICES.rebooked(r.result, rebookOf)
+      : DESK_NOTICES.reservationSaved(r.saved, r.added, reservation)),
+  })
+  // The edit the server turned down because only a Rebook can make it.
+  const needsRebook = editing && /use Rebook/i.test(err?.message ?? String(err ?? ''))
 
   function book(force) {
     forceNewGuest.current = force
@@ -1542,13 +1633,13 @@ function ReservationModal({
       <Form onSubmit={(e) => { e.preventDefault(); if (!readOnly) book(false) }}>
         <Modal.Header closeButton>
           <Modal.Title>
-            {readOnly ? 'Reservation details' : editing ? 'Edit reservation' : 'New reservation'}
+            {readOnly ? 'Reservation details' : editing ? 'Edit reservation' : rebooking ? 'Rebook' : 'New reservation'}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className="p-0">
          {readOnly && (
           <div className="border-b border-line bg-subtle px-4 py-3 text-sm">
-            <span className="font-medium">{statusLabel(reservation.status)}</span>
+            <span className="font-medium">{reservationStatus(reservation)}</span>
             {' · '}{BILLING_STATE[reservation.billing_state]?.label ?? 'Not billed'}
             <span className="text-muted"> — view only. {readOnlyReason}</span>
             {reservation.room_charge_invoice && (
@@ -1582,7 +1673,7 @@ function ReservationModal({
             >
               {BOOKING_TYPES.map((t) => {
                 const selected = bookingType === t.id
-                const blocked = editing || (t.id === ONLINE && !hasChannels)
+                const blocked = editing || (rebooking && t.id === WALK_IN) || (t.id === ONLINE && !hasChannels)
                 return (
                   <button
                     key={t.id}
@@ -1626,11 +1717,29 @@ function ReservationModal({
               area, so the footer's Book/Save stays in view. */}
           <div className="min-w-0 flex-1 p-4">
           {err && <Alert variant="danger">{err}</Alert>}
-          {editing && (
+          {needsRebook && (mayRebook ? (
+            <div className="mb-4">
+              <Button size="sm" variant="primary" onClick={() => onRebook(reservation, rebookValues())}>
+                Rebook with these values
+              </Button>
+            </div>
+          ) : reservation.status !== 'booked' && (
+            <p className="mb-4 text-sm text-muted">Rebook is only for a booking that has not checked in.</p>
+          ))}
+          {rebooking && (
+            <Alert variant="info">
+              Room {rebookOf.room?.room_number ?? '—'}, {rebookOf.check_in} → {rebookOf.check_out}, is closed and
+              this new booking is made at today’s prices. The guest is kept and the deposit moves to it: nothing is
+              refunded or retained.
+            </Alert>
+          )}
+          {(editing || rebooking) && (
             <div className="mb-4 flex items-center gap-2">
               <span className="text-sm text-muted">Guest:</span>
-              <span className="font-semibold">{reservation.guest?.full_name ?? '—'}</span>
-              {reservation.guest && <Badge bg="light" className="font-normal">{reservation.guest.guest_type}</Badge>}
+              <span className="font-semibold">{(reservation ?? rebookOf).guest?.full_name ?? '—'}</span>
+              {(reservation ?? rebookOf).guest && (
+                <Badge bg="light" className="font-normal">{(reservation ?? rebookOf).guest.guest_type}</Badge>
+              )}
             </div>
           )}
           <section id="stay" data-section>
@@ -1640,7 +1749,7 @@ function ReservationModal({
               <Form.Label>Room</Form.Label>
               <Form.Select value={form.room_id} onChange={set('room_id')} required>
                 {rooms.map((r) => (
-                  <option key={r.id} value={r.id} disabled={!stayEnded && !sellable(r) && r.id !== reservation?.room_id}>
+                  <option key={r.id} value={r.id} disabled={!stayEnded && !sellable(r) && r.id !== (reservation ?? rebookOf)?.room_id}>
                     {r.room_number} — {r.room_type ?? 'Room'}
                     {r.status === 'occupied' ? ` (${roomStatusLabel('occupied')})`
                       : !inService(r) ? ` (${roomServiceLabel(r.service_status)})` : ''}
@@ -1651,7 +1760,7 @@ function ReservationModal({
             <Form.Group className="mb-4 md:col-span-3">
               <Form.Label>Check-in</Form.Label>
               <Form.Control type="date" value={form.check_in} onChange={set('check_in')}
-                min={canBackdate ? undefined : todayStr()}
+                min={canBackdate && !rebooking ? undefined : todayStr()}
                 // An admin may backdate a walk-in, but not move one ahead —
                 // nor move a stay that's begun to after today.
                 max={(isWalkIn && canBackdate && !editing) || isStay ? todayStr() : undefined}
@@ -1728,7 +1837,7 @@ function ReservationModal({
           )}
           </section>
 
-          {!editing && (
+          {!editing && !rebooking && (
           <section id="guest" data-section className="mt-6 border-t border-line pt-5">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-[0.04em] text-muted">Guest</h3>
@@ -1968,6 +2077,11 @@ function ReservationModal({
                 </>
               )}
             </Form.Group>
+            {droppedExtras.length > 0 && (
+              <Alert variant="warning">
+                No longer offered, so not on the new booking: {droppedExtras.map((x) => x.name).join(', ')}.
+              </Alert>
+            )}
             {extraOptions.length > 0 && (
               <Form.Group className="mb-4">
                 <Form.Label>Extra charges</Form.Label>
@@ -2018,6 +2132,18 @@ function ReservationModal({
             </section>
           )}
 
+          {rebooking && (
+            <section id="move" data-section className="mt-6 border-t border-line pt-5">
+              <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.04em] text-muted">Deposit</h3>
+              <DepositSummary rows={[['New total (estimate)', estTotal], ['Deposit moving', moving]]} />
+              {estSubtotal > 0 && estTotal < moving && (
+                <Alert variant="warning" className="mt-3 mb-0">
+                  The new stay costs less than the deposit. A Manager refunds the deposit first.
+                </Alert>
+              )}
+            </section>
+          )}
+
           {/* One reason covers the whole save, so it ends the form, right
               above Book/Save, rather than sitting beside whichever field
               asked for it. */}
@@ -2045,6 +2171,32 @@ function ReservationModal({
          </fieldset>
           {editing && (
             <div className="px-4 pb-4">
+              {rebooked && (
+                <div className="mt-4 space-y-2 border-t border-line pt-4 text-sm">
+                  {[
+                    [reservation.rebooked_from_id, 'Replaces reservation', { status: 'cancelled' }],
+                    [reservation.rebooked_to_id, 'Rebooked as reservation', {}],
+                  ].map(([id, label, filter]) => id && (
+                    <div key={label} className="flex flex-wrap items-center gap-2">
+                      <span>{label} #{id}</span>
+                      <Button size="sm" variant="outline-secondary" busy={opening === id} busyText="Opening…"
+                        disabled={opening !== null || busy} onClick={() => openLinked(id, filter)}>
+                        Open #{id}
+                      </Button>
+                    </div>
+                  ))}
+                  {openError && <Alert variant="danger" className="mb-0">{openError}</Alert>}
+                </div>
+              )}
+              {received > 0 && reservation.expected_deposit !== undefined && (
+                <div className="mt-4 border-t border-line pt-4">
+                  <DepositSummary rows={[
+                    ['Total (saved)', Number(reservation.quote?.total ?? 0)],
+                    ['Expected deposit', Number(reservation.expected_deposit)],
+                    ['Deposit received', received],
+                  ]} />
+                </div>
+              )}
               {(reservation.source !== WALK_IN || deposits.length > 0) && (
                 <DepositList deposits={deposits}
                   onRecord={mayRecordDeposit ? () => setDepositDialog({ type: 'record' }) : undefined}
@@ -2061,7 +2213,13 @@ function ReservationModal({
             <Button variant="secondary" onClick={onClose}>Close</Button>
           ) : (
             <>
-              {editing && canDelete && (
+              {mayRebook && (
+                <Button variant="outline-secondary" className={canDelete && !rebooked ? '' : 'mr-auto'}
+                  disabled={busy || deleting} onClick={() => onRebook(reservation, rebookValues())}>
+                  Rebook…
+                </Button>
+              )}
+              {editing && canDelete && !rebooked && (
                 <Button variant="outline-danger" className="mr-auto" disabled={busy || deleting}
                   onClick={() => setConfirmDelete(true)}>
                   Delete
@@ -2069,7 +2227,7 @@ function ReservationModal({
               )}
               <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
               <Button type="submit" busy={busy} busyText="Saving…" disabled={deleting}>
-                {editing ? 'Save changes' : 'Book'}
+                {editing ? 'Save changes' : rebooking ? 'Rebook' : 'Book'}
               </Button>
             </>
           )}

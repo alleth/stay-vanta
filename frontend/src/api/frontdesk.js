@@ -132,6 +132,22 @@ export async function findReservation(reservation, propertyId) {
   return null
 }
 
+// Rebook: closes a booking that holds a deposit and makes a new one in one
+// step; the guest is kept and the deposits move. → {reservation, previous}
+export const rebookReservation = (id, data, propertyId) =>
+  client.post(`/reservations/${id}/rebook`, withProp(data, propertyId)).then((r) => r.data)
+
+// The other side of a Rebook, by id, or null. No single-reservation read and no
+// date to narrow by, so the list is paged through.
+export async function findReservationById(id, propertyId, filter = {}) {
+  for (let page = 1; ; page += 1) {
+    const result = await pageReservations(propertyId, { ...filter, page, limit: 100 })
+    const found = result.reservations.find((r) => r.id === id)
+    if (found) return found
+    if (result.reservations.length === 0 || page * result.limit >= result.total) return null
+  }
+}
+
 // Deposits: money taken for a reservation. Recording returns the reservation
 // with its deposits; a Manager's refund returns the deposit.
 export const recordDeposit = (id, data) =>

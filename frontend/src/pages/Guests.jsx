@@ -349,7 +349,8 @@ function HistoryModal({ id, onClose }) {
                   Room {r.room?.room_number ?? '—'}
                   <span className="ml-2 text-xs text-muted">{r.check_in} → {r.check_out}</span>
                 </span>
-                <Badge bg="secondary">{r.status === 'no_show' ? 'No-show' : r.status.replace('_', ' ')}</Badge>
+                <Badge bg="secondary">{r.status === 'no_show' ? 'No-show'
+                  : r.rebooked_to_id ? 'rebooked' : r.status.replace('_', ' ')}</Badge>
               </ListGroup.Item>
             ))}
           </ListGroup>
