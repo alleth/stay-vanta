@@ -714,6 +714,7 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
             {/* ---- Menu (searchable) ---- */}
             <div className="md:col-span-7">
               <Form.Control size="sm" className="mb-2" value={search} placeholder="Search the menu…"
+                onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
                 onChange={(e) => setSearch(e.target.value)} />
               <div className="h-[380px] overflow-y-auto rounded-lg border border-line">
                 {filteredMenu.length === 0 && (

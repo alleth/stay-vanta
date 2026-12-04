@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Badge, Button, Form, Modal } from './ui'
 import DepositFields from './DepositFields'
+import { ExportWarning } from './DepositDate'
 import ReasonModal from './ReasonModal'
 import RefundMethodSelect from './RefundMethodSelect'
 import { useSubmit } from '../hooks/useSubmit'
-import { recordDeposit, refundDeposit } from '../api/frontdesk'
+import { checkDepositDate, recordDeposit, refundDeposit, voidDeposit } from '../api/frontdesk'
 import { formatMoney } from '../utils/format'
 import { newRefundKey, refundMethodLabel } from '../utils/refunds'
-import { DEPOSIT_STATE, depositAmount, depositBody, emptyDeposit, isWallet } from '../utils/deposits'
+import { DEPOSIT_STATE, depositAmount, depositBody, emptyDeposit, fmtDay, isWallet } from '../utils/deposits'
 import { NOTICES } from '../utils/notices'
 import { notify } from '../utils/notify'
 
@@ -19,7 +20,7 @@ const refundableHere = (d) => (d.state === 'held' || d.state === 'retained') && 
 
 // The deposits on one reservation, inside its dialog. The dialogs it opens are
 // owned by the host (a form can't nest in the reservation form).
-export function DepositList({ deposits, onRecord, onRefund }) {
+export function DepositList({ deposits, onRecord, onRefund, onVoid }) {
   return (
     <section className="mt-6 border-t border-line pt-4">
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -38,13 +39,21 @@ export function DepositList({ deposits, onRecord, onRefund }) {
               </Badge>
             </div>
             <div className="text-xs text-muted">
-              Received {fmtWhen(d.received_at)}
+              {d.backdated
+                ? <>Received {fmtDay(d.received_on)} · recorded {fmtWhen(d.recorded_at)}</>
+                : <>Received {fmtWhen(d.received_at)}</>}
               {d.transaction_reference && <> · Ref. {d.transaction_reference}</>}
             </div>
+            {d.backdated && d.received_reason && <div className="text-xs text-muted">“{d.received_reason}”</div>}
           </div>
-          {onRefund && refundableHere(d) && (
-            <Button size="sm" variant="outline-danger" onClick={() => onRefund(d)}>Refund deposit</Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {onVoid && d.voidable && (
+              <Button size="sm" variant="outline-secondary" onClick={() => onVoid(d)}>Void</Button>
+            )}
+            {onRefund && refundableHere(d) && (
+              <Button size="sm" variant="outline-danger" onClick={() => onRefund(d)}>Refund deposit</Button>
+            )}
+          </div>
         </div>
       ))}
     </section>
@@ -71,7 +80,7 @@ export function RecordDepositModal({ reservation, due, onHide, onRecorded }) {
           {err && <Alert variant="danger">{err}</Alert>}
           <p className="mb-3 text-sm text-muted">
             {reservation.guest?.full_name ?? 'This booking'} · Room {reservation.room?.room_number ?? '—'}
-            {' · '}up to {formatMoney(due)}. It counts as collected today.
+            {' · '}up to {formatMoney(due)}. It counts as collected on the day it was received.
           </p>
           <DepositFields value={value} onChange={setValue} total={due} />
         </Modal.Body>
@@ -81,6 +90,35 @@ export function RecordDepositModal({ reservation, due, onHide, onRecorded }) {
         </Modal.Footer>
       </Form>
     </Modal>
+  )
+}
+
+// A wrong entry, cancelled: no money moves, and it then counts on no day.
+export function VoidDepositModal({ deposit, reservation, onHide, onVoided }) {
+  const [exported, setExported] = useState([])
+  useEffect(() => {
+    let active = true
+    // Only a warning: if it can't be checked, the void is still allowed.
+    checkDepositDate(deposit.received_on)
+      .then((r) => { if (active) setExported(r?.exports ?? []) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [deposit.received_on])
+
+  return (
+    <ReasonModal show
+      title="Void deposit"
+      description={`${formatMoney(deposit.amount)} received ${fmtDay(deposit.received_on)} was entered wrongly. `
+        + 'It stops counting as collected on that day. No money goes back; record it again if it was received.'}
+      confirmLabel="Void deposit"
+      onHide={onHide}
+      onConfirm={async (reason) => {
+        const saved = await voidDeposit(deposit.id, reason)
+        onVoided(saved)
+        notify(NOTICES.depositVoided(deposit.amount, reservation))
+      }}>
+      <ExportWarning date={deposit.received_on} exports={exported} effect="That file still counts this deposit." />
+    </ReasonModal>
   )
 }
 

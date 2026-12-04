@@ -113,6 +113,14 @@ export const recordDeposit = (id, data) =>
 export const refundDeposit = (id, data) =>
   client.post(`/deposits/${id}/refund`, data).then((r) => r.data.deposit)
 
+export const voidDeposit = (id, reason) =>
+  client.post(`/deposits/${id}/void`, { reason }).then((r) => r.data.deposit)
+
+// May a deposit be dated `date`, why not, and which collections exports
+// already cover that day → {date, backdated, allowed, refusal, exports}.
+export const checkDepositDate = (date) =>
+  client.get('/deposit-date-check', { params: { date } }).then((r) => r.data.deposit_date)
+
 // Reverse room charge (Manager, reason required): reverses the stay's room
 // charge lines and downpayment credit on the open invoice (Billed → Not
 // billed). Refused once the invoice is settled.

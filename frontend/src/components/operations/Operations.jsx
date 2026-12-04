@@ -726,6 +726,7 @@ const DEPOSIT_TEXT = {
   refunded: 'Deposit refunded',
   refunded_on_cancel: 'Deposit refunded (booking cancelled)',
   retained: 'Deposit retained',
+  voided: 'Deposit voided',
 }
 
 function activityText(e) {
