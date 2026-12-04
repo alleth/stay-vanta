@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace App\Controller\Api;
 
 use App\Auth\Permissions;
+use App\Model\DuplicateRequestException;
 use Cake\Http\Exception\BadRequestException;
+use Cake\Http\Exception\ConflictException;
 use RuntimeException;
 
 /**
@@ -68,6 +70,7 @@ class StockMovementsController extends AppController
         $items = $this->fetchTable('InventoryItems');
         $item = $this->scopeToProperty($items->find()->where(['InventoryItems.id' => $itemId]))->firstOrFail();
 
+        $requestKey = $this->requestKey();
         try {
             $movement = $this->fetchTable('StockMovements')->record(
                 $this->eventContext(),
@@ -77,9 +80,12 @@ class StockMovementsController extends AppController
                 [
                     'reason' => $this->request->getData('reason'),
                     'note' => $this->request->getData('note'),
+                    'request_key' => $requestKey,
                 ],
                 (bool)$this->request->getData('affects_total'),
             );
+        } catch (DuplicateRequestException $e) {
+            throw new ConflictException($e->getMessage());
         } catch (RuntimeException $e) {
             throw new BadRequestException($e->getMessage());
         }
