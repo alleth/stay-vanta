@@ -345,4 +345,42 @@ class HoldNoShowApiTest extends TestCase
         $this->assertSame('Never arrived', $marked->reason);
         $this->assertEquals(0, (new Collections($this->propertyId))->outstanding()['total']);
     }
+
+    public function testANoShowIsNotAStayInReportsAndExportsAndTheFeedSaysSo(): void
+    {
+        $today = $this->day(0);
+        $id = $this->standing(0);
+        $count = function () use ($today): int {
+            $this->callAs($this->adminToken, 'GET', '/api/finance/seasonality?year=' . substr($today, 0, 4));
+            $this->assertResponseOk($this->body());
+
+            return $this->responseJson()['report']['months'][(int)substr($today, 5, 2) - 1]['count'];
+        };
+        $this->assertSame(1, $count());
+
+        $this->noShow($id);
+        $this->assertResponseOk($this->body());
+        $this->assertSame(0, $count());
+
+        $this->callAs($this->adminToken, 'GET', '/api/operations/activity');
+        $this->assertResponseOk($this->body());
+        $lines = array_filter(
+            $this->responseJson()['activity'],
+            fn(array $line): bool => ($line['event'] ?? null) === 'marked_no_show',
+        );
+        $this->assertSame([$id], array_values(array_column($lines, 'reservation_id')));
+
+        $range = "from=$today&to=$today";
+        $this->callAs($this->adminToken, 'GET', "/api/guests/export?$range");
+        $this->assertResponseOk($this->body());
+        $guest = array_values(array_filter(
+            array_map(fn(string $line): array => str_getcsv($line, ',', '"', ''), explode("
+", trim($this->body()))),
+            fn(array $row): bool => $row[0] === 'Hana Reyes',
+        ))[0];
+        $this->assertSame(['0', '', ''], array_map('trim', array_slice($guest, 6, 3)), 'not a stay');
+        $this->callAs($this->adminToken, 'GET', "/api/reservations/export?$range");
+        $this->assertResponseOk($this->body());
+        $this->assertStringContainsString(',no_show,', $this->body());
+    }
 }
