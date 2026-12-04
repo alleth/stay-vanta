@@ -1860,6 +1860,20 @@ class ReservationsController extends AppController
         $reservations = $this->fetchTable('Reservations');
         $invoices = $this->fetchTable('Invoices');
         $post = function () use ($reservations, $invoices, $reservation): void {
+            // Lock, then check: nothing is read before this lock, so a second
+            // request (or a check-out) that waited here sees the first one's charge.
+            $locked = $reservations->lockReservation((int)$reservation->id);
+            if ($locked === null) {
+                throw new NotFoundException('Reservation not found.');
+            }
+            if ($locked->status === 'cancelled') {
+                throw new BadRequestException("A cancelled reservation can't be billed.");
+            }
+            if (!$locked->guest_id) {
+                throw new BadRequestException('Add a guest first to post the room charge.');
+            }
+            $reservation = $locked;
+
             // (A refusal to apply a held deposit rolls the whole posting back.)
             // Still set for any older screen that reads it; billing no longer does.
             $reservation->set('payment_status', 'paid');
