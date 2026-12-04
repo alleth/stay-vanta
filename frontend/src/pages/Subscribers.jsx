@@ -94,12 +94,11 @@ export default function Subscribers() {
       email: form.admin_email,
       password: form.admin_password,
     })
-    const { name } = form
     setForm(BLANK)
     setShowForm(false)
     await load()
-    return name
-  }, { notice: ADMIN_NOTICES.subscriberCreated })
+    return property
+  }, { notice: (property) => ADMIN_NOTICES.subscriberCreated(property.name) })
 
   if (error) return <Alert variant="danger">{error}</Alert>
   if (!rows) return <SkeletonTable rows={5} />

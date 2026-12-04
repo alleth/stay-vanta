@@ -268,18 +268,20 @@ function ImpactModal({ role, form, preview, onHide, onReload, onSaved }) {
 
   const { run: save, busy, err } = useSubmit(async () => {
     try {
-      await onSaved(await saveCatalogRole(role.id, {
+      const saved = await saveCatalogRole(role.id, {
         version: role.version,
         reason,
         ...(renamed ? { name: form.name } : {}),
         ...(described ? { description: form.description } : {}),
         permissions: [...form.selected],
-      }))
+      })
+      await onSaved(saved)
+      return saved
     } catch (ex) {
       if (ex.response?.status === 409) setStale(true)
       throw ex
     }
-  }, { notice: () => ADMIN_NOTICES.roleSaved(form.name) })
+  }, { notice: (saved) => ADMIN_NOTICES.roleSaved(saved?.name) })
 
   return (
     <Modal show onHide={onHide} centered locked={busy}>
