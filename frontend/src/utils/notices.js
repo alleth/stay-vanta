@@ -16,6 +16,9 @@ const stay = (row) => [
 
 const ORDER_STATE = { paid: 'Paid', charge_to_room: 'Charged to room', unpaid: 'Unpaid' }
 
+const done = (what, name) => ({ kind: 'success', text: [what, name].filter(Boolean).join(': ') })
+const money = (amount) => (amount != null ? formatMoney(amount) : null)
+
 export const NOTICES = {
   // A reservation's deposit: `amount` is what the server accepted.
   depositRecorded: (amount, row) => ({
@@ -59,6 +62,27 @@ export const NOTICES = {
         ? ` · ${Number(saved.item.quantity)} ${saved.item.unit ?? ''} ${row.tracking_type === 'reusable' ? 'available' : 'on hand'}`.replace('  ', ' ')
         : ''),
   }),
+
+  // Settings: `saved` is the row the API returned, `added` whether it is new.
+  roomSaved: (saved, added) => done(added ? 'Room added' : 'Room saved', saved?.room_number),
+  rateSaved: (saved, added) => done(added ? 'Rate added' : 'Rate saved', money(saved?.base_rate)),
+  promoRateSaved: (saved, added) => done(added ? 'Promo rate added' : 'Promo rate saved',
+    saved?.multiplier != null ? `×${Number(saved.multiplier)}` : null),
+  chargeSaved: (saved, added) => done(added ? 'Charge added' : 'Charge saved', saved?.name),
+  // A deletion answers no record: the row that was deleted names it.
+  deleted: (what, name) => done(`${what} deleted`, name),
+
+  // Inventory
+  categoryAdded: (saved) => done('Category added', saved?.name),
+  itemSaved: (saved, added) => done(added ? 'Item added' : 'Item saved', saved?.name),
+
+  // POS: the menu and a sale's later steps.
+  menuItemSaved: (saved, added) => done(added ? 'Menu item added' : 'Menu item saved', saved?.name),
+  orderServed: (order, row) => done('Order served', `#${order?.id ?? row.id}`),
+  orderCancelled: (order, row) => done('Order cancelled', `#${order?.id ?? row.id}`),
+  saleRefunded: (order, row) => done('Refund recorded', `order #${order?.id ?? row.id}`),
+
+  supportEnded: () => done('Support access ended'),
 
   // Front Desk → Add Booking ID: `saved` is the reservation the API returned.
   // `listStale`: the save went through but the list could not be refreshed.
