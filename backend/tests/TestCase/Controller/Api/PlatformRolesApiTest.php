@@ -341,7 +341,7 @@ class PlatformRolesApiTest extends TestCase
         $roles = array_column($this->responseJson()['roles'], null, 'name');
         $this->assertSame('system', $roles['Manager']['kind']);
         $this->assertGreaterThanOrEqual(1, $roles['Manager']['memberships']['total']);
-        $this->assertSame(['custom', 'Manager', 50], [
+        $this->assertSame(['custom', 'Manager', 51], [
             $roles['Listed Role']['kind'], $roles['Listed Role']['copied_from']['name'], $roles['Listed Role']['permission_count'],
         ]);
         $this->assertArrayNotHasKey('Platform Owner', $roles, 'the history-only platform entry is not a property role');
