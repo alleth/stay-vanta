@@ -105,6 +105,24 @@ export const addBookingReference = (id, bookingReference) =>
   client.post(`/reservations/${id}/booking-reference`, { booking_reference: bookingReference })
     .then((r) => r.data.reservation)
 
+// One reservation read again, or null. The API has no single-reservation read,
+// so it is found in the list: the bookings on its check-in day, else the
+// cancelled ones.
+export async function findReservation(reservation, propertyId) {
+  const filters = reservation.status === 'cancelled'
+    ? [{ status: 'cancelled' }]
+    : [{ on_date: String(reservation.check_in).slice(0, 10) }, { status: 'cancelled' }]
+  for (const filter of filters) {
+    for (let page = 1; ; page += 1) {
+      const result = await pageReservations(propertyId, { ...filter, page, limit: 100 })
+      const found = result.reservations.find((r) => r.id === reservation.id)
+      if (found) return found
+      if (result.reservations.length === 0 || page * result.limit >= result.total) break
+    }
+  }
+  return null
+}
+
 // Deposits: money taken for a reservation. Recording returns the reservation
 // with its deposits; a Manager's refund returns the deposit.
 export const recordDeposit = (id, data) =>
