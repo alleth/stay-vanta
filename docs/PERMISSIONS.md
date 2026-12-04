@@ -128,7 +128,7 @@ several properties.
 | Endpoint (action) | Permission | Notes |
 |---|---|---|
 | `GET /platform/dashboard` | `platform.dashboard.view` | |
-| `POST /properties`, `PATCH/PUT /properties/{id}` | `platform.property.manage` | |
+| `POST /properties`, `PATCH/PUT /properties/{id}` | `platform.property.manage` | `POST` with `manager` (the property's first Manager, same transaction) also needs `staff.account.manage` |
 | `GET /properties` | `settings.property.view` | Staff see their own property only; the Platform Owner sees all, with Managers (scope, not permission) |
 | `GET /operations/today` | `operations.today.view` | Staff and activity sections only with `operations.staff.view` |
 | `GET /operations/activity` | `operations.staff.view` | |

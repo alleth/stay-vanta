@@ -42,6 +42,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A merge once left the committed dump at 0 bytes and every test still
+      # passed, since tests migrate from scratch.
+      - name: Check the committed schema dump isn't empty
+        run: |
+          if [ ! -s config/Migrations/schema-dump-default.lock ]; then
+            echo "::error::config/Migrations/schema-dump-default.lock is empty or missing. Commit the schema-dump artifact of a green run."
+            exit 1
+          fi
+
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.2"

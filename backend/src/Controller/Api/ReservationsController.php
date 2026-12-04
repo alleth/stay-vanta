@@ -1247,7 +1247,9 @@ class ReservationsController extends AppController
                 }
                 $reservations->saveOrFail($reservation);
 
-                if ($reservation->room_id) {
+                // Cancelling a booking whose guest never arrived leaves the room
+                // as it is: someone else may be in it.
+                if ($reservation->room_id && ($transition !== 'cancel' || $fromStatus === 'checked_in')) {
                     $rooms = $this->fetchTable('Rooms');
                     $room = $rooms->get($reservation->room_id);
                     RoomsTable::setOccupied($room, $rule['room'] === 'occupied');
