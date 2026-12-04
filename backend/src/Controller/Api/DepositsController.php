@@ -6,10 +6,10 @@ namespace App\Controller\Api;
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
 use App\Model\Entity\Deposit;
+use App\Model\Finance\CollectionExports;
 use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
-use App\Model\Table\AccessEventsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ConflictException;
 use Cake\I18n\Date;
@@ -152,15 +152,23 @@ class DepositsController extends AppController
     }
 
     /**
-     * GET /api/deposit-date-check?date=YYYY-MM-DD (finance.deposit.record):
-     * whether the caller may enter a deposit for that day, why not, and, for
-     * someone who may backdate, the collections exports already made that
-     * cover it (G7): a downloaded file is never changed.
+     * GET /api/deposit-date-check?date=YYYY-MM-DD[&for=void]: whether the
+     * caller may enter a deposit for that day (finance.deposit.record) or void
+     * one received that day (for=void, finance.deposit.void), why not, and the
+     * collections exports already made that cover it (G7): a downloaded file is
+     * never changed. Any day, today included (a deposit taken today may be
+     * voided after today was exported): entering shows them to someone who may
+     * backdate, for=void to whoever may void.
      */
     public function dateCheck(): void
     {
         $this->request->allowMethod('get');
-        $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD, 'You can\'t take deposits.');
+        $void = $this->request->getQuery('for') === 'void';
+        if ($void) {
+            $this->authorize(Permissions::FINANCE_DEPOSIT_VOID, 'Only a Manager can void a deposit.');
+        } else {
+            $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD, 'You can\'t take deposits.');
+        }
         $propertyId = $this->requiredPropertyId();
         $value = (string)$this->request->getQuery('date');
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
@@ -172,7 +180,7 @@ class DepositsController extends AppController
         $backdated = $day < $today;
         $mayBackdate = $this->can(Permissions::FINANCE_DEPOSIT_BACKDATE);
         $refusal = DepositDateRules::of($propertyId)->refusal($day, $today);
-        if ($backdated && !$mayBackdate) {
+        if ($backdated && !$mayBackdate && !$void) {
             $refusal = 'Only a Manager can enter a deposit received on an earlier day.';
         }
 
@@ -181,42 +189,10 @@ class DepositsController extends AppController
             'backdated' => $backdated,
             'allowed' => $refusal === null,
             'refusal' => $refusal,
-            'exports' => $backdated && $mayBackdate ? $this->exportsCovering($propertyId, $value) : [],
+            'exports' => $void || $mayBackdate
+                ? CollectionExports::covering($propertyId, $value) : [],
         ]);
         $this->viewBuilder()->setOption('serialize', ['deposit_date']);
-    }
-
-    /**
-     * Collections exports of this property whose range covers `$day`, newest
-     * first.
-     *
-     * @return list<array{exported_at: mixed, exported_by: string|null, from: string, to: string}>
-     */
-    private function exportsCovering(int $propertyId, string $day): array
-    {
-        $events = $this->fetchTable('AccessEvents')->find()->where([
-            'property_id' => $propertyId,
-            'event_type' => AccessEventsTable::DATA_EXPORTED,
-            // A file made before the day began can't hold it.
-            'occurred_at >=' => BusinessTime::startOf($day),
-        ])->orderBy(['id' => 'DESC'])->all();
-        $covering = [];
-        foreach ($events as $e) {
-            $changes = (array)$e->changes;
-            if (($changes['dataset'] ?? null) === 'collections' && $changes['from'] <= $day && $changes['to'] >= $day) {
-                $covering[] = $e;
-            }
-        }
-        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $covering))));
-        $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
-            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
-
-        return array_map(fn($e) => [
-            'exported_at' => $e->occurred_at,
-            'exported_by' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
-            'from' => $e->changes['from'],
-            'to' => $e->changes['to'],
-        ], $covering);
     }
 
     /**

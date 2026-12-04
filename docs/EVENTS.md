@@ -506,6 +506,10 @@ feed. Cancelling a reservation releases an applied deposit from its open invoice
 | `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
 | `voided` | yes | | A Manager cancels a wrong entry still held, within the date rules; no money moves |
 
+A `received` event for an earlier day, and a `voided` event, carry `changes.exported_before`
+(`[{exported_at, exported_by, from, to}]`) when a collections export covering that day had already
+been made (G7); the key is absent otherwise.
+
 ## Retention (final review G5)
 
 Approved 2026-10-09 as P1–P6. `App\Privacy\RetentionRoutine` (`bin/cake retention [--dry-run]

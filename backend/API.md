@@ -503,10 +503,15 @@ Reading it:
   **Manager**; whole numbers 0–31 and 0–28; 0 = no earlier day / never the previous month) →
   the same object; recorded in `config_changes` (entity `deposit_date_rule`). 400 when out of range,
   unchanged, or without a reason.
-- `GET /api/deposit-date-check?date=YYYY-MM-DD` (`finance.deposit.record`) →
+- `GET /api/deposit-date-check?date=YYYY-MM-DD[&for=void]` (`finance.deposit.record`; with
+  `for=void`, `finance.deposit.void`) →
   `{deposit_date: {date, backdated, allowed, refusal, exports}}`: whether you may enter that day,
   why not, and, for someone who may backdate, the collections exports already made that cover it
-  (`{exported_at, exported_by, from, to}`): warn before saving.
+  (any day, today included)
+  (`{exported_at, exported_by, from, to}`): warn before saving. **Before a void**, ask with the
+  deposit's `received_on` and `for=void`: `exports` then needs only the void permission, and
+  `allowed`/`refusal` say whether the date rules still open that day. An earlier-day
+  entry or a void made after such an export notes it on its event.
 - `POST /api/deposits/{id}/void` `{reason}` (`finance.deposit.void`: **Manager**, elevated; not
   in read-only or support access) → `{deposit}` with `state: voided`. For a wrong entry: only a
   `held` deposit with nothing refunded, received on a day the date rules still allow today. It then
