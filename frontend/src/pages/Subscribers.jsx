@@ -4,7 +4,6 @@ import { Card, Table, Badge, Button, Alert, Form, Modal } from '../components/ui
 import {
   listSubscribers,
   createSubscriber,
-  createSubscriberManager,
   updateProperty,
   propertyChanges,
   startSupport,
@@ -83,16 +82,14 @@ export default function Subscribers() {
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
   const { run: submit, busy: saving, err: formError } = useSubmit(async () => {
-    const property = await createSubscriber({
+    // One request: if the Manager's account is refused nothing is created, and
+    // the form keeps what was typed.
+    const { property } = await createSubscriber({
       name: form.name,
       type: form.type,
       address: form.address,
       subscription_fee: form.subscription_fee || 0,
-    })
-    await createSubscriberManager(property.id, {
-      name: form.admin_name,
-      email: form.admin_email,
-      password: form.admin_password,
+      manager: { name: form.admin_name, email: form.admin_email, password: form.admin_password },
     })
     setForm(BLANK)
     setShowForm(false)
