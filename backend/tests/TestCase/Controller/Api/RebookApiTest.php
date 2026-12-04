@@ -154,6 +154,29 @@ class RebookApiTest extends TestCase
         $this->assertResponseOk('without a deposit nothing changed: ' . $this->body());
     }
 
+    public function testAStayDateIsOnlyTakenAsYearMonthDay(): void
+    {
+        $year = (int)substr($this->day(0), 0, 4) + 1;
+        $from = (int)round((strtotime("$year-01-03 UTC") - strtotime($this->day(0) . ' UTC')) / 86400);
+        $id = $this->booked(800, $from);
+        $before = $this->written();
+
+        $this->callAs($this->adminToken, 'PATCH', "/api/reservations/$id", ['check_out' => "$year-1-4"]);
+        $this->assertResponseCode(422, $this->body());
+        $this->callAs($this->deskToken, 'POST', '/api/reservations', $this->stay(2, [
+            'guest_id' => $this->guestId, 'check_in' => '2020-1-5', 'check_out' => '2020-1-7',
+        ]));
+        $this->assertResponseCode(422, $this->body());
+        $this->rebook($id, $this->stay(2, [
+            'check_in' => "$year-2-1", 'check_out' => "$year-2-3", 'reason' => 'New dates',
+        ]));
+        $this->assertResponseCode(422, $this->body());
+
+        $this->assertSame($before, $this->written());
+        $this->assertSame("$year-01-05", $this->row('Reservations', $id)->check_out->format('Y-m-d'));
+        $this->assertSame('booked', $this->row('Reservations', $id)->status);
+    }
+
     public function testRebookReplacesTheBookingAndMovesTheMoneyOnce(): void
     {
         $id = $this->booked();
