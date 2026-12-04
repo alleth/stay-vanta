@@ -5,7 +5,10 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Event\ReasonRequiredException;
+use App\Model\DuplicateRequestException;
 use Cake\Http\Exception\BadRequestException;
+use Cake\Http\Exception\ConflictException;
+use Throwable;
 
 /**
  * Inventory items. Quantities are read here but only ever changed through
@@ -148,6 +151,13 @@ class InventoryItemsController extends AppController
         $trackingType = $this->request->getData('tracking_type') === 'reusable' ? 'reusable' : 'consumable';
 
         $items = $this->fetchTable('InventoryItems');
+        // A repeat is answered before anything else is checked: what the first
+        // copy relied on may have changed since.
+        $requestKey = $this->requestKey();
+        $repeat = 'This item was already created.';
+        if ($requestKey !== null && $items->exists(['property_id' => $propertyId, 'request_key' => $requestKey])) {
+            throw new ConflictException($repeat);
+        }
 
         $parentId = $this->request->getData('parent_id') ? (int)$this->request->getData('parent_id') : null;
         if ($parentId !== null) {
@@ -174,11 +184,13 @@ class InventoryItemsController extends AppController
             $item->set('total_quantity', 0);
         }
 
+        $item->set('request_key', $requestKey);
+
         // The item and its opening stock are one change: an item must never
         // exist with stock its ledger doesn't show, so both commit or neither.
         $opening = (float)($this->request->getData('quantity') ?? 0);
         $context = $this->eventContext();
-        $saved = $items->getConnection()->transactional(
+        $create = fn(): bool => $items->getConnection()->transactional(
             function () use ($items, $item, $opening, $context, $trackingType): bool {
                 // Recorded as the item's creation (config_changes); the
                 // opening stock is a stock movement of the same request.
@@ -199,6 +211,15 @@ class InventoryItemsController extends AppController
                 return true;
             },
         );
+        try {
+            $saved = $create();
+        } catch (Throwable $e) {
+            // Two copies at the same instant: the unique key refuses the second.
+            if (DuplicateRequestException::isKeyClash($e)) {
+                throw new ConflictException($repeat);
+            }
+            throw $e;
+        }
         if (!$saved) {
             $this->response = $this->response->withStatus(422);
             $this->set('errors', $item->getErrors());

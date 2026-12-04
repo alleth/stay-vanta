@@ -293,6 +293,9 @@ Reading it:
     might not be on the same page), and `children` is empty.
   - Every item carries a computed `has_children` (correlated `EXISTS`, not `GROUP BY`).
 - `POST /api/inventory-items` (**owner/admin only**) · `GET /api/inventory-items/{id}`.
+  `POST` takes an optional **`request_key`** (≤ 64, one per item meant, reused on retry): taken
+  once per property; a repeat is **409** and adds no item and no opening stock. A refused create
+  keeps no key.
 - `PUT|PATCH /api/inventory-items/{id}` — **owner/admin only**; fixes category/`tracking_type`
   etc., never touches quantity. `parent_id` (sub-item) is one level deep, consumables only
   (`InventoryItemsController::assertValidParent()`).

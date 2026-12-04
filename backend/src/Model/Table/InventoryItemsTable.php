@@ -36,7 +36,7 @@ class InventoryItemsTable extends Table
                 'reorder_level' => ConfigChangesTable::IMPACT_OPERATIONAL,
                 'tracking_type' => ConfigChangesTable::IMPACT_OPERATIONAL,
             ],
-            'ignore' => ['quantity', 'total_quantity', 'last_receptionist_id'],
+            'ignore' => ['quantity', 'total_quantity', 'last_receptionist_id', 'request_key'],
         ]);
 
         $this->setTable('inventory_items');
