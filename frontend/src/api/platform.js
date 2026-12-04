@@ -8,12 +8,10 @@ export const platformDashboard = () =>
 export const listSubscribers = () =>
   client.get('/properties').then((r) => r.data.properties)
 
+// With `manager` {name, email, password} the property and its Manager account are
+// saved together: a refused account creates nothing. Answers {property, manager}.
 export const createSubscriber = (data) =>
-  client.post('/properties', data).then((r) => r.data.property)
-
-// Create the Manager for a subscriber (stored role value: admin).
-export const createSubscriberManager = (propertyId, data) =>
-  client.post('/users', { ...data, role: 'admin', property_id: propertyId }).then((r) => r.data.user)
+  client.post('/properties', data).then((r) => r.data)
 
 // Changes to property records (fee, subscription, name), newest first →
 // { changes, page, has_more }. Platform Owner only.

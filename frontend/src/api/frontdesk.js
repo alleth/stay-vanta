@@ -57,7 +57,7 @@ export const listReservations = (propertyId, params = {}) =>
 export const pageReservations = (propertyId, params = {}) =>
   client.get('/reservations', { params: withProp(params, propertyId) }).then((r) => r.data)
 
-// The summary cards → {booked, checked_out_today, cancelled_today, not_billed, open_invoices}.
+// The summary cards → {booked, checked_out_today, cancelled_today, no_shows_today, not_billed, open_invoices}.
 export const reservationStats = (propertyId) =>
   client.get('/reservations/stats', { params: withProp({}, propertyId) }).then((r) => r.data)
 
@@ -105,13 +105,22 @@ export const addBookingReference = (id, bookingReference) =>
   client.post(`/reservations/${id}/booking-reference`, { booking_reference: bookingReference })
     .then((r) => r.data.reservation)
 
+// No-show (from the check-in date, no undo): what marking would do now →
+// {allowed, refusal, reason_required, deposit_kept, downpayment_kept}.
+export const noShowPreview = (id) =>
+  client.get(`/reservations/${id}/no-show`).then((r) => r.data.no_show)
+
+export const markNoShow = (id, reason) =>
+  client.post(`/reservations/${id}/no-show`, reason ? { reason } : {}).then((r) => r.data.reservation)
+
 // One reservation read again, or null. The API has no single-reservation read,
 // so it is found in the list: the bookings on its check-in day, else the
-// cancelled ones.
+// cancelled ones and the no-shows (the day's list leaves both out).
 export async function findReservation(reservation, propertyId) {
-  const filters = reservation.status === 'cancelled'
-    ? [{ status: 'cancelled' }]
-    : [{ on_date: String(reservation.check_in).slice(0, 10) }, { status: 'cancelled' }]
+  const ended = [{ status: 'cancelled' }, { status: 'no_show' }]
+  const filters = ended.some((f) => f.status === reservation.status)
+    ? [{ status: reservation.status }]
+    : [{ on_date: String(reservation.check_in).slice(0, 10) }, ...ended]
   for (const filter of filters) {
     for (let page = 1; ; page += 1) {
       const result = await pageReservations(propertyId, { ...filter, page, limit: 100 })

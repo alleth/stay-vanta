@@ -170,7 +170,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -182,6 +182,7 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'low', group: 'today', n: a.low_stock, sev: 'warning', text: (n) => `${plural(n, 'item')} at or below reorder level`, ...inventory },
     { key: 'in', group: 'today', n: a.arrivals_pending - a.late_arrivals, sev: 'info', text: (n) => `${plural(n, 'arrival')} due today`, ...arrivals },
     { key: 'leaving', group: 'today', n: a.departures_pending - a.overdue_departures, sev: 'info', text: (n) => `${plural(n, 'check-out')} due today`, ...departures },
+    { key: 'holds', group: 'today', n: a.holds_expired, sev: 'warning', text: (n) => `${plural(n, 'hold')} past ${n === 1 ? 'its' : 'their'} time`, hint: 'Front Desk', onClick: onOpenHolds },
     // Plain text for anyone who can't open POS (a custom role, for example).
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
@@ -211,9 +212,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -674,6 +675,7 @@ const RESERVATION_TEXT = {
   cancelled: 'Cancelled reservation',
   cancelled_after_payment: 'Cancelled reservation (after payment)',
   deleted: 'Deleted reservation',
+  marked_no_show: 'Marked no-show',
 }
 
 function reservationText(e) {

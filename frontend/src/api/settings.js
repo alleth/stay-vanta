@@ -19,6 +19,14 @@ export const listRoles = () =>
 export const roleHistory = (page = 1) =>
   client.get('/roles/history', { params: { page } }).then((r) => r.data)
 
+// How late a booking may be held → {hold_latest_days_before, hold_latest_time,
+// defaults}. Changing them (Manager) needs a reason.
+export const reservationRules = (propertyId) =>
+  client.get('/reservation-rules', { params: withProp({}, propertyId) }).then((r) => r.data.reservation_rules)
+
+export const saveReservationRules = (data, propertyId) =>
+  client.patch('/reservation-rules', withProp(data, propertyId)).then((r) => r.data.reservation_rules)
+
 // The property's limits on dating a deposit earlier → {max_days_back,
 // previous_month_until_day, defaults, today, earliest_date}. Changing them
 // (Manager) needs a reason.
