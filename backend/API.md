@@ -459,7 +459,8 @@ Reading it:
   Frees the room if it was the one checking the guest in.
 - `POST /api/reservations/{id}/{check-in|check-out|cancel}` — stamp
   `checked_in_at`/`checked_out_at`/`cancelled_at`; set the room's occupancy (`status` occupied |
-  available; its service is `service_status`).
+  available; its service is `service_status`). Cancelling a `booked` reservation leaves the
+  room's occupancy as it is.
   - check-in accepts `early_check_in:true` → posts the configured fee to the guest's invoice.
   - check-out posts the room charge (+ downpayment credit) if it hasn't been posted already, and
     applies any held deposit.
