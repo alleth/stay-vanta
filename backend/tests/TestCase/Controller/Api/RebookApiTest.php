@@ -324,7 +324,7 @@ class RebookApiTest extends TestCase
             ['SELECT id FROM reservations WHERE id = ? FOR UPDATE', [$id]],
             ["UPDATE reservations SET status = 'cancelled' WHERE id = ?", [$id]],
         ], function () use ($id): void {
-            $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/cancel", ['reason' => 'Second tab']);
+            $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/cancel", ['reason' => 'Second tab', 'refund_method' => 'cash']);
         });
 
         $this->assertResponseCode(400, $this->body());
