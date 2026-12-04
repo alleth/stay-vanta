@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, Badge, Button, Form, ListGroup, Modal, Spinner } from '../ui'
+import { Alert, Badge, Button, Form, ListGroup, Modal } from '../ui'
 import { Skeleton } from '../Skeleton'
 import ReasonModal from '../ReasonModal'
 import RoleHistory from '../settings/RoleHistory'
@@ -10,6 +10,9 @@ import {
   reviewCatalogRole, saveCatalogRole,
 } from '../../api/platform'
 import { describeError } from '../../utils/apiError'
+import { useSubmit } from '../../hooks/useSubmit'
+import { notify } from '../../utils/notify'
+import { ADMIN_NOTICES } from '../../utils/adminNotices'
 import { membershipsText, moduleLabel, permissionAction, permissionLabel } from '../../utils/permissionLabels'
 
 const MARKS = {
@@ -67,7 +70,7 @@ export function PermissionPicker({ permissions, selected, onChange }) {
  * of the change; the save carries the version that preview saw (E3b-D2).
  * Built-in roles are read-only (PH-D1).
  */
-export default function RoleEditor({ roleId, onChanged }) {
+export default function RoleEditor({ roleId, onChanged, onDialogChange }) {
   const { can } = useAuth()
   const canManage = can(P.PLATFORM_ROLE_MANAGE)
   const [role, setRole] = useState(null)
@@ -98,6 +101,9 @@ export default function RoleEditor({ roleId, onChanged }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load()
   }, [load])
+
+  const dialogOpen = Boolean(preview || deciding || archiving)
+  useEffect(() => { onDialogChange?.(dialogOpen) }, [dialogOpen, onDialogChange])
 
   const history = useCallback((page) => platformRoleHistory(page, roleId), [roleId])
 
@@ -229,6 +235,7 @@ export default function RoleEditor({ roleId, onChanged }) {
         onHide={() => setDeciding(null)}
         onConfirm={async (reason) => {
           await changed(await reviewCatalogRole(role.id, deciding.permission, deciding.decision, reason))
+          notify(ADMIN_NOTICES.permissionDecided(deciding.decision === 'add', role.name))
           setDeciding(null)
         }} />
       <ReasonModal show={archiving}
@@ -240,6 +247,7 @@ export default function RoleEditor({ roleId, onChanged }) {
         onHide={() => setArchiving(false)}
         onConfirm={async (reason) => {
           await changed(role.archived_at ? await restoreCatalogRole(role.id, reason) : await archiveCatalogRole(role.id, reason))
+          notify(ADMIN_NOTICES.roleArchived(role.name, !role.archived_at))
           setArchiving(false)
         }} />
     </div>
@@ -254,17 +262,13 @@ export default function RoleEditor({ roleId, onChanged }) {
  */
 function ImpactModal({ role, form, preview, onHide, onReload, onSaved }) {
   const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState(null)
   const [stale, setStale] = useState(preview.stale)
   const renamed = form.name !== role.name
   const described = form.description !== (role.description ?? '')
 
-  async function save() {
-    setBusy(true)
-    setErr(null)
+  const { run: save, busy, err } = useSubmit(async () => {
     try {
-      onSaved(await saveCatalogRole(role.id, {
+      await onSaved(await saveCatalogRole(role.id, {
         version: role.version,
         reason,
         ...(renamed ? { name: form.name } : {}),
@@ -273,13 +277,12 @@ function ImpactModal({ role, form, preview, onHide, onReload, onSaved }) {
       }))
     } catch (ex) {
       if (ex.response?.status === 409) setStale(true)
-      setErr(describeError(ex, 'Could not save this change.'))
-      setBusy(false)
+      throw ex
     }
-  }
+  }, { notice: () => ADMIN_NOTICES.roleSaved(form.name) })
 
   return (
-    <Modal show onHide={onHide} centered>
+    <Modal show onHide={onHide} centered locked={busy}>
       <Modal.Header closeButton><Modal.Title>Save changes to {role.name}</Modal.Title></Modal.Header>
       <Modal.Body>
         {stale ? (
@@ -306,10 +309,10 @@ function ImpactModal({ role, form, preview, onHide, onReload, onSaved }) {
         </Form.Group>
       </Modal.Body>
       <Modal.Footer>
-        <Button variant="secondary" onClick={onHide}>Cancel</Button>
+        <Button variant="secondary" onClick={onHide} disabled={busy}>Cancel</Button>
         {stale
           ? <Button onClick={onReload}>Reload</Button>
-          : <Button onClick={save} disabled={busy || reason.trim() === ''}>{busy ? <Spinner size="sm" /> : 'Save change'}</Button>}
+          : <Button onClick={() => save()} busy={busy} busyText="Saving…" disabled={reason.trim() === ''}>Save change</Button>}
       </Modal.Footer>
     </Modal>
   )

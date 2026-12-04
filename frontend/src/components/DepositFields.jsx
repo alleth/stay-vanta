@@ -1,10 +1,14 @@
 import { Form } from './ui'
+import DepositDate from './DepositDate'
+import { useAuth } from '../context/AuthContext'
+import { P } from '../auth/permissions'
 import { formatMoney } from '../utils/format'
 import { REFUND_METHODS } from '../utils/refunds'
 import { depositAmount } from '../utils/deposits'
 
 // Money taken ahead of a stay, entered the same way at booking and afterwards.
 export default function DepositFields({ value, onChange, total, suggestedPercent = 0 }) {
+  const { can } = useAuth()
   const amount = depositAmount(value, total, suggestedPercent)
   const eWallet = value.method !== 'cash'
   const set = (key) => (e) => onChange({ ...value, [key]: e.target.value })
@@ -36,6 +40,7 @@ export default function DepositFields({ value, onChange, total, suggestedPercent
             placeholder="From the e-wallet receipt" />
         </Form.Group>
       )}
+      {amount > 0 && can(P.FINANCE_DEPOSIT_BACKDATE) && <DepositDate value={value} onChange={onChange} />}
     </div>
   )
 }

@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Event\ReasonRequiredException;
 use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
+use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateDepositException;
 use App\Model\StatutoryDiscount;
@@ -28,6 +29,7 @@ use Cake\Http\Response;
 use Cake\I18n\Date;
 use Cake\I18n\DateTime;
 use Cake\ORM\Query\SelectQuery;
+use DateTimeImmutable;
 use DateTimeInterface;
 use RuntimeException;
 
@@ -2650,15 +2652,15 @@ class ReservationsController extends AppController
      * The deposit a request asks to take, or null when it asks for none (a
      * booking with an empty or zero amount, as an Online Booking pre-fills).
      *
-     * @return array{amount: float, method: string, reference: string|null, key: string}|null
+     * @return array{amount: float, method: string, reference: string|null, key: string,
+     *   receivedOn: string|null, receivedReason: string|null}|null
+     * @throws \Cake\Http\Exception\ForbiddenException When an earlier day is entered without the permission.
      */
     private function parseDeposit(mixed $data, bool $required): ?array
     {
         $data = is_array($data) ? $data : [];
-        // TODO(phase3-backdating): G1-G10, awaiting Alleth. Until then a
-        // deposit is received when it is recorded.
         if (array_key_exists('received_at', $data)) {
-            throw new BadRequestException("A received date can't be entered: a deposit is dated when recorded.");
+            throw new BadRequestException('Send the day it was received as received_date (YYYY-MM-DD).');
         }
         $amount = $data['amount'] ?? null;
         if (!$required && ($amount === null || $amount === '' || (is_numeric($amount) && (float)$amount == 0.0))) {
@@ -2674,19 +2676,52 @@ class ReservationsController extends AppController
         $method = $data['method'] ?? '';
         $reference = $data['transaction_reference'] ?? null;
 
+        $receivedOn = $this->parseReceivedDate($data['received_date'] ?? null);
+        $receivedReason = $data['received_reason'] ?? null;
+
         return [
             'amount' => round((float)$amount, 2),
             'method' => is_string($method) ? $method : '',
             'reference' => is_string($reference) && trim($reference) !== '' ? trim($reference) : null,
             'key' => trim($key),
+            'receivedOn' => $receivedOn,
+            'receivedReason' => is_string($receivedReason) ? $receivedReason : null,
         ];
+    }
+
+    /**
+     * The earlier hotel day a deposit was received, or null for today. Only a
+     * holder of finance.deposit.backdate may enter one (G3); how far back is
+     * the property's date rules' to say (DepositsTable).
+     */
+    private function parseReceivedDate(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $date = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d', $value) : false;
+        if ($date === false || $date->format('Y-m-d') !== $value) {
+            throw new BadRequestException('received_date must be a date (YYYY-MM-DD).');
+        }
+        $today = BusinessTime::todayString();
+        if ($value === $today) {
+            return null;
+        }
+        if ($value > $today) {
+            throw new BadRequestException('A deposit can\'t be dated in the future.');
+        }
+        if (!$this->can(Permissions::FINANCE_DEPOSIT_BACKDATE)) {
+            throw new ForbiddenException('Only a Manager can enter a deposit received on an earlier day.');
+        }
+
+        return $value;
     }
 
     /**
      * Take the deposit against the reservation's quote, inside the caller's
      * transaction.
      *
-     * @param array{amount: float, method: string, reference: string|null, key: string} $deposit From parseDeposit().
+     * @param array<string, mixed> $deposit From parseDeposit().
      */
     private function takeDeposit(Reservation $reservation, array $deposit): void
     {
@@ -2700,6 +2735,8 @@ class ReservationsController extends AppController
             $deposit['method'],
             $deposit['reference'],
             $deposit['key'],
+            $deposit['receivedOn'],
+            $deposit['receivedReason'],
         );
     }
 
@@ -2759,10 +2796,11 @@ class ReservationsController extends AppController
     {
         /** @var \App\Model\Table\DepositsTable $deposits */
         $deposits = $this->fetchTable('Deposits');
+        $rules = [];
         foreach ($rows as $r) {
             $total = 0.0;
             foreach ($r->deposits ?? [] as $d) {
-                $d->set('refundable', $deposits->refundable($d));
+                $deposits->describe($d, $rules[$r->property_id] ??= DepositDateRules::of((int)$r->property_id));
                 if (in_array($d->state, [DepositsTable::HELD, DepositsTable::APPLIED], true)) {
                     $total += (float)$d->amount;
                 }

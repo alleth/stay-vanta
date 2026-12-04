@@ -45,6 +45,7 @@ const DEPOSIT_LABELS = {
   refunded: 'Deposit refunded',
   refunded_on_cancel: 'Deposit refunded on cancellation',
   retained: 'Deposit retained',
+  voided: 'Deposit voided',
 }
 
 const FIELD_LABELS = {

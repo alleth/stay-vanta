@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Card, Table, Button, Badge, Modal, Form, Alert, Spinner, Tabs, Tab,
+  Card, Table, Button, Badge, Modal, Form, Alert, Tabs, Tab,
 } from '../components/ui'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
@@ -16,6 +16,8 @@ import AccessHistory from '../components/AccessHistory'
 import SupportSessions from '../components/SupportSessions'
 import { SkeletonTable } from '../components/Skeleton'
 import { roleLabel } from '../utils/roles'
+import { notify } from '../utils/notify'
+import { ADMIN_NOTICES } from '../utils/adminNotices'
 
 const ROLE_VARIANT = { admin: 'primary', receptionist: 'info' }
 
@@ -156,6 +158,7 @@ export default function Staff() {
         onHide={() => setSwitching(null)}
         onConfirm={async (reason) => {
           await updateStaff(switching.id, { is_active: !switching.is_active, reason })
+          notify(ADMIN_NOTICES.staffSwitched(switching.name, !switching.is_active))
           setSwitching(null)
           await refresh()
         }} />
@@ -191,10 +194,10 @@ function AddStaffModal({ roles, propertyId, onClose, onSaved }) {
   const { run, busy, err } = useSubmit(async () => {
     await createStaff(form, propertyId)
     onSaved()
-  })
+  }, { notice: () => ADMIN_NOTICES.staffCreated(form.name) })
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>Add staff</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -216,8 +219,8 @@ function AddStaffModal({ roles, propertyId, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Create account'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">Create account</Button>
         </Modal.Footer>
       </Form>
     </Modal>
@@ -244,7 +247,7 @@ function ResetPasswordModal({ user, self, onClose, onSaved }) {
   }
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={done ? finish : onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{self ? 'Change my password' : `Reset password — ${user.name}`}</Modal.Title>
@@ -288,8 +291,8 @@ function ResetPasswordModal({ user, self, onClose, onSaved }) {
             <Button onClick={finish}>{self ? 'Sign in again' : 'Done'}</Button>
           ) : (
             <>
-              <Button variant="secondary" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Reset'}</Button>
+              <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+              <Button type="submit" busy={busy} busyText="Saving…">Reset</Button>
             </>
           )}
         </Modal.Footer>

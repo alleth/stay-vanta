@@ -5,6 +5,7 @@ namespace App\Model\Finance;
 
 use App\Model\BusinessTime;
 use App\Model\Table\DepositEventsTable;
+use App\Model\Table\DepositsTable;
 use App\Model\Table\FoodOrderEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use Cake\ORM\Locator\LocatorAwareTrait;
@@ -193,6 +194,57 @@ class Collections
         return $open;
     }
 
+    /**
+     * Why a past day of the window reads differently than it did when it ended
+     * (G6): deposits received then but entered on a later hotel day, and
+     * deposits voided on a later day than the one they were dated. Oldest
+     * received day first.
+     *
+     * @return array{recorded_later: list<array<string, mixed>>, voided_later: list<array<string, mixed>>}
+     */
+    public function lateDeposits(?string $from, ?string $to): array
+    {
+        $deposits = $this->window(
+            $this->fetchTable('Deposits')->find()->where(['property_id' => $this->propertyId]),
+            'received_at',
+            $from,
+            $to,
+        )->orderBy(['received_at' => 'ASC', 'id' => 'ASC'])->all()->indexBy('id')->toArray();
+        $lists = ['recorded_later' => [], 'voided_later' => []];
+        if ($deposits === []) {
+            return $lists;
+        }
+        $events = $this->fetchTable('DepositEvents')->find()->where([
+            'property_id' => $this->propertyId,
+            'deposit_id IN' => array_keys($deposits),
+            'event_type IN' => [DepositEventsTable::RECEIVED, DepositEventsTable::VOIDED],
+        ])->orderBy(['id' => 'ASC'])->all();
+        foreach ($events as $e) {
+            $deposit = $deposits[$e->deposit_id];
+            $day = DepositDateRules::dayOf($deposit->received_at);
+            $voided = $e->event_type === DepositEventsTable::VOIDED;
+            // A voided entry counts nowhere, so only its voiding is worth saying.
+            $dropped = !$voided && $deposit->state === DepositsTable::VOIDED;
+            if ($dropped || DepositDateRules::dayOf($e->occurred_at) <= $day) {
+                continue;
+            }
+            $lists[$voided ? 'voided_later' : 'recorded_later'][] = [
+                'deposit_id' => (int)$deposit->id,
+                'received_on' => $day->format('Y-m-d'),
+                ($voided ? 'voided_at' : 'recorded_at') => $e->occurred_at,
+                'actor_id' => $e->actor_id,
+                'reason' => $e->reason,
+                'amount' => round((float)$deposit->amount, 2),
+                'method' => $deposit->method,
+            ];
+        }
+        foreach ($lists as &$list) {
+            usort($list, fn($a, $b) => [$a['received_on'], $a['deposit_id']] <=> [$b['received_on'], $b['deposit_id']]);
+        }
+
+        return $lists;
+    }
+
     // ---- Cash movement (build step 7c, decided 2026-10-03 as D1–D8) --------
     //
     // Collected = cash in, Refunded = cash out, Net = in − out, each on the
@@ -357,9 +409,11 @@ class Collections
             2,
         );
         $pos = $this->paidSales($from, $to);
-        // On the day the money was received (`received_at`), not recorded.
+        // On the day the money was received (`received_at`), not recorded; a
+        // voided entry counts on no day (G8).
         $deposits = $this->total($this->window(
-            $this->fetchTable('Deposits')->find()->where(['property_id' => $this->propertyId]),
+            $this->fetchTable('Deposits')->find()
+                ->where(['property_id' => $this->propertyId, 'state !=' => DepositsTable::VOIDED]),
             'received_at',
             $from,
             $to,

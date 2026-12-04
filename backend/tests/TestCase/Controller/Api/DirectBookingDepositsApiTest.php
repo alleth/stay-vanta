@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace App\Test\TestCase\Controller\Api;
 
+use App\Event\EventContext;
 use App\Model\BusinessTime;
 use App\Model\Finance\Collections;
+use App\Model\Finance\DepositRefusedException;
 use Cake\ORM\Locator\LocatorAwareTrait;
 use Cake\TestSuite\IntegrationTestTrait;
 use Cake\TestSuite\TestCase;
@@ -294,6 +296,74 @@ class DirectBookingDepositsApiTest extends TestCase
         $this->assertEquals(1000, $today['collected']['deposits']['total']);
         $this->assertEquals(1000, $today['collected']['invoices']['total']);
         $this->assertEquals(2000, $today['net']);
+    }
+
+    public function testARefundOnASettledInvoiceMayGiveBackTheDeposits(): void
+    {
+        $this->booklets();
+        $id = $this->book();
+        $this->take($id, 2000);
+        $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/post-room-charge");
+        $this->assertResponseOk($this->body());
+        $invoiceId = $this->chargeInvoice($id);
+        $this->callAs($this->deskToken, 'POST', "/api/invoices/$invoiceId/settle");
+        $this->assertResponseOk($this->body());
+        $this->callAs($this->adminToken, 'GET', "/api/invoices/$invoiceId");
+        $this->assertEquals(0, $this->responseJson()['invoice']['balance_due']);
+        $this->assertEquals(2000, $this->responseJson()['invoice']['refundable'], 'paid wholly by deposit');
+
+        $refund = ['amount' => 500, 'method' => 'cash', 'reason' => 'Left early', 'refund_key' => 'inv-r-1'];
+        $this->callAs($this->deskToken, 'POST', "/api/invoices/$invoiceId/refund", $refund);
+        $this->assertResponseCode(403);
+        $this->callAs($this->adminToken, 'POST', "/api/invoices/$invoiceId/refund", ['amount' => 2001] + $refund);
+        $this->assertResponseCode(400, 'never more than was paid');
+        $this->callAs($this->adminToken, 'POST', "/api/invoices/$invoiceId/refund", $refund);
+        $this->assertResponseOk($this->body());
+        $this->assertEquals(1500, $this->responseJson()['invoice']['refundable']);
+        $events = $this->rows('InvoiceEvents');
+        $this->callAs($this->adminToken, 'POST', "/api/invoices/$invoiceId/refund", $refund);
+        $this->assertResponseCode(409);
+        $this->assertSame($events, $this->rows('InvoiceEvents'));
+
+        $rest = ['amount' => 1500, 'refund_key' => 'inv-r-2'] + $refund;
+        $this->callAs($this->adminToken, 'POST', "/api/invoices/$invoiceId/refund", $rest);
+        $this->assertResponseOk($this->body());
+        $this->callAs($this->adminToken, 'POST', "/api/invoices/$invoiceId/refund", ['amount' => 1, 'refund_key' => 'inv-r-3'] + $refund);
+        $this->assertResponseCode(400, 'nothing left');
+
+        $today = $this->figures();
+        $this->assertEquals(2000, $today['collected']['total'], 'the deposit stays collected');
+        $this->assertEquals(2000, $today['refunded']['total']);
+        $this->assertEquals(0, $today['net']);
+    }
+
+    public function testANegativeLineMayNotUndercutAppliedDeposits(): void
+    {
+        $this->booklets();
+        $id = $this->book();
+        $this->take($id, 1500);
+        $this->callAs($this->deskToken, 'POST', "/api/reservations/$id/post-room-charge");
+        $this->assertResponseOk($this->body());
+        /** @var \App\Model\Table\InvoicesTable $invoices */
+        $invoices = $this->getTableLocator()->get('Invoices');
+        $invoice = $invoices->get($this->chargeInvoice($id));
+        $lines = $this->getTableLocator()->get('InvoiceLines')->find()->where(['invoice_id' => $invoice->id]);
+        $before = $lines->count();
+        $events = $this->rows('InvoiceEvents');
+        $context = EventContext::system($this->propertyId, 'test');
+
+        try {
+            $invoices->addLine($context, $invoice, 'Too big a credit', -600.0, 'reservation', $id);
+            $this->fail('accepted');
+        } catch (DepositRefusedException $e) {
+            $this->assertStringContainsString('Deposits of 1,500.00', $e->getMessage());
+        }
+        $this->assertSame($before, $lines->count());
+        $this->assertSame($events, $this->rows('InvoiceEvents'));
+        $this->assertEquals(2000, (float)$invoices->get($invoice->id)->total);
+
+        $invoices->addLine($context, $invoice, 'A credit that still covers them', -500.0, 'reservation', $id);
+        $this->assertEquals(1500, (float)$invoices->get($invoice->id)->total);
     }
 
     public function testNothingMayLeaveAnInvoiceWorthLessThanItsDeposits(): void

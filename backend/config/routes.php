@@ -233,6 +233,11 @@ return function (RouteBuilder $routes): void {
         )->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->post('/deposits/{id}/refund', ['controller' => 'Deposits', 'action' => 'refund'])
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/deposits/{id}/void', ['controller' => 'Deposits', 'action' => 'void'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'dateRules']);
+        $builder->patch('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'updateDateRules']);
+        $builder->get('/deposit-date-check', ['controller' => 'Deposits', 'action' => 'dateCheck']);
         // Reservation Types phase 1: fill in a missing online Booking ID later.
         $builder->post(
             '/reservations/{id}/booking-reference',
