@@ -412,10 +412,37 @@ class DepositsTable extends Table
         ?string $method = null,
         ?string $reference = null,
     ): Deposit {
-        $refund = round($refund, 2);
+        return $this->settleOpen($context, $deposit, round($refund, 2), $method, $reference, [
+            'rule' => 'reservation_cancellation',
+            'retention_rate' => self::RETENTION_RATE,
+        ]);
+    }
 
+    /**
+     * The guest never arrived (phase 4, N2): the whole deposit is kept, held or
+     * applied. No money moves; a Manager may refund it later (refund()).
+     */
+    public function retainOnNoShow(EventContext $context, Deposit $deposit): Deposit
+    {
+        return $this->settleOpen($context, $deposit, 0.0, null, null, ['rule' => 'no_show', 'retention_rate' => 1.0]);
+    }
+
+    /**
+     * Close a held or applied deposit of a reservation that won't be stayed:
+     * `$refund` goes back, the rest is kept, under the policy named.
+     *
+     * @param array<string, mixed> $policy Copied onto the events.
+     */
+    private function settleOpen(
+        EventContext $context,
+        Deposit $deposit,
+        float $refund,
+        ?string $method,
+        ?string $reference,
+        array $policy,
+    ): Deposit {
         return $this->getConnection()->transactional(
-            function () use ($context, $deposit, $refund, $method, $reference): Deposit {
+            function () use ($context, $deposit, $refund, $method, $reference, $policy): Deposit {
                 // Invoice before deposit, the order apply() locks in.
                 $invoiceId = $this->get($deposit->id)->applied_invoice_id;
                 $invoice = $invoiceId === null ? null : TableRegistry::getTableLocator()->get('Invoices')->find()
@@ -423,7 +450,7 @@ class DepositsTable extends Table
                 $locked = $this->lock($deposit);
                 if (!in_array($locked->state, [self::HELD, self::APPLIED], true)) {
                     throw new DepositRefusedException(
-                        'This deposit is not held, so it cannot be settled on cancellation.',
+                        'This deposit is not held, so it cannot be settled.',
                     );
                 }
                 if ($locked->applied_invoice_id !== $invoiceId) {
@@ -450,7 +477,7 @@ class DepositsTable extends Table
                 $this->saveOrFail($locked, ['atomic' => false]);
                 $changes = [
                     'state' => [$before, $locked->state],
-                    'policy' => ['rule' => 'reservation_cancellation', 'retention_rate' => self::RETENTION_RATE],
+                    'policy' => $policy,
                 ];
                 if ($invoiceId !== null) {
                     $changes['applied_invoice_id'] = [$invoiceId, null];

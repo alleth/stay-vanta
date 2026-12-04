@@ -90,6 +90,7 @@ final class Permissions
     public const SETTINGS_CHANGE_LOG_VIEW = 'settings.change_log.view';
     public const SETTINGS_ROLE_VIEW = 'settings.role.view';
     public const SETTINGS_DEPOSIT_RULE_MANAGE = 'settings.deposit_rule.manage';
+    public const SETTINGS_RESERVATION_RULE_MANAGE = 'settings.reservation_rule.manage';
 
     // Staff
     public const STAFF_ACCOUNT_VIEW = 'staff.account.view';
@@ -152,6 +153,7 @@ final class Permissions
         self::SETTINGS_CHANGE_LOG_VIEW,
         self::SETTINGS_ROLE_VIEW,
         self::SETTINGS_DEPOSIT_RULE_MANAGE,
+        self::SETTINGS_RESERVATION_RULE_MANAGE,
         self::STAFF_ACCOUNT_VIEW,
         self::STAFF_ACCOUNT_MANAGE,
         self::STAFF_ACCESS_HISTORY_VIEW,
@@ -170,6 +172,7 @@ final class Permissions
         self::FINANCE_DEPOSIT_BACKDATE,
         self::FINANCE_DEPOSIT_VOID,
         self::SETTINGS_DEPOSIT_RULE_MANAGE,
+        self::SETTINGS_RESERVATION_RULE_MANAGE,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,
         self::FRONT_DESK_RESERVATION_DELETE,
@@ -251,6 +254,7 @@ final class Permissions
             self::FINANCE_DEPOSIT_BACKDATE,
             self::FINANCE_DEPOSIT_VOID,
             self::SETTINGS_DEPOSIT_RULE_MANAGE,
+            self::SETTINGS_RESERVATION_RULE_MANAGE,
             self::FRONT_DESK_RESERVATION_BACKDATE,
             self::FRONT_DESK_RESERVATION_CORRECT,
             self::FRONT_DESK_RESERVATION_DELETE,

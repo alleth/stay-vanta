@@ -208,6 +208,7 @@ one transaction.
 | `checked_out` | | | Check-out (`room_charge_posted` when the check-out posted it) |
 | `cancelled` | | | Cancelled with no money taken |
 | `cancelled_after_payment` | yes | | Cancelled after a downpayment was collected or charges were posted |
+| `marked_no_show` | | | The guest never arrived (from the check-in date; no undo). `changes` holds the status, `deposit_retained` (amount kept) and `charges_reversed`; a reason is asked by the controller when posted charges are reversed. Setting, changing or clearing a hold-until is part of `edited` (`hold_until`); a passed hold records nothing |
 | `deleted` | yes | | A Manager deletes a reservation entered by mistake: soft, the whole reservation in `changes` |
 | `booking_reference_added` | | | A missing online Booking ID (blank or a placeholder such as "-") is filled in later, while the reservation can still be edited; `changes` holds before/after |
 
@@ -242,7 +243,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -501,7 +502,7 @@ feed. Cancelling a reservation releases an applied deposit from its open invoice
 | `received` | | | A deposit is taken (amount, method, optional transaction reference, duplicate request key) |
 | `applied` | | | A held deposit is put against the guest's open invoice when the room charge posts |
 | `refunded_on_cancel` | | | The share of a held deposit given back when the reservation is cancelled |
-| `retained` | | | The share kept after a cancellation |
+| `retained` | | | The share kept after a cancellation, or the whole deposit after a no-show (`changes.policy.rule`) |
 | `transferred` | | | A held deposit moves to another reservation of the property (Rebook) |
 | `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
 | `voided` | yes | | A Manager cancels a wrong entry still held, within the date rules; no money moves |

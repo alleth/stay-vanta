@@ -99,6 +99,10 @@ class PermissionMatrixApiTest extends TestCase
         ['GET', '/api/deposit-date-rules', 'settings.configuration.view'],
         ['PATCH', '/api/deposit-date-rules', 'settings.deposit_rule.manage', '', ['reason' => 'Matrix probe']],
         ['GET', '/api/deposit-date-check', 'finance.deposit.record'],
+        ['GET', '/api/reservation-rules', 'front_desk.reservation.view'],
+        ['PATCH', '/api/reservation-rules', 'settings.reservation_rule.manage', '', ['reason' => 'Matrix probe']],
+        ['GET', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
+        ['POST', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
         // Guests
         ['GET', '/api/guests', 'guests.guest.view'],
         ['GET', '/api/guests/stats', 'guests.guest.view'],

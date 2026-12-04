@@ -238,6 +238,13 @@ return function (RouteBuilder $routes): void {
         $builder->get('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'dateRules']);
         $builder->patch('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'updateDateRules']);
         $builder->get('/deposit-date-check', ['controller' => 'Deposits', 'action' => 'dateCheck']);
+        // Reservation Types phase 4: holds and no-shows.
+        $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
+        $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);
+        $builder->get('/reservations/{id}/no-show', ['controller' => 'Reservations', 'action' => 'previewNoShow'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/reservations/{id}/no-show', ['controller' => 'Reservations', 'action' => 'markNoShow'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         // Reservation Types phase 1: fill in a missing online Booking ID later.
         $builder->post(
             '/reservations/{id}/booking-reference',

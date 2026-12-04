@@ -168,7 +168,8 @@ Reading it:
   - `attention` — the counts behind the computed "Needs attention" panel (no stored
     notifications): `arrivals_pending`, `late_arrivals`, `departures_pending`,
     `overdue_departures`, `new_bookings` (non-walk-in reservations created today),
-    `open_food_orders` (today's), `out_of_stock`, `low_stock`, `maintenance_rooms`. Operational
+    `open_food_orders` (today's), `out_of_stock`, `low_stock`, `maintenance_rooms`,
+    `holds_expired` (bookings whose hold-until has passed, any arrival date). Operational
     only: not-billed stays and open invoices belong to Finance (`/reservations?billing=not_billed`,
     `finance/collections`' `outstanding`).
   - `revenue_today` `{collected, invoices, pos, refunded, net}` — the one money figure: today's
@@ -364,15 +365,16 @@ Reading it:
   `billing=not_billed` = a stay that has started (`checked_in`/`checked_out`) with no room charge
   posted (correlated `NOT EXISTS` on `reservation` invoice lines); future bookings aren't in it. The
   same set as the stats' `not_billed`. Any other `billing` value → 400.
-  `booking_reference=missing` = non-cancelled online bookings (any source but `walk_in`) whose
+  `hold=expired` = `booked` reservations whose `hold_until` has passed (any other value → 400).
+  `booking_reference=missing` = non-cancelled, non-no-show online bookings (any source but `walk_in`) whose
   Booking ID is blank or has no letter or digit (e.g. "-"); any other value → 400. The old
   `payment_status=` filter is refused with 400 (G8): nothing keeps `payment_status` true.
   `since` is the table's
-  window (booked/checked-in always; checked-out/cancelled only if that happened on/after it);
-  `on_date` = non-cancelled stays touching the date (Calendar tab). `limit` is clamped 5–100 only
+  window (booked/checked-in always; checked-out/cancelled/no-show only if that happened on/after it);
+  `on_date` = stays touching the date, cancellations and no-shows left out (Calendar tab). `limit` is clamped 5–100 only
   when passed; omitted, it's the old wide window (200) — Food & Orders' checked-in picker relies on it.
-- `GET /api/reservations/stats` → `{booked, checked_out_today, cancelled_today, not_billed,
-  open_invoices}` (Front Desk summary cards, counted in the database; `not_billed` = the
+- `GET /api/reservations/stats` → `{booked, checked_out_today, cancelled_today, no_shows_today,
+  not_billed, open_invoices}` (Front Desk summary cards, counted in the database; `not_billed` = the
   `billing=not_billed` set above; `open_invoices` = the property's invoices not yet settled, of any
   kind). The old `unpaid` figure was removed in G8.
 - **Reservation accountability (build step 8):** every action below records one
@@ -530,6 +532,28 @@ Reading it:
   transaction_reference, received_at, received_on, recorded_at, backdated, received_reason,
   state: held|applied|refunded|retained|voided, applied_invoice_id, refundable, voidable}`) and `deposit_total` (held + applied). `/history` includes its deposit events
   (`source: deposit`, `event`, `amount` signed, `method`, `transaction_reference`).
+- **Hold-until.** `POST /api/reservations` and `PATCH /api/reservations/{id}` take `hold_until`
+  (`"YYYY-MM-DD HH:MM"`, hotel time; on `PATCH`, omit it to keep it, send `""` to clear it). Only a
+  `booked` reservation is held (a walk-in or past stay stores none). When it or the check-in date
+  changes: a new value must be in the future, and no later than the property allows (below; by
+  default the end of the check-in date) → else 400. Every reservation answers `hold_until`,
+  `hold_expired` (booked and passed; worked out, never stored) and `no_show_at`. A passed hold
+  releases nothing.
+- `GET /api/reservation-rules` (`front_desk.reservation.view`) → `{reservation_rules:
+  {hold_latest_days_before, hold_latest_time, defaults}}`. `PATCH` with
+  `{hold_latest_days_before: 0-30, hold_latest_time: "HH:MM", reason}`
+  (`settings.reservation_rule.manage`: **Manager**, elevated; not in read-only or support access):
+  400 out of range or unchanged; recorded in `config_changes` (`reservation_rule`). Saved holds stay.
+- `POST /api/reservations/{id}/no-show` `{reason?}` (`front_desk.reservation.manage`) →
+  `{reservation}` with `status: no_show`. Only a `booked` reservation, from its check-in date; no
+  undo; the room's occupancy is not touched. Held and applied deposits are **kept in full**
+  (`retained`; a Manager may refund later with `POST /api/deposits/{id}/refund`), as is an earlier
+  downpayment. Charges already posted are reversed, and then `reason` is required. 400: wrong status
+  ("Cannot mark a reservation that is no_show …" on a repeat), before the check-in date, a settled
+  invoice, reason missing. Afterwards it can't be edited, checked in, cancelled, billed or take a
+  deposit.
+- `GET /api/reservations/{id}/no-show` → `{no_show: {allowed, refusal, reason_required,
+  deposit_kept, downpayment_kept}}`: what marking it would do now. Changes nothing.
 - `POST /api/reservations/{id}/booking-reference` `{booking_reference}` (Manager + Front Desk Staff,
   `front_desk.reservation.manage`) — **Add Booking ID** to an online booking whose ID is missing
   (blank or a placeholder such as "-"). Trimmed; 400 when the value has no letter or digit. Allowed
