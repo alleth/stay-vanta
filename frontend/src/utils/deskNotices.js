@@ -13,7 +13,7 @@ const stay = (saved, row) => {
 
 const done = (...parts) => ({ kind: 'success', text: parts.filter(Boolean).join(': ') })
 
-const TRANSITION = { 'check-in': 'Checked in', 'check-out': 'Checked out', cancel: 'Reservation cancelled' }
+const TRANSITION = { 'check-in': 'Checked in', 'check-out': 'Checked out', cancel: 'Reservation cancelled', 'no-show': 'Marked no-show' }
 
 export const DESK_NOTICES = {
   transition: (transition, saved, row) => done(TRANSITION[transition] ?? 'Saved', stay(saved, row)),
