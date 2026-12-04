@@ -209,6 +209,7 @@ one transaction.
 | `cancelled` | | | Cancelled with no money taken |
 | `cancelled_after_payment` | yes | | Cancelled after a downpayment was collected or charges were posted |
 | `marked_no_show` | | | The guest never arrived (from the check-in date; no undo). `changes` holds the status, `deposit_retained` (amount kept) and `charges_reversed`; a reason is asked by the controller when posted charges are reversed. Setting, changing or clearing a hold-until is part of `edited` (`hold_until`); a passed hold records nothing |
+| `rebooked` | yes | | A booking holding a deposit is replaced (Rebook): one on the closed reservation (`changes`: status, `rebooked_to`, `deposit_moved`, `charges_reversed`), one on the new one (`after`, `rebooked_from`, `deposit_moved`); no separate `cancelled` or `booked` event |
 | `deleted` | yes | | A Manager deletes a reservation entered by mistake: soft, the whole reservation in `changes` |
 | `booking_reference_added` | | | A missing online Booking ID (blank or a placeholder such as "-") is filled in later, while the reservation can still be edited; `changes` holds before/after |
 
@@ -503,7 +504,7 @@ feed. Cancelling a reservation releases an applied deposit from its open invoice
 | `applied` | | | A held deposit is put against the guest's open invoice when the room charge posts |
 | `refunded_on_cancel` | | | The share of a held deposit given back when the reservation is cancelled |
 | `retained` | | | The share kept after a cancellation, or the whole deposit after a no-show (`changes.policy.rule`) |
-| `transferred` | | | A held deposit moves to another reservation of the property (Rebook) |
+| `transferred` | | | A held or applied deposit moves to another reservation of the same guest (Rebook); an applied one is released from its invoice (`changes`) and held again |
 | `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
 | `voided` | yes | | A Manager cancels a wrong entry still held, within the date rules; no money moves |
 

@@ -279,6 +279,7 @@ class DepositsTest extends TestCase
         $this->receive(1000.0, null, $this->at('2026-04-01', 10));
         $deposit = $this->getTableLocator()->get('Deposits')->find()->firstOrFail();
         $second = $this->makeReservation($this->propertyId);
+        $this->getTableLocator()->get('Reservations')->updateAll(['guest_id' => $this->guestId], ['id' => $second]);
         $moved = $this->deposits->transfer($this->context(), $deposit, $second);
         $this->assertSame($second, (int)$moved->reservation_id);
         $this->assertSame(1, $this->events(DepositEventsTable::TRANSFERRED));

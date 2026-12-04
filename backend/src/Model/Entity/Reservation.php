@@ -27,6 +27,8 @@ use Cake\ORM\Entity;
  * @property \Cake\I18n\DateTime|null $hold_until      until when the booking is held (phase 4)
  * @property \Cake\I18n\DateTime|null $no_show_at      when it was marked a no-show
  * @property bool $hold_expired     worked out, never stored
+ * @property int|null $rebooked_from_id  the reservation this one replaced (phase 5)
+ * @property int|null $rebooked_to_id    the reservation that replaced this one
  * @property string $status         booked | checked_in | checked_out | cancelled | no_show
  * @property string $source         walk_in, or one of the property's booking_sources codes
  * @property string|null $promo_rate

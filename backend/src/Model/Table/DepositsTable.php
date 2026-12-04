@@ -658,36 +658,61 @@ class DepositsTable extends Table
     }
 
     /**
-     * Move a held deposit to another reservation of the property (Rebook).
-     * The same row and the same money: no refund event, nothing retained.
+     * Move a held or applied deposit to another reservation of the property for
+     * the same guest (Rebook). The same row and the same money: no refund event,
+     * nothing retained. An applied one is released from its open invoice, held
+     * again, and applies when the new room charge posts.
      *
-     * @throws \App\Model\Finance\DepositRefusedException When it isn't held, or the target isn't another reservation of this property.
+     * @throws \App\Model\Finance\DepositRefusedException When it can't move there.
      */
     public function transfer(EventContext $context, Deposit $deposit, int $toReservationId): Deposit
     {
         return $this->getConnection()->transactional(
             function () use ($context, $deposit, $toReservationId): Deposit {
+                // Invoice before deposit, the order apply() locks in.
+                $invoiceId = $this->get($deposit->id)->applied_invoice_id;
+                $invoice = $invoiceId === null ? null : TableRegistry::getTableLocator()->get('Invoices')->find()
+                    ->where(['Invoices.id' => $invoiceId])->epilog('FOR UPDATE')->firstOrFail();
                 $locked = $this->lock($deposit);
-                if ($locked->state !== self::HELD) {
+                if (!in_array($locked->state, [self::HELD, self::APPLIED], true)) {
                     throw new DepositRefusedException('This deposit is not held, so it cannot be transferred.');
+                }
+                if ($locked->applied_invoice_id !== $invoiceId) {
+                    throw new DepositRefusedException('This deposit changed meanwhile; try again.');
+                }
+                if ($invoice !== null && $invoice->get('status') !== 'open') {
+                    throw new DepositRefusedException('This deposit is on a settled invoice.');
                 }
                 if ((int)$locked->reservation_id === $toReservationId) {
                     throw new DepositRefusedException('The deposit is already on that reservation.');
                 }
-                if (
-                    !TableRegistry::getTableLocator()->get('Reservations')->find()
-                        ->where(['id' => $toReservationId, 'property_id' => $locked->property_id])
-                        ->epilog('FOR UPDATE')->first()
-                ) {
+                $target = TableRegistry::getTableLocator()->get('Reservations')->find()
+                    ->where(['Reservations.id' => $toReservationId, 'Reservations.property_id' => $locked->property_id])
+                    ->epilog('FOR UPDATE')->first();
+                if ($target === null) {
                     throw new DepositRefusedException('That reservation was not found at this property.');
+                }
+                if ($locked->guest_id !== null && (int)$target->get('guest_id') !== (int)$locked->guest_id) {
+                    throw new DepositRefusedException('A deposit only moves to a reservation of the same guest.');
                 }
 
                 $from = (int)$locked->reservation_id;
+                $changes = ['reservation_id' => [$from, $toReservationId]];
+                if ($locked->state === self::APPLIED) {
+                    $changes['state'] = [self::APPLIED, self::HELD];
+                    $changes['applied_invoice_id'] = [$invoiceId, null];
+                }
                 $locked->set('reservation_id', $toReservationId);
+                $locked->set('state', self::HELD);
+                $locked->set('applied_invoice_id', null);
                 $this->saveOrFail($locked, ['atomic' => false]);
                 $this->events()->record($context, DepositEventsTable::TRANSFERRED, $locked, [
-                    'changes' => ['reservation_id' => [$from, $toReservationId]],
-                    'columns' => ['amount' => (float)$locked->amount, 'reservation_id' => $toReservationId],
+                    'changes' => $changes,
+                    'columns' => [
+                        'amount' => (float)$locked->amount,
+                        'reservation_id' => $toReservationId,
+                        'invoice_id' => $invoiceId,
+                    ],
                 ]);
 
                 return $locked;

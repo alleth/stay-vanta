@@ -557,6 +557,22 @@ Reading it:
   deposit.
 - `GET /api/reservations/{id}/no-show` → `{no_show: {allowed, refusal, reason_required,
   deposit_kept, downpayment_kept}}`: what marking it would do now. Changes nothing.
+- **Rebook.** `POST /api/reservations/{id}/rebook` (`front_desk.reservation.manage`): the body of
+  `POST /api/reservations` (`room_id`, `check_in`, `check_out`, `source`, guests, discounts, extras,
+  `booking_reference`, `sold_rate`, `hold_until`) plus `reason` (required). No guest fields and no
+  `deposit` (400); nothing is copied from the old reservation but the guest. → **201**
+  `{reservation, previous}`. In one transaction the old one becomes `cancelled` (posted charges
+  reversed), the new one is `booked` at today's price, every deposit moves to it (`transferred`; no
+  refund, nothing retained, no figure changes; an applied one is held again) and `rebooked_from_id` /
+  `rebooked_to_id` link them. 400, with nothing recorded: not `booked` (also a repeat), no deposit,
+  an earlier downpayment, a settled invoice, walk-in type, check-in before today, the new total below
+  the deposits (a Manager refunds first), and anything `POST /api/reservations` refuses. A rebooked
+  reservation is not counted in `cancelled_today` and can't be deleted (nor can its replacement).
+  Activity lines for `rebooked` carry `rebooked_from` / `rebooked_to`.
+- **After a deposit,** `PATCH /api/reservations/{id}` refuses (400, "use Rebook") fewer nights, or a
+  room with a lower base rate than the one fixed on the booking; other changes are allowed while the
+  new total still covers the deposits. Every reservation answers `expected_deposit` (Direct: 50% of
+  the quote; else 0; 0 when cancelled or a no-show) and `deposit_received` (held plus applied).
 - `POST /api/reservations/{id}/booking-reference` `{booking_reference}` (Manager + Front Desk Staff,
   `front_desk.reservation.manage`) — **Add Booking ID** to an online booking whose ID is missing
   (blank or a placeholder such as "-"). Trimmed; 400 when the value has no letter or digit. Allowed

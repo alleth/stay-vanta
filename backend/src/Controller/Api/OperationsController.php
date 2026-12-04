@@ -57,6 +57,7 @@ class OperationsController extends AppController
         ReservationEventsTable::CANCELLED,
         ReservationEventsTable::CANCELLED_AFTER_PAYMENT,
         ReservationEventsTable::MARKED_NO_SHOW,
+        ReservationEventsTable::REBOOKED,
         ReservationEventsTable::DELETED,
     ];
 
@@ -1030,6 +1031,12 @@ class OperationsController extends AppController
                 'changed' => $e->event_type === ReservationEventsTable::DISCOUNT_CHANGED
                     ? array_keys($changes) : null,
             ];
+            if ($e->event_type === ReservationEventsTable::REBOOKED) {
+                $lines[(int)$e->id] += [
+                    'rebooked_from' => $changes['rebooked_from'] ?? null,
+                    'rebooked_to' => $changes['rebooked_to'] ?? null,
+                ];
+            }
         }
 
         return $lines;
