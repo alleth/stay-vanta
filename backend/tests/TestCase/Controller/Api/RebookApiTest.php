@@ -202,7 +202,7 @@ class RebookApiTest extends TestCase
             $this->callAs($this->adminToken, 'GET', '/api/operations/today');
             $this->assertResponseOk($this->body());
 
-            return $this->responseJson()['attention']['new_bookings'];
+            return $this->responseJson()['operations']['attention']['new_bookings'];
         };
         $this->assertSame(1, $newBookings());
 
