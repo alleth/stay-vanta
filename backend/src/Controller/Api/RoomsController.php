@@ -5,7 +5,6 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Auth\StaffHierarchy;
-use App\Model\Table\RoomEventsTable;
 use App\Model\Table\RoomsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ForbiddenException;
@@ -27,7 +26,7 @@ class RoomsController extends AppController
         $this->authorize(Permissions::ROOMS_ROOM_VIEW);
         $rooms = $this->fetchTable('Rooms');
         $query = $this->scopeToProperty(
-            $rooms->find()->contain(['RoomRates'])->orderBy(['Rooms.room_number' => 'ASC'])
+            $rooms->find()->contain(['RoomRates'])->orderBy(['Rooms.room_number' => 'ASC']),
         );
 
         $status = $this->request->getQuery('status');
@@ -47,7 +46,26 @@ class RoomsController extends AppController
             $query->where(['Rooms.service_status' => $service]);
         }
 
-        $this->set('rooms', $query->all());
+        $list = $query->all()->toList();
+        // Rooms R1: what each room reads as (null: never had a cleaning task), only
+        // for someone who may see housekeeping, so everyone else's answer is unchanged.
+        if ($this->can(Permissions::ROOMS_HOUSEKEEPING_VIEW)) {
+            /** @var \App\Model\Table\HousekeepingTasksTable $tasks */
+            $tasks = $this->fetchTable('HousekeepingTasks');
+            $state = [];
+            $byProperty = [];
+            foreach ($list as $room) {
+                $byProperty[(int)$room->property_id][] = (int)$room->id;
+            }
+            foreach ($byProperty as $propertyId => $ids) {
+                $state += $tasks->cleanlinessOf($propertyId, $ids);
+            }
+            foreach ($list as $room) {
+                $room->set('cleanliness', $state[(int)$room->id]['cleanliness'] ?? null);
+            }
+        }
+
+        $this->set('rooms', $list);
         $this->viewBuilder()->setOption('serialize', ['rooms']);
     }
 
@@ -190,30 +208,15 @@ class RoomsController extends AppController
 
         $room = $rooms->getConnection()->transactional(function () use ($rooms, $id, $target) {
             $room = $rooms->find()->where(['Rooms.id' => $id])->epilog('FOR UPDATE')->firstOrFail();
-            $before = (string)($room->service_status ?? RoomsTable::IN_SERVICE);
-            if ($before === $target) {
-                throw new BadRequestException(sprintf(
-                    'Room %s is already %s.',
-                    $room->room_number,
-                    RoomsTable::SERVICE_LABELS[$target],
-                ));
-            }
-            if (in_array(RoomsTable::OUT_OF_SERVICE, [$before, $target], true)) {
-                $this->authorize(
+            $rooms->changeService(
+                $this->eventContext(),
+                $room,
+                $target,
+                fn() => $this->authorize(
                     Permissions::ROOMS_ROOM_REMOVE_FROM_SERVICE,
                     'Only Managers can take a room out of service or return it.',
-                );
-            }
-            $room->set('service_status', $target);
-            // The combined status older readers use: a guest in the room stays.
-            RoomsTable::setOccupied($room, $room->status === 'occupied');
-            $rooms->saveOrFail($room, ['atomic' => false]);
-            /** @var \App\Model\Table\RoomEventsTable $events */
-            $events = $this->fetchTable('RoomEvents');
-            $events->record($this->eventContext(), RoomEventsTable::typeOf($before, $target), $room, [
-                'columns' => ['service_before' => $before, 'service_after' => $target],
-                'changes' => ['service_status' => ['before' => $before, 'after' => $target]],
-            ]);
+                ),
+            );
 
             return $room;
         });
@@ -269,6 +272,10 @@ class RoomsController extends AppController
         $this->viewBuilder()->setOption('serialize', ['events', 'page', 'has_more']);
     }
 
+    /**
+     * @param array<string, mixed> $errors Validation errors.
+     * @return void
+     */
     private function validationFailed(array $errors): void
     {
         $this->response = $this->response->withStatus(422);

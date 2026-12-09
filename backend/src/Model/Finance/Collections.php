@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace App\Model\Finance;
 
 use App\Model\BusinessTime;
+use App\Model\Table\DepositEventsTable;
+use App\Model\Table\DepositsTable;
 use App\Model\Table\FoodOrderEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use Cake\ORM\Locator\LocatorAwareTrait;
@@ -16,11 +18,21 @@ use Cake\ORM\Query\SelectQuery;
  * and Operations (today's money, the POS trend).
  *
  * Since build step 7c-2 (decided 2026-10-03, D1–D8) the figures are **cash
- * movement**: Collected = cash in (settled invoices at the full amount
- * settled, by `settled_at`; paid POS sales by `created`), Refunded = cash out
- * on the day it went back (refund events by `occurred_at`; pre-7c downpayment
- * refund lines by when they were written), Net Collected = in − out. A past
- * day never changes once it has ended. Outstanding = open invoices now.
+ * movement**: Collected = cash in (settled invoices at the amount settled, by
+ * `settled_at`; paid POS sales by `created`; deposits on the day received),
+ * Refunded = cash out on the day it went back (refund events by
+ * `occurred_at`; pre-7c downpayment refund lines by when they were written),
+ * Net Collected = in − out. A past day never changes once it has ended.
+ * Outstanding = open invoices now.
+ *
+ * Deposits (Reservation Types): a deposit is cash in the day it is received
+ * (`deposits.received_at`), so an invoice it was applied to is settled for
+ * its total less the deposits applied (what was actually paid then), and an
+ * open invoice's outstanding is its total less the deposits applied. A refund
+ * of a deposit is cash out on the day it went back. Applying, retaining and
+ * transferring a deposit move no money. With no deposits every figure is the
+ * one before (CollectionHistoryPinTest pins it; `bin/cake deposit_figures`
+ * compares it on real data).
  *
  * historical() still computes the model before 7c-2 from the same data, but
  * only for the read-only restatement comparison (`bin/cake cash_restatement`).
@@ -158,13 +170,79 @@ class Collections
     }
 
     /**
-     * What's been charged but not collected: open invoices, right now.
+     * What's been charged but not collected: open invoices, right now, less
+     * the deposits already applied to them (those were collected when they
+     * were received).
      *
      * @return array{total: float, count: int}
      */
     public function outstanding(): array
     {
-        return $this->sum('Invoices', ['status' => 'open'], null, null, null);
+        $open = $this->sum('Invoices', ['status' => 'open'], null, null, null);
+        $applied = $this->total(
+            $this->fetchTable('Deposits')->find()
+                ->innerJoin(['Invoices' => 'invoices'], ['Invoices.id = Deposits.applied_invoice_id'])
+                ->where([
+                    'Deposits.property_id' => $this->propertyId,
+                    'Deposits.state' => 'applied',
+                    'Invoices.status' => 'open',
+                ]),
+            'Deposits.amount',
+        );
+        $open['total'] = round($open['total'] - $applied['total'], 2);
+
+        return $open;
+    }
+
+    /**
+     * Why a past day of the window reads differently than it did when it ended
+     * (G6): deposits received then but entered on a later hotel day, and
+     * deposits voided on a later day than the one they were dated. Oldest
+     * received day first.
+     *
+     * @return array{recorded_later: list<array<string, mixed>>, voided_later: list<array<string, mixed>>}
+     */
+    public function lateDeposits(?string $from, ?string $to): array
+    {
+        $deposits = $this->window(
+            $this->fetchTable('Deposits')->find()->where(['property_id' => $this->propertyId]),
+            'received_at',
+            $from,
+            $to,
+        )->orderBy(['received_at' => 'ASC', 'id' => 'ASC'])->all()->indexBy('id')->toArray();
+        $lists = ['recorded_later' => [], 'voided_later' => []];
+        if ($deposits === []) {
+            return $lists;
+        }
+        $events = $this->fetchTable('DepositEvents')->find()->where([
+            'property_id' => $this->propertyId,
+            'deposit_id IN' => array_keys($deposits),
+            'event_type IN' => [DepositEventsTable::RECEIVED, DepositEventsTable::VOIDED],
+        ])->orderBy(['id' => 'ASC'])->all();
+        foreach ($events as $e) {
+            $deposit = $deposits[$e->deposit_id];
+            $day = DepositDateRules::dayOf($deposit->received_at);
+            $voided = $e->event_type === DepositEventsTable::VOIDED;
+            // A voided entry counts nowhere, so only its voiding is worth saying.
+            $dropped = !$voided && $deposit->state === DepositsTable::VOIDED;
+            if ($dropped || DepositDateRules::dayOf($e->occurred_at) <= $day) {
+                continue;
+            }
+            $lists[$voided ? 'voided_later' : 'recorded_later'][] = [
+                'deposit_id' => (int)$deposit->id,
+                'received_on' => $day->format('Y-m-d'),
+                ($voided ? 'voided_at' : 'recorded_at') => $e->occurred_at,
+                'actor_id' => $e->actor_id,
+                'reason' => $e->reason,
+                'amount' => round((float)$deposit->amount, 2),
+                'method' => $deposit->method,
+            ];
+        }
+        foreach ($lists as &$list) {
+            usort($list, fn($a, $b) => [$a['received_on'], $a['deposit_id']] <=> [$b['received_on'], $b['deposit_id']]);
+        }
+
+        return $lists;
     }
 
     // ---- Cash movement (build step 7c, decided 2026-10-03 as D1–D8) --------
@@ -228,6 +306,20 @@ class Collections
             ];
         }
 
+        $depositEvents = $this->window($this->fetchTable('DepositEvents')->find()->where([
+            'property_id' => $this->propertyId,
+            'event_type IN' => DepositEventsTable::REFUND_TYPES,
+        ]), 'occurred_at', $from, $to)->all();
+        foreach ($depositEvents as $e) {
+            $items[] = [
+                'id' => 'deposit-event-' . $e->id, 'kind' => 'deposit', 'type' => $e->event_type,
+                'at' => $e->occurred_at, 'invoice_id' => null, 'order_id' => null,
+                'deposit_id' => (int)$e->deposit_id, 'reservation_id' => (int)$e->reservation_id,
+                'amount' => round(-(float)$e->amount, 2), 'method' => $e->method,
+                'actor_id' => $e->actor_id, 'recorded' => true, 'reason' => $e->reason,
+            ];
+        }
+
         usort($items, fn($a, $b) => [$b['at'], $b['id']] <=> [$a['at'], $a['id']]);
 
         return $items;
@@ -259,7 +351,7 @@ class Collections
      *
      * @param string|null $from Stored-timezone lower bound, inclusive; null for no bound.
      * @param string|null $to Stored-timezone upper bound, exclusive; null for no bound.
-     * @return array{collected: array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, total: float}, refunded: array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, total: float}, net: float}
+     * @return array{collected: array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, deposits: array{total: float, count: int}, total: float}, refunded: array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, deposits: array{total: float, count: int}, total: float}, net: float}
      */
     public function cashMovement(?string $from, ?string $to): array
     {
@@ -279,10 +371,13 @@ class Collections
      * was still paid that day; its refund, if any, is cash out).
      *
      * "Full amount" differs from `total` only for an invoice from before 7c
-     * carrying a downpayment refund line: that line is added back here and
-     * counted as cash out on the day it was written. No row changes.
+     * carrying a downpayment refund line (that line is added back here and
+     * counted as cash out on the day it was written; no row changes), and for
+     * an invoice a deposit was applied to: the deposit was cash in on the day
+     * it was received, so settling the invoice brings in only the balance.
+     * Deposits received in the window are cash in too.
      *
-     * @return array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, total: float}
+     * @return array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, deposits: array{total: float, count: int}, total: float}
      */
     public function cashIn(?string $from, ?string $to): array
     {
@@ -297,19 +392,49 @@ class Collections
             $from,
             $to,
         );
-        $invoices['total'] = round($invoices['total'] - $this->total($addBack, 'InvoiceLines.amount')['total'], 2);
+        $applied = $this->total($this->window(
+            $this->fetchTable('Deposits')->find()
+                ->innerJoin(['Invoices' => 'invoices'], ['Invoices.id = Deposits.applied_invoice_id'])
+                ->where([
+                    'Deposits.property_id' => $this->propertyId,
+                    'Deposits.state' => 'applied',
+                    'Invoices.status' => 'settled',
+                ]),
+            'Invoices.settled_at',
+            $from,
+            $to,
+        ), 'Deposits.amount');
+        $invoices['total'] = round(
+            $invoices['total'] - $this->total($addBack, 'InvoiceLines.amount')['total'] - $applied['total'],
+            2,
+        );
         $pos = $this->paidSales($from, $to);
+        // On the day the money was received (`received_at`), not recorded; a
+        // voided entry counts on no day (G8).
+        $deposits = $this->total($this->window(
+            $this->fetchTable('Deposits')->find()
+                ->where(['property_id' => $this->propertyId, 'state !=' => DepositsTable::VOIDED]),
+            'received_at',
+            $from,
+            $to,
+        ), 'amount');
 
-        return ['invoices' => $invoices, 'pos' => $pos, 'total' => round($invoices['total'] + $pos['total'], 2)];
+        return [
+            'invoices' => $invoices,
+            'pos' => $pos,
+            'deposits' => $deposits,
+            'total' => round($invoices['total'] + $pos['total'] + $deposits['total'], 2),
+        ];
     }
 
     /**
      * Cash out, on the day it went back: `refunded` / `refunded_on_cancel`
      * invoice events and `refunded` POS events by `occurred_at`, plus the
-     * downpayment refund lines from before 7c by the time they were written.
+     * downpayment refund lines from before 7c by the time they were written,
+     * and deposit refunds (`refunded_on_cancel`, `refunded`) by `occurred_at`.
      * Amounts are stored negative; returned as positive sums.
      *
-     * @return array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, total: float}
+     * @return array{invoices: array{total: float, count: int}, pos: array{total: float, count: int}, deposits: array{total: float, count: int}, total: float}
      */
     public function refunded(?string $from, ?string $to): array
     {
@@ -342,13 +467,29 @@ class Collections
             $to,
         ), 'amount');
 
+        $deposits = $this->total($this->window(
+            $this->fetchTable('DepositEvents')->find()->where([
+                'property_id' => $this->propertyId,
+                'event_type IN' => DepositEventsTable::REFUND_TYPES,
+            ]),
+            'occurred_at',
+            $from,
+            $to,
+        ), 'amount');
+
         $invoices = [
             'total' => round(-($legacy['total'] + $events['total']), 2),
             'count' => $legacy['count'] + $events['count'],
         ];
         $pos = ['total' => round(-$pos['total'], 2), 'count' => $pos['count']];
+        $deposits = ['total' => round(-$deposits['total'], 2), 'count' => $deposits['count']];
 
-        return ['invoices' => $invoices, 'pos' => $pos, 'total' => round($invoices['total'] + $pos['total'], 2)];
+        return [
+            'invoices' => $invoices,
+            'pos' => $pos,
+            'deposits' => $deposits,
+            'total' => round($invoices['total'] + $pos['total'] + $deposits['total'], 2),
+        ];
     }
 
     /**

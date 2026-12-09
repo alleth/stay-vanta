@@ -15,12 +15,17 @@ import {
 } from '../api/frontdesk'
 import { configChanges } from '../api/settings'
 import { describeError } from '../utils/apiError'
+import { notify } from '../utils/notify'
+import { NOTICES } from '../utils/notices'
 import ReasonModal from '../components/ReasonModal'
 import {
   RoomModal, RateModal, PromoRateModal, ChargeModal,
 } from '../components/settings/ConfigModals'
 import ChangeLog from '../components/settings/ChangeLog'
 import RolesPanel from '../components/settings/RolesPanel'
+import DepositRules from '../components/settings/DepositRules'
+import HoldRules from '../components/settings/HoldRules'
+import PayPeriodSettings from '../components/settings/PayPeriodSettings'
 
 // Settings (build step 9): the property's configuration — rooms, room rates,
 // promo rates, extra charges and booking sources — and the change log that
@@ -52,16 +57,19 @@ const DELETE_TEXT = {
   room: (r) => ({
     title: `Delete room ${r.room_number}`,
     description: 'The room leaves every list. Its reservations and history are kept, and the change log keeps its values.',
+    done: () => NOTICES.deleted('Room', r.room_number),
     run: (reason) => deleteRoom(r.id, reason),
   }),
   promo: (r, sources) => ({
     title: `Delete the ${sourceLabel(sources, r.source)} promo rate`,
     description: 'New bookings from this source use the room rate. Bookings already made keep their rate.',
+    done: () => NOTICES.deleted('Promo rate', sourceLabel(sources, r.source)),
     run: (reason) => deletePromoRate(r.id, reason),
   }),
   charge: (r) => ({
     title: `Delete “${r.name}”`,
     description: 'It can no longer be added to a booking. Bookings that already have it keep it.',
+    done: () => NOTICES.deleted('Charge', r.name),
     run: (reason) => deleteExtraCharge(r.id, reason),
   }),
 }
@@ -363,6 +371,24 @@ export default function Settings() {
             </p>
           </Tab>
 
+          {can(P.SETTINGS_CONFIGURATION_VIEW) && (
+            <Tab eventKey="deposits" title="Deposits">
+              <DepositRules propertyId={propertyId} canManage={can(P.SETTINGS_DEPOSIT_RULE_MANAGE)} />
+            </Tab>
+          )}
+
+          {can(P.SETTINGS_CONFIGURATION_VIEW) && (
+            <Tab eventKey="holds" title="Holds">
+              <HoldRules propertyId={propertyId} canManage={can(P.SETTINGS_RESERVATION_RULE_MANAGE)} />
+            </Tab>
+          )}
+
+          {can(P.SETTINGS_PAYROLL_VIEW) && (
+            <Tab eventKey="pay-period" title="Pay period & breaks">
+              <PayPeriodSettings propertyId={propertyId} canEdit={can(P.SETTINGS_PAYROLL_EDIT)} canSeeLog={canSeeLog} />
+            </Tab>
+          )}
+
           {canSeeLog && (
             <Tab eventKey="log" title="Change log">
               <ChangeLog propertyId={propertyId} roomName={roomName} />
@@ -401,6 +427,7 @@ export default function Settings() {
         onHide={() => setDeleting(null)}
         onConfirm={async (reason) => {
           await deleteText.run(reason)
+          notify(deleteText.done())
           setDeleting(null)
           await refresh()
         }} />

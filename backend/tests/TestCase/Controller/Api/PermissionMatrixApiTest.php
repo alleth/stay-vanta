@@ -31,7 +31,10 @@ class PermissionMatrixApiTest extends TestCase
     use IntegrationTestTrait;
     use LocatorAwareTrait;
 
-    private const ROLES = ['owner', 'admin', 'receptionist'];
+    private const ROLES = [
+        'owner', 'admin', 'receptionist',
+        'property_owner', 'housekeeping', 'maintenance', 'cashier', 'storekeeper', 'accountant',
+    ];
 
     /**
      * Routes that need no permission: signing in, and what a signed-in user
@@ -81,6 +84,7 @@ class PermissionMatrixApiTest extends TestCase
         // Front Desk
         ['GET', '/api/reservations', 'front_desk.reservation.view'],
         ['GET', '/api/reservations/stats', 'front_desk.reservation.view'],
+        ['GET', '/api/reservations/{id}', 'front_desk.reservation.view'],
         ['POST', '/api/reservations', 'front_desk.reservation.manage'],
         ['GET', '/api/reservations/{id}/history', 'front_desk.reservation.view'],
         ['GET', '/api/reservations/{id}/price', 'front_desk.reservation.view'],
@@ -93,6 +97,64 @@ class PermissionMatrixApiTest extends TestCase
         ['POST', '/api/reservations/{id}/booking-reference', 'front_desk.reservation.manage'],
         ['POST', '/api/reservations/{id}/reverse-room-charge', 'finance.invoice.reverse', '', ['reason' => 'Matrix probe']],
         ['DELETE', '/api/reservations/{id}', 'front_desk.reservation.delete'],
+        ['POST', '/api/reservations/{id}/deposits', 'finance.deposit.record'],
+        ['POST', '/api/deposits/{id}/refund', 'finance.deposit.refund', '', ['reason' => 'Matrix probe']],
+        ['POST', '/api/deposits/{id}/void', 'finance.deposit.void', '', ['reason' => 'Matrix probe']],
+        ['GET', '/api/deposit-date-rules', 'settings.configuration.view'],
+        ['PATCH', '/api/deposit-date-rules', 'settings.deposit_rule.manage', '', ['reason' => 'Matrix probe']],
+        ['GET', '/api/deposit-date-check', 'finance.deposit.record'],
+        ['GET', '/api/reservation-rules', 'front_desk.reservation.view'],
+        ['GET', '/api/housekeeping/board', 'rooms.housekeeping.view'],
+        ['GET', '/api/housekeeping/tasks', 'rooms.housekeeping.view'],
+        ['GET', '/api/housekeeping/tasks/{id}', 'rooms.housekeeping.view'],
+        ['GET', '/api/housekeeping/tasks/{id}/history', 'rooms.housekeeping.view_history'],
+        // The endpoint answers anyone who may assign or clean; the probe names the wider one.
+        ['GET', '/api/housekeeping/assignees', 'rooms.housekeeping.clean'],
+        ['POST', '/api/housekeeping/tasks/{id}/assign', 'rooms.housekeeping.assign', '', ['assigned_to' => 1]],
+        ['POST', '/api/housekeeping/tasks/{id}/start', 'rooms.housekeeping.clean', '', ['version' => 1]],
+        ['POST', '/api/housekeeping/tasks/{id}/clean', 'rooms.housekeeping.clean', '', ['version' => 1]],
+        ['POST', '/api/housekeeping/tasks/{id}/inspect', 'rooms.housekeeping.inspect', '', ['version' => 1]],
+        ['POST', '/api/housekeeping/tasks/{id}/send-back', 'rooms.housekeeping.send_back', '', ['reason' => 'Matrix probe', 'version' => 1]],
+        ['POST', '/api/housekeeping/tasks/{id}/void', 'rooms.housekeeping.void', '', ['reason' => 'Matrix probe', 'version' => 1]],
+        ['GET', '/api/housekeeping-settings', 'rooms.housekeeping.view'],
+        ['GET', '/api/work-orders', 'rooms.workorder.view'],
+        ['POST', '/api/work-orders', 'rooms.workorder.report', '', ['title' => 'Matrix probe', 'location' => 'Lobby']],
+        ['GET', '/api/work-orders/assignees', 'rooms.workorder.update'],
+        ['GET', '/api/work-orders/{id}', 'rooms.workorder.view'],
+        ['PATCH', '/api/work-orders/{id}', 'rooms.workorder.update', '', ['title' => 'Matrix probe', 'version' => 1]],
+        ['GET', '/api/work-orders/{id}/history', 'rooms.workorder.view_history'],
+        ['POST', '/api/work-orders/{id}/assign', 'rooms.workorder.update', '', ['assigned_to' => 1, 'version' => 1]],
+        ['POST', '/api/work-orders/{id}/start', 'rooms.workorder.update', '', ['version' => 1]],
+        ['POST', '/api/work-orders/{id}/complete', 'rooms.workorder.update', '', ['version' => 1]],
+        ['POST', '/api/work-orders/{id}/void', 'rooms.workorder.void', '', ['reason' => 'Matrix probe', 'version' => 1]],
+        ['POST', '/api/work-orders/{id}/reopen', 'rooms.workorder.void', '', ['reason' => 'Matrix probe', 'version' => 1]],
+        ['POST', '/api/work-orders/{id}/link-service', 'rooms.workorder.update', '', ['service_status' => 'maintenance', 'reason' => 'Matrix probe', 'version' => 1]],
+        ['PUT', '/api/housekeeping-settings', 'settings.housekeeping.manage', '', ['reason' => 'Matrix probe', 'inspection_required' => false]],
+        ['GET', '/api/time-settings', 'settings.payroll.view'],
+        ['PUT', '/api/time-settings', 'settings.payroll.edit', '', ['reason' => 'Matrix probe', 'breaks_enabled' => true]],
+        ['GET', '/api/pay-periods', 'staff.time.view'],
+        ['GET', '/api/time/status', 'staff.time.view'],
+        ['POST', '/api/time/clock-in', 'staff.time.clock'],
+        ['POST', '/api/time/clock-out', 'staff.time.clock'],
+        ['POST', '/api/time/break-start', 'staff.time.clock'],
+        ['POST', '/api/time/break-end', 'staff.time.clock'],
+        ['GET', '/api/time-entries', 'staff.time.view'],
+        ['GET', '/api/time-entries/{id}', 'staff.time.view'],
+        ['GET', '/api/time-entries/{id}/history', 'staff.time.view'],
+        ['POST', '/api/time-entries', 'staff.time.correct', '', ['reason' => 'Matrix probe']],
+        ['PATCH', '/api/time-entries/{id}', 'staff.time.correct', '', ['reason' => 'Matrix probe']],
+        ['POST', '/api/time-entries/{id}/void', 'staff.time.correct', '', ['reason' => 'Matrix probe']],
+        ['GET', '/api/timesheets', 'staff.time.view'],
+        ['GET', '/api/timesheets/{user_id}/{period_start}', 'staff.time.view'],
+        ['GET', '/api/timesheets/{user_id}/{period_start}/history', 'staff.time.view'],
+        // Someone else's timesheet (the probe's user id is nobody's), so approving rights decide.
+        ['POST', '/api/timesheets/{user_id}/{period_start}/submit', 'staff.timesheet.approve'],
+        ['POST', '/api/timesheets/{user_id}/{period_start}/approve', 'staff.timesheet.approve'],
+        ['POST', '/api/timesheets/{user_id}/{period_start}/reopen', 'staff.timesheet.approve', '', ['reason' => 'Matrix probe']],
+        ['PATCH', '/api/reservation-rules', 'settings.reservation_rule.manage', '', ['reason' => 'Matrix probe']],
+        ['GET', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
+        ['POST', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
+        ['POST', '/api/reservations/{id}/rebook', 'front_desk.reservation.manage', '', ['reason' => 'Matrix probe']],
         // Guests
         ['GET', '/api/guests', 'guests.guest.view'],
         ['GET', '/api/guests/stats', 'guests.guest.view'],
@@ -234,7 +296,8 @@ class PermissionMatrixApiTest extends TestCase
      */
     private function urlFor(string $template, string $query): string
     {
-        $path = strtr($template, ['{id}' => self::MISSING_ID, '{lineId}' => self::MISSING_ID, '{transition}' => 'check-in']);
+        $path = strtr($template, ['{id}' => self::MISSING_ID, '{lineId}' => self::MISSING_ID, '{transition}' => 'check-in',
+            '{user_id}' => self::MISSING_ID, '{period_start}' => '2026-01-01']);
         $params = 'property_id=' . $this->propertyId . ($query !== '' ? '&' . $query : '');
 
         return "$path?$params";

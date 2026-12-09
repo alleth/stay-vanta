@@ -23,6 +23,8 @@ const EVENT_LABELS = {
   checked_out: 'Checked out',
   cancelled: 'Cancelled',
   cancelled_after_payment: 'Cancelled after payment',
+  marked_no_show: 'Marked no-show',
+  rebooked: 'Rebooked',
   deleted: 'Deleted',
   booking_reference_added: 'Booking ID added',
   // Invoice
@@ -35,6 +37,17 @@ const EVENT_LABELS = {
   refund_recorded: 'Refund recorded',
   refunded: 'Refunded',
   refunded_on_cancel: 'Downpayment refunded',
+}
+
+// Deposit events share names with invoice ones ("refunded"), so they have their own.
+const DEPOSIT_LABELS = {
+  received: 'Deposit received',
+  applied: 'Deposit applied to invoice',
+  transferred: 'Deposit moved',
+  refunded: 'Deposit refunded',
+  refunded_on_cancel: 'Deposit refunded on cancellation',
+  retained: 'Deposit retained',
+  voided: 'Deposit voided',
 }
 
 const FIELD_LABELS = {
@@ -54,6 +67,8 @@ const FIELD_LABELS = {
   additional_beds: 'Additional beds',
   checked_in_at: 'Checked in at',
   checked_out_at: 'Checked out at',
+  hold_until: 'Held until',
+  no_show_at: 'Marked no-show at',
   beneficiaries: 'Senior/PWD',
   extras: 'Extra charges',
 }
@@ -81,16 +96,29 @@ function describeValue(field, value, roomName) {
   if (field === 'extras') {
     return value.length ? value.map((x) => `${x.name} ×${x.quantity}`).join(', ') : 'none'
   }
-  if (field === 'checked_in_at' || field === 'checked_out_at') return fmtWhen(`${value}Z`.replace(' ', 'T'))
+  if (['checked_in_at', 'checked_out_at', 'hold_until', 'no_show_at'].includes(field)) return fmtWhen(`${value}Z`.replace(' ', 'T'))
   return String(value)
 }
 
 // Before → after lines for a reservation event, and the flags a transition set.
 function changeLines(item, roomName) {
   const changes = item.changes ?? {}
+  // Rebook records one event on each side, naming the other.
+  if (item.event === 'rebooked') {
+    return [
+      changes.rebooked_to && `replaced by reservation #${changes.rebooked_to}`,
+      changes.rebooked_from && `replaces reservation #${changes.rebooked_from}`,
+      Number(changes.deposit_moved) > 0 && `deposit moved: ${formatMoney(changes.deposit_moved)}`,
+      changes.charges_reversed === true && FLAG_TEXT.charges_reversed,
+    ].filter(Boolean)
+  }
   if (changes.after || changes.before) return [] // creation / deletion: the whole reservation, not a diff
   const lines = []
   for (const [field, change] of Object.entries(changes)) {
+    if (field === 'deposit_retained') {
+      if (Number(change) > 0) lines.push(`deposit kept: ${formatMoney(change)}`)
+      continue
+    }
     if (FLAG_TEXT[field]) {
       if (change === true) lines.push(FLAG_TEXT[field])
       continue
@@ -132,13 +160,16 @@ export default function ReservationHistory({ reservationId, rooms = [] }) {
         <ol className="m-0 list-none space-y-2 p-0">
           {data.history.map((item) => {
             const isInvoice = item.source === 'invoice'
-            const lines = isInvoice ? [] : changeLines(item, roomName)
+            const isDeposit = item.source === 'deposit'
+            const lines = isInvoice || isDeposit ? [] : changeLines(item, roomName)
             return (
               <li key={item.id}
                 className={`flex justify-between gap-3 border-l-2 pl-3 text-sm ${isInvoice ? 'border-line' : 'border-accent'}`}>
                 <div className="min-w-0">
                   <div>
-                    <span className="font-semibold">{EVENT_LABELS[item.event] ?? item.event}</span>
+                    <span className="font-semibold">
+                      {(isDeposit ? DEPOSIT_LABELS : EVENT_LABELS)[item.event] ?? item.event}
+                    </span>
                     {isInvoice && (
                       <span className="text-muted"> · Invoice #{String(item.invoice_id).padStart(4, '0')}</span>
                     )}
@@ -148,6 +179,12 @@ export default function ReservationHistory({ reservationId, rooms = [] }) {
                   {isInvoice && item.line && <div className="text-xs text-muted">{item.line}</div>}
                   {isInvoice && item.method && (
                     <div className="text-xs text-muted">Returned by {refundMethodLabel(item.method)}</div>
+                  )}
+                  {isDeposit && item.method && (
+                    <div className="text-xs text-muted">
+                      {refundMethodLabel(item.method)}
+                      {item.transaction_reference && <> · Ref. {item.transaction_reference}</>}
+                    </div>
                   )}
                   {(item.invoice_number || item.or_number) && (
                     <div className="text-xs text-muted">

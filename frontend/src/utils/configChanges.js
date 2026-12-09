@@ -16,6 +16,10 @@ export const ENTITY_LABELS = {
   inventory_category: 'Inventory category',
   inventory_item: 'Inventory item',
   property: 'Property',
+  deposit_date_rule: 'Deposit date limits',
+  reservation_rule: 'Hold rules',
+  time_settings: 'Breaks',
+  pay_period: 'Pay period',
 }
 
 export const EVENT_LABELS = {
@@ -67,11 +71,28 @@ const FIELD_LABELS = {
   recipe: 'Recipe',
   options: 'Options',
   option_prices: 'Option prices',
+  max_days_back: 'Days back',
+  previous_month_until_day: 'Previous month open until day',
+  hold_latest_days_before: 'Latest hold, days before check-in',
+  hold_latest_time: 'Latest hold time',
+  breaks_enabled: 'Staff can record breaks',
+  breaks_paid: 'Breaks are paid',
+  period_type: 'Period type',
+  cutoff_1: 'First cut-off day',
+  cutoff_2: 'Second cut-off day',
+  week_start: 'Week starts on',
+  anchor_date: 'First day of a period',
+  effective_from: 'Starts',
 }
 
 const MONEY = new Set(['base_rate', 'amount', 'price', 'subscription_fee'])
 // What a creation or baseline shows of the row: the fields that say what it is.
-const SUMMARY_FIELDS = ['base_rate', 'multiplier', 'amount', 'price', 'subscription_fee', 'room_type', 'is_active']
+const SUMMARY_FIELDS = ['base_rate', 'multiplier', 'amount', 'price', 'subscription_fee', 'room_type', 'is_active',
+  'max_days_back', 'previous_month_until_day', 'hold_latest_days_before', 'hold_latest_time',
+  'breaks_enabled', 'breaks_paid', 'period_type', 'cutoff_1', 'cutoff_2', 'week_start', 'anchor_date', 'effective_from']
+
+const PERIOD_TYPES = { semi_monthly: 'Semi-monthly', monthly: 'Monthly', weekly: 'Weekly', biweekly: 'Biweekly' }
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 export const entityLabel = (type) => ENTITY_LABELS[type] ?? type
 export const eventLabel = (event) => EVENT_LABELS[event] ?? event
@@ -86,6 +107,10 @@ export function formatValue(field, value, roomName = (id) => `#${id}`) {
   if (field === 'multiplier') return `×${Number(value)}`
   if (field === 'room_id') return `Room ${roomName(value)}`
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (field === 'breaks_enabled' || field === 'breaks_paid') return Number(value) ? 'yes' : 'no'
+  if (field === 'period_type') return PERIOD_TYPES[value] ?? String(value)
+  if (field === 'week_start') return WEEKDAYS[Number(value)] ?? String(value)
+  if ((field === 'cutoff_1' || field === 'cutoff_2') && Number(value) === 31) return 'Last day of the month'
   if (Array.isArray(value)) return value.length === 0 ? 'none' : `${value.length} item(s)`
   if (typeof value === 'object') return 'changed'
   return String(value)

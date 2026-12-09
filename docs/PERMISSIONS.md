@@ -48,7 +48,11 @@ Approved 2026-10-03. They explain the catalog; follow them when you add to it.
   hierarchy are not permissions (see "Rules that stay outside permissions").
 
 Holders: **PO** = Platform Owner (`owner`), **M** = Manager (`admin`), **FD** = Front Desk Staff
-(`receptionist`). Until step 10b the Platform Owner also held 24 hotel permissions (marked †) only
+(`receptionist`), **HK** Housekeeping, **MT** Maintenance, **CA** Cashier (the catalog's "POS Cashier"),
+**SK** Storekeeper, **AC** Accountant, **OW** Property Owner (`property_owner`). **The Property Owner holds
+everything M holds plus `staff.manager.oversee`**, derived in code from the Manager's set, so a row listing
+M also means the Property Owner and only the marker row lists OW. Because it is a strict superset of the
+Manager, a Manager can never manage or assign it (`StaffHierarchy`). Until step 10b the Platform Owner also held 24 hotel permissions (marked †) only
 because those endpoints had no check, or checked `owner, admin` (F3, `BACKLOG.md`). Since 10b the
 platform flag grants only what PO holds below: the platform, the properties' records and their
 Managers (`staff.account.*`, kept: managing Managers was always theirs), and support access.
@@ -71,39 +75,55 @@ several properties.
 | `platform.role.manage` | PO | Platform Owner (platform flag) | yes | Platform |
 | `operations.today.view` | M, FD | Manager, Front Desk, Property Owner, Housekeeping, Maintenance | | Operations |
 | `operations.staff.view` | M | Manager, Property Owner | | Operations |
-| `finance.collections.view` | M, FD | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Finance |
-| `finance.collections.view_range` | M | Manager, Accountant, Property Owner | | Finance |
-| `finance.analytics.view` | M | Manager, Accountant, Property Owner | | Finance |
-| `finance.invoice.view` | M, FD | Manager, Front Desk, Accountant, Property Owner | | Finance |
-| `finance.invoice.settle` | M, FD | Manager, Front Desk, Accountant | | Finance |
-| `finance.invoice.reverse` | M | Manager, Accountant | yes | Finance |
-| `finance.invoice.refund` | M | Manager, Accountant | yes | Finance |
-| `finance.receipt_series.manage` | M | Manager, Accountant | | Finance |
-| `finance.collections.export` | M | Manager, Accountant, Property Owner | | Finance |
-| `finance.invoice.export` | M | Manager, Accountant | | Finance |
-| `front_desk.reservation.view` | M, FD | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Front Desk |
+| `finance.collections.view` | M, FD, CA, AC | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Finance |
+| `finance.collections.view_range` | M, AC | Manager, Accountant, Property Owner | | Finance |
+| `finance.analytics.view` | M, AC | Manager, Accountant, Property Owner | | Finance |
+| `finance.invoice.view` | M, FD, AC | Manager, Front Desk, Accountant, Property Owner | | Finance |
+| `finance.invoice.settle` | M, FD, AC | Manager, Front Desk, Accountant | | Finance |
+| `finance.invoice.reverse` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.invoice.refund` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.receipt_series.manage` | M, AC | Manager, Accountant | | Finance |
+| `finance.collections.export` | M, AC | Manager, Accountant, Property Owner | | Finance |
+| `finance.invoice.export` | M, AC | Manager, Accountant | | Finance |
+| `finance.deposit.record` | M, FD, AC | Manager, Front Desk, Accountant | | Finance |
+| `finance.deposit.refund` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.deposit.backdate` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.deposit.void` | M, AC | Manager, Accountant | yes | Finance |
+| `front_desk.reservation.view` | M, FD, CA, AC | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Front Desk |
 | `front_desk.reservation.manage` | M, FD | Manager, Front Desk | | Front Desk |
 | `front_desk.reservation.backdate` | M | Manager | yes | Front Desk |
 | `front_desk.reservation.correct` | M | Manager | yes | Front Desk |
 | `front_desk.reservation.delete` | M | Manager | yes | Front Desk |
 | `front_desk.reservation.export` | M | Manager | | Front Desk |
-| `guests.guest.view` | M, FD | Manager, Front Desk, POS Cashier, Property Owner | | Guests |
-| `guests.guest.manage` | M, FD | Manager, Front Desk, POS Cashier | | Guests |
+| `guests.guest.view` | M, FD, CA | Manager, Front Desk, POS Cashier, Property Owner | | Guests |
+| `guests.guest.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | Guests |
 | `guests.guest.export` | M | Manager | | Guests |
 | `guests.guest.view_history` | M | Manager, Property Owner | | Guests |
-| `pos.sale.view` | M, FD | Manager, Front Desk, POS Cashier, Accountant, Property Owner | | POS |
-| `pos.sale.manage` | M, FD | Manager, Front Desk, POS Cashier | | POS |
+| `pos.sale.view` | M, FD, CA, AC | Manager, Front Desk, POS Cashier, Accountant, Property Owner | | POS |
+| `pos.sale.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | POS |
 | `pos.sale.cancel_paid` | M | Manager | yes | POS |
 | `pos.menu.manage` | M | Manager | | POS |
-| `rooms.room.view` | M, FD | Manager, Front Desk, Housekeeping, Maintenance, Property Owner | | Rooms |
-| `rooms.room.update_status` | M, FD | Manager, Front Desk, Housekeeping, Maintenance | | Rooms |
+| `rooms.room.view` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance, Property Owner | | Rooms |
+| `rooms.room.update_status` | M, FD, MT | Manager, Front Desk, Housekeeping, Maintenance | | Rooms |
 | `rooms.room.remove_from_service` | M | Manager | | Rooms |
 | `rooms.room.view_history` | M | Manager, Property Owner | | Rooms |
-| `inventory.item.view` | M, FD | Manager, Front Desk, Storekeeper, Property Owner | | Inventory |
-| `inventory.item.manage` | M | Manager, Storekeeper | | Inventory |
-| `inventory.category.manage` | M | Manager, Storekeeper | | Inventory |
-| `inventory.stock.adjust` | M | Manager, Storekeeper | | Inventory |
-| `settings.property.view` | PO, M, FD | every property role | | Settings |
+| `rooms.housekeeping.view` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
+| `rooms.housekeeping.clean` | M, FD, HK | Manager, Front Desk, Housekeeping |  | Rooms |
+| `rooms.housekeeping.assign` | M | Manager |  | Rooms |
+| `rooms.housekeeping.inspect` | M | Manager |  | Rooms |
+| `rooms.housekeeping.send_back` | M | Manager | yes | Rooms |
+| `rooms.housekeeping.void` | M | Manager | yes | Rooms |
+| `rooms.housekeeping.view_history` | M | Manager, Property Owner |  | Rooms |
+| `rooms.workorder.view` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
+| `rooms.workorder.report` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance |  | Rooms |
+| `rooms.workorder.update` | M, MT | Manager, Maintenance |  | Rooms |
+| `rooms.workorder.void` | M | Manager | yes | Rooms |
+| `rooms.workorder.view_history` | M | Manager, Property Owner |  | Rooms |
+| `inventory.item.view` | M, FD, SK | Manager, Front Desk, Storekeeper, Property Owner | | Inventory |
+| `inventory.item.manage` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.category.manage` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.stock.adjust` | M, SK | Manager, Storekeeper | | Inventory |
+| `settings.property.view` | PO, M, FD, HK, MT, CA, SK, AC | every property role | | Settings |
 | `settings.configuration.view` | M, FD | Manager, Front Desk, Property Owner | | Settings |
 | `settings.room.manage` | M | Manager | | Settings |
 | `settings.room_rate.manage` | M | Manager | | Settings |
@@ -111,18 +131,33 @@ several properties.
 | `settings.extra_charge.manage` | M | Manager | | Settings |
 | `settings.change_log.view` | M | Manager, Property Owner | | Settings |
 | `settings.role.view` | M | Manager, Property Owner | | Settings |
+| `settings.deposit_rule.manage` | M | Manager | yes | Settings |
+| `settings.reservation_rule.manage` | M | Manager | yes | Settings |
+| `settings.payroll.view` | M | Manager, Property Owner | | Settings |
+| `settings.payroll.edit` | M | Manager | yes | Settings |
+| `settings.housekeeping.manage` | M | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
+| `staff.time.clock` | M, FD, HK, MT, CA, SK, AC | every property role | | Staff |
+| `staff.time.view` | M, FD, HK, MT, CA, SK, AC | every property role | | Staff |
+| `staff.time.view_all` | M | Manager, Property Owner | | Staff |
+| `staff.time.correct` | M | Manager | yes | Staff |
+| `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
+| `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-48 permissions: 3 platform, 45 property.
+72 permissions: 3 platform, 69 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
+migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
+`staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
+read it. It is elevated, held only by the Property Owner, and refused for custom roles (`RoleDefinitions`).
 
 ## Endpoint map
 
 | Endpoint (action) | Permission | Notes |
 |---|---|---|
 | `GET /platform/dashboard` | `platform.dashboard.view` | |
-| `POST /properties`, `PATCH/PUT /properties/{id}` | `platform.property.manage` | |
+| `POST /properties`, `PATCH/PUT /properties/{id}` | `platform.property.manage` | `POST` with `manager` (the property's first Manager, same transaction) also needs `staff.account.manage` |
 | `GET /properties` | `settings.property.view` | Staff see their own property only; the Platform Owner sees all, with Managers (scope, not permission) |
 | `GET /operations/today` | `operations.today.view` | Staff and activity sections only with `operations.staff.view` |
 | `GET /operations/activity` | `operations.staff.view` | |
@@ -132,9 +167,32 @@ several properties.
 | `POST /invoices/{id}/settle` | `finance.invoice.settle` | Locked, recorded once; a second settle is 400 |
 | `POST /reservations/{id}/reverse-room-charge` | `finance.invoice.reverse` | Front Desk's Reverse room charge: needs `reason`; open invoice only |
 | `POST /invoices/{id}/lines/{lineId}/reverse` | `finance.invoice.reverse` | Needs `reason`; open invoices only (build step 6) |
-| `POST /invoices/{id}/refund` | `finance.invoice.refund` | Needs `reason`, `amount`, `method`; settled invoices only, up to what's refundable; a repeated `refund_key` is 409 (build step 7c) |
+| `POST /invoices/{id}/refund` | `finance.invoice.refund` | Needs `reason`, `amount`, `method`; settled invoices only, up to what was paid (applied deposits included) less earlier refunds; a repeated `refund_key` is 409 (build step 7c) |
 | `POST/PATCH/PUT/DELETE /receipt-series…` | `finance.receipt_series.manage` | |
-| `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
+| `POST /reservations/{id}/deposits` (and `deposit` on `POST /reservations`) | `finance.deposit.record` | Online or Direct Booking, booked or checked in; booklets registered; never more than the quoted total; a repeated `deposit_key` is 409. Not kept in read-only |
+| `POST /deposits/{id}/refund` | `finance.deposit.refund` | Needs `reason`, `amount`, `method`, `refund_key`; a retained deposit, or a held one in full. Kept in read-only |
+| `received_date` earlier than today (with a deposit, either way above) | `finance.deposit.backdate` | Needs `received_reason`; within the property's deposit date rules. Not kept in read-only |
+| `POST /deposits/{id}/void` | `finance.deposit.void` | Needs `reason`; a held deposit dated a day the rules still open. Not kept in read-only |
+| `GET /deposit-date-check` | `finance.deposit.record` | Whether a received date is allowed; covering exports (any day) shown to those who may backdate. `for=void` needs `finance.deposit.void` instead |
+| `GET /deposit-date-rules` | `settings.configuration.view` | |
+| `PATCH /deposit-date-rules` | `settings.deposit_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
+| `GET /reservations`, `GET /reservations/stats`, `GET /reservations/{id}` | `front_desk.reservation.view` | |
+| `GET /reservation-rules` | `front_desk.reservation.view` | How long a booking may be held; no names of who changed it |
+| `PATCH /reservation-rules` | `settings.reservation_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
+| `GET /time-settings` | `settings.payroll.view` | Break settings and the pay period (Time keeping T1) |
+| `PUT /time-settings` | `settings.payroll.edit` | Needs `reason`; recorded in `config_changes` (`time_settings`, `pay_period`). Not kept in read-only |
+| `GET /pay-periods` | `staff.time.view` | The periods the property's pay-period schedule cuts; nothing before a schedule is set |
+| `GET /time/status` | `staff.time.view` | Your open entry here, whether you are on a break, the break settings and the hotel timezone |
+| `POST /time/clock-in` | `staff.time.clock` | Your own, at the server's time (a time in the body is 422). One open entry across all properties. Not in read-only |
+| `POST /time/clock-out`, `POST /time/break-end` | `staff.time.clock` | Your own; **wind-down**: allowed in read-only (a clock-out then ends an open break) |
+| `POST /time/break-start` | `staff.time.clock` | Your own, only where a Manager turned breaks on. Not wind-down |
+| `GET /time-entries`, `GET /time-entries/{id}`, `GET /time-entries/{id}/history` | `staff.time.view` | Your own; anyone's at the property with `staff.time.view_all` (403 otherwise); another property's is 404 |
+| `POST /time-entries`, `PATCH /time-entries/{id}`, `POST /time-entries/{id}/void` | `staff.time.correct` | Needs `reason`; **never your own entry** (K1); a submitted or approved period refuses them. **Wind-down**: only a `PATCH` of `clocked_out_at` alone on an open entry works in read-only |
+| `GET /timesheets`, `GET /timesheets/{user_id}/{period_start}`, `…/history` | `staff.time.view` | Your own; anyone's with `staff.time.view_all` (403 otherwise); a leaver stays visible for the periods they belonged |
+| `POST /timesheets/{user_id}/{period_start}/submit` | `staff.time.clock` (yourself) or `staff.timesheet.approve` (someone else) | A finished period only; records both people when on someone's behalf. Not in read-only |
+| `POST …/approve`, `POST …/reopen` | `staff.timesheet.approve` | **Never your own** (K1); approve is refused for whoever prepared the submit; reopen needs `reason` |
+| `POST /reservations/{id}/rebook` | `front_desk.reservation.manage` | Needs `reason`; only a booking holding a deposit. Not wind-down |
+| `GET /reservations/{id}/no-show`, `POST /reservations/{id}/no-show` | `front_desk.reservation.manage` | Only a booking, from its check-in date; needs `reason` when posted charges are reversed. Not wind-down |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |
 | Booking or moving a check-in before today | `front_desk.reservation.backdate` | Rule kept: a walk-in without it is forced to today, not refused. Needs `reason` (step 8) |
 | Editing a checked-in/checked-out stay | `front_desk.reservation.correct` | Refused with **400**, not 403, today; Phase 1 keeps the status code. Needs `reason` (step 8) |
@@ -148,6 +206,21 @@ several properties.
 | `GET /rooms` | `rooms.room.view` | |
 | `POST /rooms/{id}/service` | `rooms.room.update_status` | Service availability (G4): `service_status` (in_service \| maintenance \| out_of_service) and `reason`. Starting maintenance and taking a room out of service need a reason; out of service, and back from it, also need `rooms.room.remove_from_service` (Managers). Recorded in `room_events` |
 | `GET /rooms/{id}/history` | `rooms.room.view_history` | A room's service history (G4, R1): before, after, who, why, request id. Managers only |
+| `GET /housekeeping/board`, `/housekeeping/tasks`, `/housekeeping/tasks/{id}`, `GET /housekeeping-settings` | `rooms.housekeeping.view` | Rooms R1. Room numbers and dates only, never a guest. |
+| `GET /housekeeping/tasks/{id}/history` | `rooms.housekeeping.view_history` | Managers |
+| `GET /housekeeping/assignees` | `rooms.housekeeping.assign` (or `.clean`) | People at this property who hold `.clean` |
+| `POST /housekeeping/tasks/{id}/assign` | `rooms.housekeeping.assign` (yourself: `.clean`) | The person must hold `.clean` here (400 otherwise); needs `version` |
+| `POST /housekeeping/tasks/{id}/start`, `/clean` | `rooms.housekeeping.clean` | Not on a task assigned to someone else unless you hold `.assign`. Not kept in read-only |
+| `POST /housekeeping/tasks/{id}/inspect` | `rooms.housekeeping.inspect` | **Never the person who cleaned it** (403) |
+| `POST /housekeeping/tasks/{id}/send-back`, `/void` | `rooms.housekeeping.send_back`, `rooms.housekeeping.void` | Need `reason` |
+| `GET /work-orders`, `/work-orders/{id}` | `rooms.workorder.view` | Rooms R2. A repair or problem for a room or a common area; room numbers only, never a guest. |
+| `GET /work-orders/{id}/history` | `rooms.workorder.view_history` | Managers |
+| `POST /work-orders` | `rooms.workorder.report` | `room_id` or a `location`, `title`, `priority` (an urgent one reaches Activity) |
+| `PATCH /work-orders/{id}`, `POST /work-orders/{id}/assign`, `/start`, `/complete` | `rooms.workorder.update` | Need `version`. The assignee must hold `.update` here (400 otherwise). Completing never returns a room to service |
+| `GET /work-orders/assignees` | `rooms.workorder.update` | People at this property who hold `.update` |
+| `POST /work-orders/{id}/void`, `/reopen` | `rooms.workorder.void` | Need `reason` |
+| `POST /work-orders/{id}/link-service` | `rooms.workorder.update` and `rooms.room.update_status` | Changes the room's service status through the same code as `POST /rooms/{id}/service` (out of service also needs `rooms.room.remove_from_service`, a reason where that asks for one) and keeps a pointer to the `room_events` row |
+| `PUT /housekeeping-settings` | `settings.housekeeping.manage` | Needs `reason`; recorded in `config_changes` (`housekeeping_settings`) |
 | `PATCH/PUT /rooms/{id}` | `rooms.room.update_status` | Changing number or type needs `settings.room.manage`. Occupancy can't be set by hand since G4 (R4): a different `status` is 400; service goes through `POST /rooms/{id}/service` |
 | `POST /rooms`, `DELETE /rooms/{id}` | `settings.room.manage` | |
 | `GET /inventory-items`, `/inventory-items/{id}`, `/inventory-categories`, `/stock-movements` | `inventory.item.view` | |
@@ -189,11 +262,12 @@ allows: `report` | `grace` | `read_only` | `suspend`, B5):
 
 - **Grace (7 days):** everything, with a warning.
 - **Read-only (30 days):** every `view` permission (`Permissions::isView()`) plus
-  `Permissions::READ_ONLY_KEEPS`: settling invoices, recording refunds (invoice and POS), and
+  `Permissions::READ_ONLY_KEEPS`: settling invoices, recording refunds (invoice, POS and deposit), and
   account security (deactivate, reactivate, reset a password; creating an account is refused, B2).
-  `Permissions::WIND_DOWN` (`front_desk.reservation.manage`) is withheld but still allowed for two
-  named actions through `authorizeWindDown()`: checking a guest out, and posting the room charge of
-  a stay that has started (B1). A refusal caused by the subscription says so; one the role never
+  `Permissions::WIND_DOWN` (`front_desk.reservation.manage`, and for time keeping `staff.time.clock`
+  and `staff.time.correct`) is withheld but still allowed for named actions through
+  `authorizeWindDown()`: checking a guest out, posting the room charge of a stay that has started
+  (B1), clocking out and ending a break, and a Manager closing a forgotten open entry (K7). A refusal caused by the subscription says so; one the role never
   allowed doesn't.
 - **Suspended:** nothing; sign-in is refused (403, recorded as `sign_in_refused`).
 

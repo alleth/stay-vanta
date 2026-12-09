@@ -16,6 +16,10 @@ use Cake\Validation\Validator;
  */
 class ExtraChargesTable extends Table
 {
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -40,6 +44,10 @@ class ExtraChargesTable extends Table
         $this->belongsTo('Properties');
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator

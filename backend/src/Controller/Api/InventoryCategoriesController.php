@@ -19,7 +19,7 @@ class InventoryCategoriesController extends AppController
         $this->authorize(Permissions::INVENTORY_ITEM_VIEW);
         $categories = $this->fetchTable('InventoryCategories');
         $query = $this->scopeToProperty(
-            $categories->find()->contain(['ParentCategories'])->orderBy(['InventoryCategories.name' => 'ASC'])
+            $categories->find()->contain(['ParentCategories'])->orderBy(['InventoryCategories.name' => 'ASC']),
         );
 
         $this->set('categories', $query->all());

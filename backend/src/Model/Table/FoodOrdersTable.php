@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Model\Table;
 
 use App\Event\EventContext;
+use App\Model\DuplicateRequestException;
 use App\Model\Entity\FoodOrder;
 use App\Model\Finance\DuplicateRefundException;
 use App\Model\StatutoryDiscount;
@@ -12,6 +13,7 @@ use Cake\ORM\TableRegistry;
 use Cake\Validation\Validator;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * FoodOrders model — the order lifecycle and its side effects.
@@ -41,6 +43,10 @@ class FoodOrdersTable extends Table
      */
     public const STATUTORY_DISCOUNT = StatutoryDiscount::RATE;
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -62,6 +68,10 @@ class FoodOrdersTable extends Table
         $this->hasMany('FoodOrderDiscounts', ['dependent' => true]);
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator->inList('status', self::STATUSES);
@@ -153,6 +163,12 @@ class FoodOrdersTable extends Table
         }
 
         $this->assertOwnReferences($payload, $propertyId);
+        // A repeat is answered before the rules that may have changed since the
+        // first copy (the guest checked out); checked again in the transaction.
+        $requestKey = $payload['request_key'] ?? null;
+        if ($requestKey !== null && $this->exists(['property_id' => $propertyId, 'request_key' => $requestKey])) {
+            throw new DuplicateRequestException('This order was already placed.');
+        }
 
         $paymentStatus = $payload['payment_status'] ?? 'unpaid';
         $guestId = $payload['guest_id'] ?? null;
@@ -219,7 +235,11 @@ class FoodOrdersTable extends Table
                 $propertyId,
                 $receptionistId,
                 $context,
+                $requestKey,
             ): FoodOrder {
+                if ($requestKey !== null && $this->exists(['property_id' => $propertyId, 'request_key' => $requestKey])) {
+                    throw new DuplicateRequestException('This order was already placed.');
+                }
                 $menus = TableRegistry::getTableLocator()->get('FoodMenuItems');
                 $orderItems = TableRegistry::getTableLocator()->get('FoodOrderItems');
                 $orderItemOptions = TableRegistry::getTableLocator()->get('FoodOrderItemOptions');
@@ -240,7 +260,15 @@ class FoodOrdersTable extends Table
                     'cooking_charge' => $cookingCharge,
                     'total' => 0,
                 ]);
-                $this->saveOrFail($order);
+                $order->set('request_key', $requestKey);
+                try {
+                    $this->saveOrFail($order);
+                } catch (Throwable $e) {
+                    if (DuplicateRequestException::isKeyClash($e)) {
+                        throw new DuplicateRequestException('This order was already placed.', 0, $e);
+                    }
+                    throw $e;
+                }
 
                 $subtotal = 0.0;
                 foreach ($items as $line) {

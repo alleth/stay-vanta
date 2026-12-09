@@ -115,14 +115,14 @@ class PlatformRolesApiTest extends TestCase
         $role = $this->create(['name' => 'Operations Manager', 'copy_from' => $this->adminRoleId, 'reason' => 'Ops lead']);
         $this->assertSame('custom', $role['kind']);
         $this->assertSame('Manager', $role['template']['source']['name']);
-        $this->assertCount(45, $role['template']['permissions']);
-        $this->assertCount(45, $this->marked($role, 'template'), 'every held permission came from the template');
+        $this->assertCount(count(Permissions::ROLE_GRANTS['admin']), $role['template']['permissions']);
+        $this->assertCount(count(Permissions::ROLE_GRANTS['admin']), $this->marked($role, 'template'), 'every held permission came from the template');
         $this->assertSame(['added' => [], 'removed' => []], $role['since_creation']);
         $this->assertSame(['total' => 0, 'properties' => []], $role['memberships']);
 
         $events = $this->events($role['id']);
         $this->assertSame(RoleEventsTable::ROLE_COPIED, $events[0]->event_type);
-        $this->assertCount(46, $events, 'the copy and one grant per permission');
+        $this->assertCount(1 + count(Permissions::ROLE_GRANTS['admin']), $events, 'the copy and one grant per permission');
         $this->assertSame([$events[0]->correlation_id], array_values(array_unique(array_map(fn($e) => $e->correlation_id, $events))));
         $this->assertSame($this->userIdFor($this->ownerToken), (int)$events[0]->actor_id);
         $this->assertSame(['web', 'Ops lead'], [$events[0]->source, $events[0]->reason]);
@@ -139,6 +139,7 @@ class PlatformRolesApiTest extends TestCase
         $ledgers = [
             'access_events', 'config_changes', 'food_order_events', 'guest_events', 'invoice_events',
             'platform_setting_events', 'reservation_events', 'role_events', 'room_events', 'stock_movements',
+            'time_entry_events', 'timesheet_events', 'housekeeping_events', 'work_order_events',
         ];
         $schema = $this->connection->getSchemaCollection();
         foreach ($ledgers as $table) {
@@ -198,6 +199,67 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame(1, $this->getTableLocator()->get('Roles')->find()->where(['kind' => 'custom'])->count());
     }
 
+    public function testNamesAndCodesOfComingBuiltInRolesAreReserved(): void
+    {
+        // A built-in's display name is refused at creation, whatever its case or spacing.
+        foreach (['Housekeeping', 'cashier', '  Property   Owner ', 'POS Cashier', 'STOREKEEPER'] as $name) {
+            $this->callAs($this->ownerToken, 'POST', '/api/platform/roles', [
+                'name' => $name, 'permissions' => [Permissions::FINANCE_INVOICE_VIEW], 'reason' => 'x',
+            ]);
+            $this->assertResponseCode(400, $name);
+        }
+        $this->assertSame(0, $this->getTableLocator()->get('Roles')->find()->where(['kind' => 'custom'])->count());
+
+        // A name that merely slugs to a reserved code is allowed but never takes the code.
+        $codes = [];
+        foreach (['Housekeeping!', 'Accountant?', 'Property_Owner', 'Maintenance.'] as $name) {
+            $codes[] = $this->create(['name' => $name, 'permissions' => [Permissions::FINANCE_INVOICE_VIEW]])['code'];
+        }
+        $this->assertSame(['housekeeping-2', 'accountant-2', 'property-owner', 'maintenance-2'], $codes);
+        foreach ($codes as $code) {
+            $this->assertNotContains($code, RoleDefinitions::RESERVED_CODES);
+        }
+
+        // Renaming one to a reserved name is refused too.
+        $role = $this->detail((int)$this->getTableLocator()->get('Roles')->find()->where(['code' => 'housekeeping-2'])->firstOrFail()->id);
+        $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
+            'name' => 'Cashier', 'version' => $role['version'], 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+    }
+
+    public function testCopyingThePropertyOwnerIsRefusedBecauseItHoldsTheTierMarker(): void
+    {
+        $id = (int)$this->getTableLocator()->get('Roles')->idFor('property_owner');
+        $this->callAs($this->ownerToken, 'POST', '/api/platform/roles', [
+            'name' => 'Owner Copy', 'copy_from' => $id, 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('Property Owner role only', (string)$this->_response->getBody());
+        $this->assertSame(0, $this->getTableLocator()->get('Roles')->find()->where(['kind' => 'custom'])->count());
+    }
+
+    public function testTheTierMarkerPermissionCannotBeGivenToACustomRole(): void
+    {
+        $marker = 'staff.manager.oversee';
+        $this->callAs($this->ownerToken, 'POST', '/api/platform/roles', [
+            'name' => 'Above Manager', 'permissions' => [Permissions::FINANCE_INVOICE_VIEW, $marker], 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('Property Owner role only', (string)$this->_response->getBody());
+
+        $role = $this->create(['name' => 'Plain', 'permissions' => [Permissions::FINANCE_INVOICE_VIEW]]);
+        $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
+            'permissions' => [Permissions::FINANCE_INVOICE_VIEW, $marker], 'version' => $role['version'], 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('Property Owner role only', (string)$this->_response->getBody());
+        $this->assertSame([Permissions::FINANCE_INVOICE_VIEW], array_column(array_filter(
+            $this->detail($role['id'])['permissions'],
+            fn($p) => $p['held'],
+        ), 'permission'));
+    }
+
     public function testAnEditIsPreviewedRecordedAndRefusedWhenStale(): void
     {
         $role = $this->create(['name' => 'Desk Lead', 'copy_from' => $this->deskRoleId]);
@@ -213,7 +275,11 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([[Permissions::FINANCE_ANALYTICS_VIEW], [Permissions::INVENTORY_ITEM_VIEW]], [$preview['added'], $preview['removed']]);
         $this->assertSame(['inventory'], $preview['modules_lost']);
         $this->assertFalse($preview['stale']);
-        $this->assertCount(16, $this->events($role['id']), 'a preview writes nothing');
+        $this->assertCount(
+            1 + count(Permissions::ROLE_GRANTS['receptionist']),
+            $this->events($role['id']),
+            'a preview writes nothing',
+        );
 
         $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
             'permissions' => $wanted, 'version' => $version, 'description' => 'Runs the desk', 'reason' => 'More reporting',
@@ -224,7 +290,7 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $after['since_creation']['removed']);
         $this->assertSame([Permissions::FINANCE_ANALYTICS_VIEW], $this->marked($after, 'added'));
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $this->marked($after, 'removed'));
-        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 16));
+        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 1 + count(Permissions::ROLE_GRANTS['receptionist'])));
         $this->assertEqualsCanonicalizing([
             [RoleEventsTable::ROLE_DESCRIPTION_CHANGED, null, 'More reporting'],
             [RoleEventsTable::PERMISSION_GRANTED, Permissions::FINANCE_ANALYTICS_VIEW, 'More reporting'],
@@ -341,15 +407,17 @@ class PlatformRolesApiTest extends TestCase
         $roles = array_column($this->responseJson()['roles'], null, 'name');
         $this->assertSame('system', $roles['Manager']['kind']);
         $this->assertGreaterThanOrEqual(1, $roles['Manager']['memberships']['total']);
-        $this->assertSame(['custom', 'Manager', 45], [
+        $this->assertSame(['custom', 'Manager', count(Permissions::ROLE_GRANTS['admin'])], [
             $roles['Listed Role']['kind'], $roles['Listed Role']['copied_from']['name'], $roles['Listed Role']['permission_count'],
         ]);
         $this->assertArrayNotHasKey('Platform Owner', $roles, 'the history-only platform entry is not a property role');
 
         $this->callAs($this->ownerToken, 'GET', '/api/platform/role-history?role_id=' . $roles['Listed Role']['id']);
         $events = $this->responseJson()['events'];
-        $this->assertCount(46, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
-        $this->assertCount(46, $events, 'filtered to one role');
+        // 58 events (the copy and one grant per permission): a page holds 50.
+        $this->assertCount(50, array_filter($events, fn($e) => $e['role_name'] === 'Listed Role'));
+        $this->assertCount(50, $events, 'filtered to one role');
+        $this->assertTrue($this->responseJson()['has_more']);
         $this->assertNotNull($events[0]['actor'], 'who made it');
     }
 }

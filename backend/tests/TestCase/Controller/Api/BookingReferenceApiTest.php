@@ -57,7 +57,7 @@ class BookingReferenceApiTest extends TestCase
     }
 
     /**
-     * An online booking for today and tomorrow, with no guest (so no downpayment).
+     * An online booking for today and tomorrow, with no guest.
      *
      * @param array<string, mixed> $extra Fields to add or override.
      */
@@ -331,7 +331,9 @@ class BookingReferenceApiTest extends TestCase
         ]);
         $this->assertResponseCode(201, (string)$this->_response->getBody());
         $id = (int)$this->responseJson()['reservation']['id'];
-        $this->assertGreaterThan(0, (float)$this->getTableLocator()->get('Reservations')->get($id)->downpayment);
+        $guestId = $this->responseJson()['reservation']['guest_id'];
+        $this->assertNotEmpty($guestId);
+        $this->legacyDownpayment($id);
 
         $this->addId($id, 'AG-8', $this->adminToken);
         $this->assertResponseCode(400);

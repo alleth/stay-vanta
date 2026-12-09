@@ -82,7 +82,12 @@ Reading it:
 > The old `/api/reports/*` paths were removed in G8 (404), as were CakePHP's catch-all
 > `/api/<controller>/<action>` routes: only the routes listed here exist.
 
-- `GET|POST /api/properties` — owner-only create; the owner's index contains each property's
+- `POST /api/properties { name, type?, address?, subscription_fee?, manager? }` — owner-only
+  create. With `manager { name, email, password }` the property and its Manager account are
+  saved in one transaction (also needs `staff.account.manage`) → `{property, manager}`; a
+  refused account answers **422** with its fields as `errors["manager.email"]` etc. and
+  creates nothing. `manager` that isn't an object is **400**.
+- `GET /api/properties` — the owner's index contains each property's
   Managers as `users` (Phase 3c-2: people whose active membership's role holds
   `staff.account.manage`, by permission, never `users.role`).
 - `PATCH|PUT /api/properties/{id}` — owner-only edit, incl. `subscription_status` & `subscription_fee`.
@@ -108,12 +113,29 @@ Reading it:
   `collected` per period is **Net Collected** (the headline, same keys as before 7c-2).
 - `GET /api/finance/collections[?date=YYYY-MM-DD | ?month=&year= | ?from=&to=]` — cash movement in the window; defaults to today:
   `invoices` / `food_orders` `{total, count}` = cash in by part, `total` = **Net Collected**,
-  `collected` `{invoices, pos, total}`, `refunded` `{invoices, pos, total, by_method}`, `net`,
-  `refunds` (each: `at`, `kind` invoice|pos, `type`, `invoice_id`/`order_id`, `guest`, `amount`,
+  `deposits` `{total, count}`, `collected` `{invoices, pos, deposits, total}`, `refunded`
+  `{invoices, pos, deposits, total, by_method}`, `net`, `refunds` (each: `at`, `kind`
+  invoice|pos|deposit, `type`, `invoice_id`/`order_id` (deposits: `deposit_id`,
+  `reservation_id`), `guest`, `amount`,
   `method` (null = not recorded, pre-7c), `actor`, `recorded`, `reason`), `model`. **The month+year and from/to forms are owner/admin-only** — a receptionist may only view
   one day (Revenue → Collections). Also returns `outstanding` `{total, count}`:
   what's on the property's **open** invoices right now (Mark-paid room charges, charged food…) —
   not collected until settled, and not tied to the window.
+  **Deposits (Reservation Types):** a deposit is Collected on the day of its `received_at` (today
+  always the recording time); an invoice it is applied to is Collected at settlement for the
+  balance only; deposit refunds are Refunded on the day the money went back; `outstanding` is open
+  invoices less deposits applied to them. The collections CSV export has a `Collected (deposits)`
+  column. `GET /operations/today`'s `revenue_today` also carries `deposits`, and its activity
+  feed has `type: deposit` lines (`event` received|refunded_on_cancel|retained|refunded, `at`,
+  `actor`, `guest`, `amount` (positive), `method`, `reason`, `deposit_id`, `reservation_id`).
+  A day changed after it ended says so: `GET /finance/collections` carries `recorded_later` and
+  `voided_later`, each `{count, total, deposits: [{deposit_id, received_on, recorded_at
+  (voided_later: voided_at), actor, reason, guest, amount, method}]}`, for deposits whose received
+  day is in the window and was entered (or voided) on a later hotel day. The collections CSV adds
+  `Deposits recorded later` and `Deposits voided later` (amounts) as its last two columns. The
+  activity feed and `/history` also have the deposit event `voided`.
+  `bin/cake deposit_figures [--property N]` compares every past day's figures with the calculation
+  before deposits (read-only).
 - All report dates/weeks/months are the **hotel's** (`App.businessTimezone`, default
   Asia/Manila), not UTC — see `App\Model\BusinessTime`.
 - `GET /api/finance/seasonality[?year=YYYY]` (**Manager only**, own property) — seasonality per
@@ -138,17 +160,23 @@ Reading it:
     paid totals, oldest first), `top_sellers` (7 days, menu items only, by quantity, max 5),
     `recent` (latest 6 orders).
   - `inventory` — `items`, `out_of_stock_count` (quantity ≤ 0), `low_stock_count` (≤
-    `reorder_level`), first 5 of each, and `most_used` (Σ `out` stock movements over 7 days, max
+    `reorder_level`), first 5 of each (each item: `id, name, unit, quantity, reorder_level, tracking_type`), and `most_used` (Σ `out` stock movements over 7 days, max
     5). A parent item with live sub-items is a container and is left out of the alerts.
   - `staff` / `activity` — **admin only, `null` for a receptionist**. `staff.members` = active
     admin/receptionist accounts with `actions_today`; `activity` = the latest 8 stock movements and
     food orders merged, each with its `actor`.
   - `attention` — the counts behind the computed "Needs attention" panel (no stored
     notifications): `arrivals_pending`, `late_arrivals`, `departures_pending`,
-    `overdue_departures`, `new_bookings` (non-walk-in reservations created today),
-    `open_food_orders` (today's), `out_of_stock`, `low_stock`, `maintenance_rooms`. Operational
+    `overdue_departures`, `new_bookings` (non-walk-in reservations created today, not counting a
+    Rebook's replacement),
+    `open_food_orders` (today's), `out_of_stock`, `low_stock`, `maintenance_rooms`,
+    `holds_expired` (bookings whose hold-until has passed, any arrival date). Operational
     only: not-billed stays and open invoices belong to Finance (`/reservations?billing=not_billed`,
-    `finance/collections`' `outstanding`).
+    `finance/collections`' `outstanding`). **Rooms (R3), display only:** `rooms_to_clean` (tasks Dirty
+    or Cleaning), `rooms_to_inspect` (Cleaned and waiting for inspection; waived ones are Ready, not
+    counted), `open_work_orders` (open and in progress) and `urgent_work_orders` (the urgent ones among
+    them). Each is `null` without `rooms.housekeeping.view` / `rooms.workorder.view`, so while no role
+    holds them (until the grants migration) all four are `null`.
   - `revenue_today` `{collected, invoices, pos, refunded, net}` — the one money figure: today's
     cash movement (`collected` = cash in, `invoices`/`pos` its parts, `net` = Net Collected).
     `pos.trend` and `pos.today.paid` are paid sales net of POS refunds.
@@ -162,10 +190,20 @@ Reading it:
   Dashboard's Staff card ("View all activity"): the same merged stock-movement + food-order
   events as `operations.activity`, newest first, 25 per page → `{activity, page, has_more}`.
   `page` is 1–40 (each ledger is read to the end of the page before merging, so depth costs).
+  Rooms lines (R3), exceptions only: `{type: 'housekeeping', id, at, actor, event: 'sent_back' | 'voided',
+  room, reason, task_id}` and `{type: 'work_order', id, at, actor, event: 'reported_urgent' | 'voided' |
+  'reopened' | 'room_linked', room, location, title, priority, reason, work_order_id}`. `room` is the
+  room's number as it was then (`null` for a common area, whose place is in `location`); never a guest.
+  Routine steps (created, cleaned, inspected, ordinary reports, assignments) stay in the histories.
+  Time keeping lines (T1): `{type: 'time_entry', id, at, actor, event, person, reason}` for a
+  Manager's `entry_added_by_manager`, `entry_corrected` and `entry_voided`, and `{type: 'timesheet',
+  …, event: submitted|approved|reopened, period_start, on_behalf}` for timesheet steps. `actor` did
+  it, `person` is whose time it concerns. Clock-ins, clock-outs and breaks are never in the feed.
 
 ## Staff
 - `GET|POST /api/users` · `PATCH|PUT /api/users/{id}` (rename / activate — **can't deactivate
   your own account**) · `POST /api/users/{id}/reset-password` (also nulls `api_token`).
+  `POST` as the Platform Owner with a `property_id` that doesn't exist → 400 "That property does not exist.", nothing created.
   Since Phase 3d-1 the list (and who you may open: 404 otherwise) is the people with an active
   membership at the property, and a user row no longer embeds its `property`. Since 3d-2 the
   `role`, `role_id`, `role_name` and `property_id` of every user in these responses (the list,
@@ -178,6 +216,10 @@ Reading it:
   the history of that account (`StaffHierarchy`: their role's permissions a strict subset of yours;
   the Platform Owner: everyone); `assignable_roles` = the roles you may give a new account. Acting
   on an account you don't manage (other than your own) → 403.
+  Built-in roles (starter roles migration): Front Desk Staff, Housekeeping, Maintenance, Cashier, Storekeeper and
+  Accountant are each below the Manager (a Manager manages and assigns them); the Property Owner holds everything
+  the Manager holds plus `staff.manager.oversee`, so it is above the Manager: only the Platform Owner assigns
+  it, a Manager can neither manage nor assign it, and it manages Managers and everyone below.
 - **Step 10:** every change is an access event under a lock on the user row. Deactivating and
   reactivating need `reason` (400 without; nothing saved); deactivating also ends the person's
   session (`session_ended`), so reactivating never revives it. A request that changes nothing
@@ -247,7 +289,10 @@ Reading it:
     copied_at}|null, since_creation: {added, removed}, review: [{permission, granted_to, at}]}}`.
   - `POST /api/platform/roles` `{name, description?, copy_from?, permissions?, reason}` (201): blank
     with `permissions`, or a copy of role `copy_from` with its permissions then. Property permissions
-    only (`platform.*` refused), at least one; names unique.
+    only (`platform.*` refused), at least one; names unique. The names Property Owner, Housekeeping,
+    Maintenance, Cashier (and POS Cashier), Storekeeper and Accountant are kept for built-in roles (400, any case);
+    their codes are never given to a custom role (a name that slugs to one gets the next free code); and
+    `staff.manager.oversee` can never be given to a custom role, by creating, copying or editing (400).
   - `POST /api/platform/roles/{id}/preview` `{permissions, version}` → `{preview: {added, removed,
     modules_lost, modules_gained, elevated_added, memberships, version, stale}}`; writes nothing.
   - `PATCH /api/platform/roles/{id}` `{version, name?, description?, permissions?, reason}`: custom
@@ -265,8 +310,10 @@ Reading it:
 - `GET|POST /api/inventory-categories` — create **owner/admin only**; a name already used by the
   property is rejected (case-insensitive, `InventoryCategoriesController::add()`).
 - `DELETE /api/inventory-categories/{id}` — **owner/admin only**; refused while items still use it.
-- `GET /api/inventory-items[?tracking_type=consumable|reusable][?q=][?top_level=1][?page=&limit=]`
+- `GET /api/inventory-items[?tracking_type=consumable|reusable][?stock=out|low][?q=][?top_level=1][?page=&limit=]`
   → `{items,children,total,page,limit}`.
+  - `stock=out|low` lists what Operations counts as out of stock (quantity ≤ 0) or low (above 0, at or
+    under `reorder_level`); an item with live sub-items is left out, as there. Anything else is 400.
   - `limit` is only clamped 5–100 when passed; omitting it (the Food & Orders stock-linking
     pickers and the item modal's parent-item dropdown do) returns a wide unpaginated window (1000).
   - `top_level=1` (the Consumables table when not searching) pages over top-level items only;
@@ -275,6 +322,9 @@ Reading it:
     might not be on the same page), and `children` is empty.
   - Every item carries a computed `has_children` (correlated `EXISTS`, not `GROUP BY`).
 - `POST /api/inventory-items` (**owner/admin only**) · `GET /api/inventory-items/{id}`.
+  `POST` takes an optional **`request_key`** (≤ 64, one per item meant, reused on retry): taken
+  once per property; a repeat is **409** and adds no item and no opening stock. A refused create
+  keeps no key.
 - `PUT|PATCH /api/inventory-items/{id}` — **owner/admin only**; fixes category/`tracking_type`
   etc., never touches quantity. `parent_id` (sub-item) is one level deep, consumables only
   (`InventoryItemsController::assertValidParent()`).
@@ -288,6 +338,9 @@ Reading it:
 - `GET /api/stock-movements[?inventory_item_id=]` · `POST /api/stock-movements` — manual move is
   **owner/admin only**; optional `note` (what was restocked). Receptionists' stock-out happens via
   Food & Orders, which records the movement internally stamped to them.
+  `POST` takes an optional **`request_key`** (≤ 64, one per movement meant, reused on retry):
+  taken once per property; a repeat is **409** and moves nothing, even when it would now be
+  refused for stock (the first copy took the last units).
 - `GET /api/receipt-series[?q=][?page=&limit=]` (any authed) — paginated, searchable by `prefix`;
   `limit` defaults to 100, otherwise clamped 5–100.
 - `POST /api/receipt-series` — **owner/admin only**; `type` `invoice`|`official_receipt`, optional
@@ -313,6 +366,63 @@ Reading it:
   at, event, before, after, actor, actor_role, recorded, reason, request_id}], page, has_more}`.
 - Reservations (G4, R3): check-in, a walk-in and a past stay still going are refused into a room not
   in service; a booking for later dates only into one out of service. Check-out keeps maintenance.
+- **Housekeeping (Rooms R1).** A check-out opens a cleaning task for the room in its own transaction
+  (never refusing the check-out); its response carries `housekeeping_task_id`. Rooms carry
+  `cleanliness` (`null` | `dirty` | `cleaning` | `cleaned` | `ready`) for anyone who holds
+  `rooms.housekeeping.view` (the Manager, Front Desk Staff, Housekeeping and Maintenance; the grants are
+  the `SeedStarterRolesAndRoomsGrants` migration). Everything shows room numbers and dates, never a
+  guest. Another property's task is 404. A change needs the task's `version` (409 when stale).
+  - `GET /api/housekeeping/board` → `{rooms: [{room_id, room_number, room_type, occupancy,
+    service_status, cleanliness, cleanliness_since, task, arrival_today, next_arrival_date}],
+    inspection_required, counts: {dirty, cleaning, cleaned, ready, none}}`.
+  - `GET /api/housekeeping/tasks[?status=open|all|dirty|in_progress|cleaned|inspected|void&assigned_to=me|unassigned|ID&room_id=&page=]`
+    → `{tasks, counts: {dirty, in_progress, cleaned, inspected, void, waived}, total, page}`; the
+    default `open` lists arrival-today first, then the oldest. `status=cleaned` means cleaned and waiting for inspection (not waived; those are in `all`). `assigned_to` is always explicit:
+    leave it out and nobody is filtered out, even a clean-only person (the screen sends `me`). A
+    check-out of a room whose open task is Cleaned or Cleaning puts it back to Dirty
+    (`reset_by_checkout`, assignee kept, `version` +1). A task: `{id, room_id, room_number,
+    kind, status, cleanliness, assigned_to: {id, name}|null, started_at, cleaned_by, cleaned_at,
+    inspected_by, inspected_at, inspection_waived, note, arrival_today, next_arrival_date, version,
+    created, modified}`.
+  - `GET /api/housekeeping/tasks/{id}` → `{task}`; `GET …/{id}/history` → `{history: [{id, event, at,
+    actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}` (Manager).
+  - `GET /api/housekeeping/assignees` → `{assignees: [{id, name}]}` (people holding
+    `rooms.housekeeping.clean` here).
+  - `POST /api/housekeeping/tasks/{id}/assign {assigned_to, version}` · `/start {version}` ·
+    `/clean {note?, version}` · `/inspect {version}` · `/send-back {reason, version}` ·
+    `/void {reason, version}` → `{task}`. Dirty → Cleaning (optional) → Cleaned → Ready. 403 when you
+    inspect what you cleaned; 400 for a step the task isn't ready for, or a repeat.
+  - `GET|PUT /api/housekeeping-settings` → `{housekeeping_settings: {inspection_required, version}}`;
+    `PUT {inspection_required, reason, version?}` (Manager, reason required, 409 stale, 400
+    unchanged) is a `config_changes` row. With it off, cleaning a room makes it Ready at once and the
+    task is `inspection_waived` (`inspected_by` stays null).
+- **Work orders (Rooms R2).** A repair or problem to fix, for a room or a common area (`location`
+  when `room_id` is null). Held by the Manager (all), Front Desk Staff (view, report), Housekeeping (view,
+  report) and Maintenance (view, report, update). Another property's work order or
+  room is 404. A change needs the work order's `version` (409 when stale; a repeat is 400).
+  Statuses: `open` → `in_progress` → `done`; `void`; a done or void one can be reopened.
+  - `GET /api/work-orders[?status=active|all|open|in_progress|done|void&assigned_to=me|unassigned|ID&room_id=&priority=low|normal|urgent&page=]`
+    → `{work_orders, counts: {open, in_progress, done, void}, total, page}`; the default `active` is
+    open and in progress, urgent first, then the oldest. A work order: `{id, room_id, room_number,
+    location, title, description, priority, status, reported_by: {id, name}, assigned_to,
+    started_at, completed_by, completed_at, room_event_id, version, created, modified}`.
+  - `POST /api/work-orders {room_id | location, title, description?, priority?}` → 201
+    `{work_order}` (`rooms.workorder.report`; priority `normal` by default; an urgent one is recorded as
+    `reported_urgent` and reaches Activity). 400 without a room or a place.
+  - `GET /api/work-orders/{id}` → `{work_order}`; `GET …/{id}/history` → `{history: [{id, event, at,
+    actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}` (Manager).
+  - `GET /api/work-orders/assignees` → `{assignees: [{id, name}]}` (people holding
+    `rooms.workorder.update` here).
+  - `PATCH /api/work-orders/{id} {title?, description?, priority?, location?, version}` ·
+    `POST …/assign {assigned_to, version}` · `…/start {version}` · `…/complete {version}`
+    (`rooms.workorder.update`) → `{work_order}`. Completing never returns the room to service.
+  - `POST …/void {reason, version}` · `…/reopen {reason, version}` (`rooms.workorder.void`, Manager,
+    reason required) → `{work_order}`.
+  - `POST …/link-service {service_status, reason?, version}` (`rooms.workorder.update` plus
+    `rooms.room.update_status`; out of service also `rooms.room.remove_from_service`) →
+    `{work_order}`. Changes the room's service status through the same code as
+    `POST /rooms/{id}/service` (same reasons, one `room_events` row) and keeps its id in
+    `room_event_id`. 400 for a work order with no room or a void one.
 - `DELETE /api/rooms/{id}` — **owner/admin only**; refused if the room has reservations; removes
   room-specific rates.
 - `GET /api/room-rates[?room_id=]` · `POST /api/room-rates` · `PATCH|PUT /api/room-rates/{id}` —
@@ -339,15 +449,19 @@ Reading it:
   `billing=not_billed` = a stay that has started (`checked_in`/`checked_out`) with no room charge
   posted (correlated `NOT EXISTS` on `reservation` invoice lines); future bookings aren't in it. The
   same set as the stats' `not_billed`. Any other `billing` value → 400.
-  `booking_reference=missing` = non-cancelled online bookings (any source but `walk_in`) whose
+  `hold=expired` = `booked` reservations whose `hold_until` has passed (any other value → 400).
+  `booking_reference=missing` = non-cancelled, non-no-show online bookings (any source but `walk_in`) whose
   Booking ID is blank or has no letter or digit (e.g. "-"); any other value → 400. The old
   `payment_status=` filter is refused with 400 (G8): nothing keeps `payment_status` true.
   `since` is the table's
-  window (booked/checked-in always; checked-out/cancelled only if that happened on/after it);
-  `on_date` = non-cancelled stays touching the date (Calendar tab). `limit` is clamped 5–100 only
+  window (booked/checked-in always; checked-out/cancelled/no-show only if that happened on/after it);
+  `on_date` = stays touching the date, cancellations and no-shows left out (Calendar tab). `limit` is clamped 5–100 only
   when passed; omitted, it's the old wide window (200) — Food & Orders' checked-in picker relies on it.
-- `GET /api/reservations/stats` → `{booked, checked_out_today, cancelled_today, not_billed,
-  open_invoices}` (Front Desk summary cards, counted in the database; `not_billed` = the
+- `GET /api/reservations/{id}` (`front_desk.reservation.view`) → `{reservation}`: the same shape as a
+  row of the list above (`quote`, deposits, `room_charge_invoice`, `billing_state`, `booked_by`).
+  Another property's reservation and a deleted one are 404.
+- `GET /api/reservations/stats` → `{booked, checked_out_today, cancelled_today, no_shows_today,
+  not_billed, open_invoices}` (Front Desk summary cards, counted in the database; `not_billed` = the
   `billing=not_billed` set above; `open_invoices` = the property's invoices not yet settled, of any
   kind). The old `unpaid` figure was removed in G8.
 - **Reservation accountability (build step 8):** every action below records one
@@ -355,14 +469,18 @@ Reading it:
   reservation; a repeat of the same action is refused (400/404/422) and records nothing. Reasons
   (`reason` in the body; 400 without): a past stay or moving a check-in before today, correcting a
   checked-in/out stay, setting or changing a referral `discount_amount`, cancelling once money was
-  taken (downpayment or posted charges), deleting. Deleted reservations are hidden from every
+  taken (a deposit, downpayment or posted charges), deleting. Deleted reservations are hidden from every
   endpoint (404).
 - `POST /api/reservations`
-  - `check_in` and `check_out` are written `YYYY-MM-DD`, here and on `PATCH`; any other spelling
-    (such as `2027-1-5`) is 422.
+  - `check_in` and `check_out` are written `YYYY-MM-DD`, here and on `PATCH` and Rebook; any other
+    spelling (such as `2027-1-5`) is 422.
+  - **Three types, by `source`:** `walk_in`, `direct` (Direct Booking: no channel sold it) and
+    online (a booking source's code). A booking source can't be named "Direct". The type never
+    changes (`PATCH` with a source of another type is 400). A `direct` booking, like a walk-in,
+    stores no `booking_reference`, `sold_rate` or channel discount.
   - `walk_in` source → saved straight to `checked_in`, `check_in` forced to today, room flipped
     to `occupied`.
-  - Any other source may carry `booking_reference` (optional: blank means "add it later"; a value
+  - An online source may carry `booking_reference` (optional: blank means "add it later"; a value
     with no letter or digit, such as "-", is refused with 422 when entered or changed — rows that
     already hold one keep it), `sold_rate` and a channel discount
     (`channel_discount_type` percent|fixed + `channel_discount_value`).
@@ -379,8 +497,12 @@ Reading it:
     creates one inline in the same transaction.
   - `promo_rate` is **never client-supplied** — resolved server-side from `promo_rates`.
   - Rejected if it would double-book the room for overlapping nights.
-  - An advance booking (check-in after today, guest on file) collects a 50% downpayment as an
-    immediately-settled invoice.
+  - **Nothing is collected automatically** (the 50% downpayment of earlier bookings was removed).
+  - Optional `deposit` `{amount, method, transaction_reference?, deposit_key}`: a deposit taken
+    with the booking, in the same transaction (needs `finance.deposit.record`; rules under
+    `POST /reservations/{id}/deposits`). Omit it, or send an empty or zero `amount`, for none.
+    If it is refused, no reservation is created. The form's suggestion is 50% of the quote for a
+    Direct Booking and 0 for an Online one.
   - A check-in **before today** (a past stay) is **admin-only** — 403 for anyone else, except a
     receptionist's walk-in, whose date is silently forced to today. A past stay is saved as
     `checked_out` if `check_out` ≤ today (room untouched), else `checked_in` (room → `occupied`),
@@ -388,8 +510,8 @@ Reading it:
     `checked_out` stays.
 - `PATCH|PUT /api/reservations/{id}` — any authed staff. Room/dates/source/discount only.
   **400** once `status` isn't `booked`, and **400** once a downpayment has been collected (cancel
-  and rebook). `promo_rate` recomputed as in `add()`; downpayment collected if the edit makes it an
-  advance booking. Sending `discount_beneficiaries` replaces the set; omitting it leaves them.
+  and rebook). **400** when the edit would quote less than the deposits the reservation holds, or
+  changes its type. `promo_rate` recomputed as in `add()`. Sending `discount_beneficiaries` replaces the set; omitting it leaves them.
   Omitting `channel_discount_type` keeps it; sending it blank clears it. Changing `check_in` to a
   date before today is admin-only (403); resending the unchanged date is fine. An **admin** may
   also edit a `checked_in`/`checked_out` stay until its room charge is posted (400 after): the
@@ -428,37 +550,228 @@ Reading it:
 - `DELETE /api/reservations/{id}` `{reason}` — **admin only** (403), any status, **soft** (step 8):
   sets `deleted_at`, keeps the row, its `reservation_discounts` and extras, records `deleted` with
   the whole reservation; 404 afterwards. 400 without a reason, and once anything has been
-  transacted against it: a downpayment, an invoice or invoice line for it, or a non-cancelled food
+  transacted against it: a deposit, a downpayment, an invoice or invoice line for it, or a non-cancelled food
   order by the same guest dated within the stay (food orders link to the guest, not the booking).
   Frees the room if it was the one checking the guest in.
 - `POST /api/reservations/{id}/{check-in|check-out|cancel}` — stamp
   `checked_in_at`/`checked_out_at`/`cancelled_at`; set the room's occupancy (`status` occupied |
-  available; its service is `service_status`).
+  available; its service is `service_status`). Cancelling a `booked` reservation leaves the
+  room's occupancy as it is.
   - check-in accepts `early_check_in:true` → posts the configured fee to the guest's invoice.
-  - check-out posts the room charge (+ downpayment credit) if it hasn't been posted already.
+  - check-out posts the room charge (+ downpayment credit) if it hasn't been posted already, and
+    applies any held deposit.
+  - cancel of a reservation holding or having applied a **deposit** requires `reason` and
+    `refund_method`, plus `refund_reference` for gcash|maya|gotyme: 90% of each deposit goes back
+    (`refunded_on_cancel`, cash out today), 10% is kept (`retained`). An applied deposit is first
+    released from its open invoice, in the same transaction.
   - cancel from `booked` with a downpayment **requires `refund_method`** (cash|gcash|maya|gotyme;
     400 otherwise, before anything changes): 90% goes back, recorded as a `refunded_on_cancel`
     event (cash out today; step 7c), 10% is retained (`CANCELLATION_RETENTION`). The settled
     downpayment invoice never changes. Cancel also reverses room charge, credit and early check-in fee.
 - `POST /api/reservations/{id}/post-room-charge` (Manager + Front Desk Staff) — **Post room
   charge**: posts the itemized room charge (+ any downpayment credit) to the guest's open
-  invoice, so the stay reads Billed (Settled once that invoice is settled). Idempotent. **400**
+  invoice, so the stay reads Billed (Settled once that invoice is settled). Idempotent, also for simultaneous requests. **400**
   with a reason when nothing can be posted: cancelled ("A cancelled reservation can't be
   billed."), no guest ("Add a guest first to post the room charge."), no resolvable room rate
   (rolled back, no empty invoice left). Also sets `payment_status = paid` (nothing reads it).
   The old `POST /api/reservations/{id}/payment` (Mark paid / Mark unpaid) was removed in G8 (404).
+  **Held deposits are applied** to that invoice: its total stays whole and the deposit comes off
+  `balance_due`.
+- `POST /api/reservations/{id}/deposits` `{amount, method, transaction_reference?, deposit_key}`
+  (`finance.deposit.record`: Manager and Front Desk Staff; not in read-only or support access) →
+  201 `{reservation}`. `method` cash|gcash|maya|gotyme; `transaction_reference` (≤ 100) required
+  for a wallet; `deposit_key` (≤ 64) required, and a repeat is **409** and records nothing.
+  **400**: a walk-in; not `booked` or `checked_in`; no guest; no active SI **and** OR booklet with
+  numbers left; the room charge already posted; amount ≤ 0 or more than the quoted total less
+  deposits (and any old downpayment) already held; `received_at` sent (use `received_date`).
+  **Received date** (optional, also inside `deposit` on `POST /reservations`): `received_date`
+  (YYYY-MM-DD, hotel day; omit for today). An earlier day also needs `finance.deposit.backdate`
+  (**Manager**, else 403) and `received_reason` (≤ 255), and must be within the property's deposit
+  date rules below (400 outside them, for a future date, or without the reason). Not in read-only
+  or support access. The deposit is Collected on that day.
+- `POST /api/deposits/{id}/refund` `{amount, method, transaction_reference?, reason, refund_key}`
+  (`finance.deposit.refund`: **Manager**, elevated; kept in read-only) → `{deposit}` with
+  `refundable`. A `retained` deposit (up to what's left), or a `held` one in full (recorded by
+  mistake). 400 otherwise; 409 on a repeated `refund_key`.
+- **Deposit date rules.** `GET /api/deposit-date-rules` (`settings.configuration.view`) →
+  `{deposit_date_rules: {max_days_back, previous_month_until_day, defaults: {max_days_back: 7,
+  previous_month_until_day: 3}, today, earliest_date}}`; `earliest_date` is the earliest
+  `received_date` allowed today. A date is allowed when it is at most `max_days_back` days before
+  today and, if it falls in the previous month, today's day of month is at most
+  `previous_month_until_day` (earlier months never). `PATCH /api/deposit-date-rules`
+  `{max_days_back, previous_month_until_day, reason}` (`settings.deposit_rule.manage`:
+  **Manager**; whole numbers 0–31 and 0–28; 0 = no earlier day / never the previous month) →
+  the same object; recorded in `config_changes` (entity `deposit_date_rule`). 400 when out of range,
+  unchanged, or without a reason.
+- `GET /api/deposit-date-check?date=YYYY-MM-DD[&for=void]` (`finance.deposit.record`; with
+  `for=void`, `finance.deposit.void`) →
+  `{deposit_date: {date, backdated, allowed, refusal, exports}}`: whether you may enter that day,
+  why not, and, for someone who may backdate, the collections exports already made that cover it
+  (any day, today included)
+  (`{exported_at, exported_by, from, to}`): warn before saving. **Before a void**, ask with the
+  deposit's `received_on` and `for=void`: `exports` then needs only the void permission, and
+  `allowed`/`refusal` say whether the date rules still open that day. An earlier-day
+  entry or a void made after such an export notes it on its event.
+- `POST /api/deposits/{id}/void` `{reason}` (`finance.deposit.void`: **Manager**, elevated; not
+  in read-only or support access) → `{deposit}` with `state: voided`. For a wrong entry: only a
+  `held` deposit with nothing refunded, received on a day the date rules still allow today. It then
+  counts on no day; the date is never edited, so enter it again (new `deposit_key`). 400 otherwise
+  (outside the limits, refund it instead); 409 if already voided.
+- **Deposits on a reservation:** every reservation answers `deposits[]` (`{id, amount, method,
+  transaction_reference, received_at, received_on, recorded_at, backdated, received_reason,
+  state: held|applied|refunded|retained|voided, applied_invoice_id, refundable, voidable}`) and `deposit_total` (held + applied). `/history` includes its deposit events
+  (`source: deposit`, `event`, `amount` signed, `method`, `transaction_reference`).
+- **Hold-until.** `POST /api/reservations` and `PATCH /api/reservations/{id}` take `hold_until`
+  (`"YYYY-MM-DD HH:MM"`, hotel time; on `PATCH`, omit it to keep it, send `""` to clear it). Only a
+  `booked` reservation is held (a walk-in or past stay stores none). When it or the check-in date
+  changes: a new value must be in the future, and no later than the property allows (below; by
+  default the end of the check-in date) → else 400. Every reservation answers `hold_until`,
+  `hold_expired` (booked and passed; worked out, never stored) and `no_show_at`. A passed hold
+  releases nothing.
+- `GET /api/reservation-rules` (`front_desk.reservation.view`) → `{reservation_rules:
+  {hold_latest_days_before, hold_latest_time, defaults}}`. `PATCH` with
+  `{hold_latest_days_before: 0-30, hold_latest_time: "HH:MM", reason}`
+  (`settings.reservation_rule.manage`: **Manager**, elevated; not in read-only or support access):
+  400 out of range or unchanged; recorded in `config_changes` (`reservation_rule`). Saved holds stay.
+- **Time keeping settings (T1, slice 1).** `GET /api/time-settings` (`settings.payroll.view`: **Manager**) →
+  `{time_settings: {timezone, breaks_enabled, breaks_paid, version, pay_period, pending_pay_period}}`.
+  `timezone` is the hotel's IANA name; `version` is `null` until breaks are first saved (no row = breaks
+  off); `pay_period` is the schedule cutting today (`{type, cutoff_1, cutoff_2, week_start,
+  anchor_date, effective_from}`, `null` until a Manager sets one: **no default**) and
+  `pending_pay_period` one that starts later.
+  `PUT /api/time-settings` `{breaks_enabled?, breaks_paid?, pay_period?, version?, reason}`
+  (`settings.payroll.edit`: **Manager**, elevated; not in read-only or support access) → the same
+  `{time_settings}`. Breaks change at once. `pay_period` is `{type: semi_monthly|monthly|weekly|biweekly,
+  cutoff_1, cutoff_2 (semi_monthly), cutoff_1 (monthly), week_start 0-6 (weekly), anchor_date
+  YYYY-MM-DD (biweekly)}`; cut-offs are days 1-31 (31, or any day past a short month's length, means
+  its last day). A schedule change **starts with the next period** (a new row; earlier periods keep
+  the old cut); a second change before it starts replaces it (same start). 422 invalid fields; 400
+  no reason, nothing to send, or nothing changes (compared with the schedule that will apply); 409
+  stale `version` (send none on the first save, the current one after). A save that changes only the pay period
+  leaves `version` as it was (it counts break-setting changes); a schedule row is never updated or deleted. Each change is a
+  `config_changes` row (`time_settings`, `pay_period`).
+- `GET /api/pay-periods[?from=YYYY-MM-DD&to=YYYY-MM-DD]` (`staff.time.view`) → `{configured, periods:
+  [{start, end, schedule_effective_from}]}`: the periods the schedule cuts over the range (the
+  period holding today when none is given); empty and `configured: false` until a schedule is set.
+  Over 24 periods or a malformed date is 400.
+- **Clock and breaks (T1, slice 2).** Every person clocks only themself, and **every time comes from the
+  server**: a body that carries `clocked_in_at`, `clocked_out_at`, `started_at`, `ended_at`,
+  `business_date`, `time`, `at` or `occurred_at` is 422 and nothing is recorded. Each action locks the
+  person's account row first, then the entry, and records one `time_entry_events` row in the same
+  transaction. An entry belongs to the hotel day (`business_date`) of its clock-in, even when it ends
+  after midnight. Responses use the **entry shape**: `{id, user_id, user_name, business_date,
+  clocked_in_at, clocked_out_at, status (open|closed|voided), origin (clock|manager), version,
+  minutes: {elapsed, unpaid_break, worked}, open_past_day, breaks: [{id, started_at, ended_at, paid,
+  voided}], timesheet_status}`; times are UTC ISO strings (`2026-12-10T01:30:00Z`), shown by the screen
+  in the hotel's timezone. `worked` = elapsed minus unpaid breaks; an open entry counts to now.
+  `open_past_day` is true once an entry has been open 16 hours (nothing closes it automatically).
+  `timesheet_status` is the status of the timesheet holding its day (`submitted`, `approved`, `reopened`; `null`: none).
+  - `GET /api/time/status` (`staff.time.view`) → `{status: {entry: <entry>|null, on_break, breaks_enabled,
+    breaks_paid, timezone (IANA name), now}}`: your open entry at this property.
+  - `POST /api/time/clock-in` (`staff.time.clock`) → 201 `{entry}`. 400 "You are already clocked in."
+    when you have an open entry here **or at another property** (the other is not named); 403 in a
+    read-only subscription.
+  - `POST /api/time/clock-out` (`staff.time.clock`; **allowed in a read-only subscription**) → `{entry}`.
+    400 "You are not clocked in."; 400 "End your break first." while on a break (in a read-only
+    subscription the open break ends at the same moment instead, recorded as `break_ended`); 400 "This
+    entry has been open over 24 hours. Ask a Manager to close it." after 24 hours.
+  - `POST /api/time/break-start` (`staff.time.clock`) → `{entry}`. 400 when breaks are off at this
+    property (Settings → time settings), when not clocked in, or when already on a break. The break
+    keeps the paid/unpaid setting in force when it started.
+  - `POST /api/time/break-end` (`staff.time.clock`; allowed in a read-only subscription) → `{entry}`.
+    400 when not clocked in or not on a break.
+  - `GET /api/time-entries[?user_id=&from=&to=&status=&page=&limit=]` (`staff.time.view`) →
+    `{time_entries, total, page, limit}`, newest first. No `user_id`: your own, or **everyone at the
+    property** with `staff.time.view_all`. Another person's `user_id` without `view_all` is 403; a
+    person with no membership at this property is 404. `from`/`to` are hotel days (`YYYY-MM-DD`, else
+    400); with neither (and not `status=open`) the last 14 days. `status` is `open`, `closed`,
+    `voided` or `all` (default: open and closed). `limit` 1-100 (default 25).
+  - `GET /api/time-entries/{id}` → `{time_entry}`; `GET /api/time-entries/{id}/history` → `{history:
+    [{id, event, at, actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}`,
+    newest first. Your own, or anyone's with `view_all` (403); another property's is 404.
+  - `GET /api/operations/today` gains `on_shift: {count, people: [{user_id, name, since, on_break}]}`
+    and `attention.open_past_clockouts` (entries open over 16 hours); both `null` without
+    `staff.time.view_all` (a Manager).
+- **Corrections and timesheets (T1, slice 3).** A Manager's changes need `reason`, are events, and
+  **never touch your own entry or timesheet** (403, K1). A **submitted or approved period is frozen**:
+  every add, correction and void in it is 400 "That period is submitted: reopen it first." (a
+  correction that moves an entry to another day checks both periods). Nothing may be in the future,
+  no entry runs over 24 hours, entries of one person never overlap, and the person must have been at
+  the property that day (a leaver's last days still count). Times are ISO 8601 with a timezone
+  (`2026-12-09T08:00:00Z`; else 422).
+  - `POST /api/time-entries {user_id, clocked_in_at, clocked_out_at, breaks?: [{started_at, ended_at}],
+    reason}` (`staff.time.correct`, elevated; not in read-only) → 201 `{time_entry}`, origin `manager`.
+    Another property's person is 404.
+  - `PATCH /api/time-entries/{id} {clocked_in_at?, clocked_out_at?, breaks?: [{id?, started_at?,
+    ended_at?, void?}], reason, version}` → `{time_entry}`. A break with an `id` changes, without one
+    adds (both times), `void: true` removes it. Closing a forgotten open entry is the same call; **a
+    body of only `clocked_out_at` (plus `reason`, `version`) on an open entry is the one change a
+    read-only subscription still allows**, and it ends an open break with the same time. 409 stale
+    `version`; 400 for a voided entry, no change at all, or a frozen period.
+  - `POST /api/time-entries/{id}/void {reason, version}` → `{time_entry}`: kept, out of totals.
+  - `GET /api/timesheets[?from=&to=&user_id=&status=]` (`staff.time.view`; `view_all` for others) →
+    `{total, counts: {open, submitted, approved, reopened}, timesheets: [{user_id, user_name,
+    period_start, period_end, status, worked_minutes, paid_break_minutes, unpaid_break_minutes,
+    entry_count, open_entries, submitted_by: {user_id, name}|null, submitted_on_behalf,
+    approved_by|null, version}]}`. One row per person per pay period over the range (the period
+    holding today when none is given); with `view_all` everyone whose membership overlaps the period,
+    **people who have left included**, listed even with no entries. `counts` cover the whole range;
+    `total` is after the `status` filter (anything else is 400). `open` has no stored row (`version`
+    null) and reads from the entries now; submitted and approved read their snapshot. 400 "The pay
+    period isn't set…" until a Manager sets one.
+  - `GET /api/timesheets/{user_id}/{period_start}` → `{timesheet, entries}`; `…/history` → `{history}`.
+    `period_start` must be the first day of a pay period (else 404).
+  - `POST /api/timesheets/{user_id}/{period_start}/submit` (yourself: `staff.time.clock`; someone else:
+    `staff.timesheet.approve`) → `{timesheet}`, status `submitted`: snapshots the totals and freezes the
+    entries. 400 when the period hasn't ended (hotel day), an entry is still open, it holds nothing, or
+    it is already submitted or approved. A Manager submitting for someone is recorded as both people.
+  - `POST …/approve {version}` (`staff.timesheet.approve`) → `approved`. 403 for your own, and for
+    **whoever submitted it** (the approver is never the preparer); 400 unless submitted; 409 stale.
+    **A Manager's own timesheet therefore stays `submitted` at a property with one Manager** (and one a
+    second person prepared for them can't be approved by that person): it waits for another approver.
+  - `POST …/reopen {reason, version}` (`staff.timesheet.approve`) → `reopened`: the entries are editable
+    again and it can be submitted again. 403 for your own; 400 unless submitted or approved.
+  - `GET /api/operations/today` gains `attention.timesheets_to_approve` (submitted timesheets), `null`
+    without `staff.timesheet.approve`; an entry's `timesheet_status` is now the status of the timesheet
+    holding its day (`null`: none).
+- `POST /api/reservations/{id}/no-show` `{reason?}` (`front_desk.reservation.manage`) →
+  `{reservation}` with `status: no_show`. Only a `booked` reservation, from its check-in date; no
+  undo; the room's occupancy is not touched. Held and applied deposits are **kept in full**
+  (`retained`; a Manager may refund later with `POST /api/deposits/{id}/refund`), as is an earlier
+  downpayment. Charges already posted are reversed, and then `reason` is required. 400: wrong status
+  ("Cannot mark a reservation that is no_show …" on a repeat), before the check-in date, a settled
+  invoice, reason missing. Afterwards it can't be edited, checked in, cancelled, billed or take a
+  deposit.
+- `GET /api/reservations/{id}/no-show` → `{no_show: {allowed, refusal, reason_required,
+  deposit_kept, downpayment_kept}}`: what marking it would do now. Changes nothing.
+- **Rebook.** `POST /api/reservations/{id}/rebook` (`front_desk.reservation.manage`): the body of
+  `POST /api/reservations` (`room_id`, `check_in`, `check_out`, `source`, guests, discounts, extras,
+  `booking_reference`, `sold_rate`, `hold_until`) plus `reason` (required). No guest fields and no
+  `deposit` (400); nothing is copied from the old reservation but the guest. → **201**
+  `{reservation, previous}`. In one transaction the old one becomes `cancelled` (posted charges
+  reversed), the new one is `booked` at today's price, every deposit moves to it (`transferred`; no
+  refund, nothing retained, no figure changes; an applied one is held again) and `rebooked_from_id` /
+  `rebooked_to_id` link them. 400, with nothing recorded: not `booked` (also a repeat), no deposit,
+  an earlier downpayment, a settled invoice, walk-in type, check-in before today, the new total below
+  the deposits (a Manager refunds first), and anything `POST /api/reservations` refuses. A rebooked
+  reservation is not counted in `cancelled_today` and can't be deleted (nor can its replacement).
+  Activity lines for `rebooked` carry `rebooked_from` / `rebooked_to`.
+- **After a deposit,** `PATCH /api/reservations/{id}` refuses (400, "use Rebook") fewer nights, or a
+  room with a lower base rate than the one fixed on the booking; other changes are allowed while the
+  new total still covers the deposits. Every reservation answers `expected_deposit` (Direct: 50% of
+  the quote; else 0; 0 when cancelled or a no-show) and `deposit_received` (held plus applied).
 - `POST /api/reservations/{id}/booking-reference` `{booking_reference}` (Manager + Front Desk Staff,
   `front_desk.reservation.manage`) — **Add Booking ID** to an online booking whose ID is missing
   (blank or a placeholder such as "-"). Trimmed; 400 when the value has no letter or digit. Allowed
   only while the reservation can be edited, by the same rule as `PATCH`: a `booked` reservation
-  without a downpayment (anyone who manages reservations); a checked-in/out stay only for holders of
+  without a downpayment (anyone who manages reservations; never a Direct Booking, which has no ID); a checked-in/out stay only for holders of
   `front_desk.reservation.correct` (Manager) until its room charge is posted; never once settled or
   cancelled (400 with the reason). 400 for a walk-in and when a real ID is already there (change it
   by editing the reservation). Records `booking_reference_added` (no reason); a repeat is refused and
   records nothing. → `{reservation}`.
 - `POST /api/reservations/{id}/reverse-room-charge` `{reason}` — **Manager only**
   (`finance.invoice.reverse`, elevated: 400 without a reason). Under a `FOR UPDATE` lock on the
-  reservation, reverses every active `reservation`-sourced line (room charge, extras) and, if any
+  400 when the invoice is settled, or when no room charge is posted. Returns the reservation. `reservation`-sourced line (room charge, extras) and, if any
   were reversed, the `downpayment_credit`, each recorded as `line_reversed` with the reason. Lines
   are never deleted (an early check-in fee is its own charge: reverse it from the folio). The stay
   then reads `billing_state: not_billed` and can be posted again.
@@ -506,6 +819,11 @@ Reading it:
   - `cooking_charge` (optional, added after the discount).
   - `payment_status` `paid`|`charge_to_room`|`unpaid`; `payment_method`
     (`cash`|`gcash`|`maya`|`gotyme`) **required when `paid`**, null otherwise.
+  **`request_key`** (optional on `POST`, a string ≤ 64, new for each order the person means to
+  place and reused when retrying it): the key is taken once per property, and a repeat is **409**
+  ("This order was already placed.") and records nothing: no order, stock, invoice line or event.
+  A refused order keeps no key. A repeat of a placed order is 409 even if the guest has since
+  checked out.
 - `GET /api/food-orders/{id}` · `POST /api/food-orders/{id}/{serve|cancel}` — a **receptionist may
   not cancel a `served` + `paid` order** (owner/admin only). Cancel restocks and removes invoice lines.
   Cancelling a served + paid order takes `{reason}` (the elevated `pos.sale.cancel_paid`): stored on
@@ -524,6 +842,9 @@ Reading it:
   **open tabs always show**; includes `InvoiceLines`. Each invoice carries `settled_by`
   (`{name, recorded, at}` from its `settled`/`settled_on_creation` event, or null): `recorded:
   false` means it was imported from before step 6 and the person is unknown (`name` null).
+  Every invoice response also carries `deposits_applied` and `balance_due` (`total` less applied
+  deposits; on a settled invoice, what was paid at settlement). `GET /invoices/{id}` adds
+  `deposits[]`, the applied ones.
 - `GET /api/invoices/{id}` — with line items (folio detail modal), `settled_by`, and `history`:
   the invoice's `invoice_events`, oldest first, each `{id, event, at, actor, recorded, amount,
   total_after, line_id, reverses_line_id, reason, invoice_number, or_number}`. `line_id` is the line
@@ -533,14 +854,19 @@ Reading it:
   recorded as a `refunded` event (cash out today). The invoice, its lines and receipt numbers never
   change. 400: open invoice, amount ≤ 0, unknown method, more than `refundable`; 409: the same
   `refund_key` again (records nothing). Returns the invoice as `GET /invoices/{id}`, which also
-  carries `refunds` (its refund events) and `refundable` (collected less refunds; 0 when open).
+  carries `refunds` (its refund events) and `refundable` (all that was paid, **applied deposits
+  included**, less refunds; 0 when open). A refund is Refunded on the day the money goes back; the
+  deposit stays `applied` and the day it was Collected doesn't change.
 - `POST /api/invoices/{id}/settle` — stamps `settled_at`; optional `{use_invoice, use_or}` each
   consume the next number from the property's active receipt series of that type
   (`ReceiptSeriesTable::assignNext()`) onto `invoice_number`/`or_number`; 400 if no active series
-  has numbers left. **Idempotent:** a second settle is 400 ("Invoice is not open."), takes no
+  has numbers left, or if applied deposits exceed the total. The `settled` event's amount is the
+  balance paid. **Idempotent:** a second settle is 400 ("Invoice is not open."), takes no
   number and records nothing. Recorded as `settled` in `invoice_events` (who, numbers, amount).
 - `POST /api/invoices/{id}/lines/{lineId}/reverse` `{reason}` — **Manager only**
   (`finance.invoice.reverse`, elevated: 400 without a reason). Adds a negative line pointing at the
   line (`reverses_line_id`), recomputes the total, records `line_reversed`; returns the invoice with
-  its lines. 400 on a settled invoice, a line already reversed, or a reversal line. Lines are never
+  its lines. 400 on a settled invoice, a line already reversed, a reversal line, or a reversal that
+  would leave the total below the deposits applied (also refuses a POS cancel, or a negative line,
+  that would). Lines are never
   deleted: folios now show reversals (`Reversed: …`, negative) where lines used to disappear.

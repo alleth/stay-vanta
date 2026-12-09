@@ -7,8 +7,14 @@ use App\Auth\Permissions;
 use App\Event\ReasonRequiredException;
 use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
+use App\Model\Finance\DepositDateRules;
+use App\Model\Finance\DepositRefusedException;
+use App\Model\Finance\DuplicateDepositException;
+use App\Model\ReservationRules;
 use App\Model\StatutoryDiscount;
 use App\Model\Table\BookingSourcesTable;
+use App\Model\Table\DepositEventsTable;
+use App\Model\Table\DepositsTable;
 use App\Model\Table\GuestEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\InvoicesTable;
@@ -25,7 +31,9 @@ use Cake\Http\Response;
 use Cake\I18n\Date;
 use Cake\I18n\DateTime;
 use Cake\ORM\Query\SelectQuery;
+use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use RuntimeException;
 
 /**
@@ -43,13 +51,14 @@ class ReservationsController extends AppController
         'Guests',
         'ReservationDiscounts',
         'ReservationExtraCharges',
+        'Deposits',
     ];
 
-    /** Downpayment collected up front on an advance booking: 50% of the total. */
-    private const DOWNPAYMENT_RATE = 0.5;
-
-    /** Share of the downpayment retained when an advance booking is cancelled. */
+    /** Share of an earlier booking's automatic downpayment retained when an advance booking is cancelled. */
     private const CANCELLATION_RETENTION = 0.1;
+
+    /** The invoice lines of a booking a no-show reverses (as cancel does). */
+    private const NO_SHOW_REVERSES = ['early_check_in', 'reservation', 'downpayment_credit'];
 
     /** Allowed status transitions and the room status each implies. */
     private const TRANSITIONS = [
@@ -124,8 +133,8 @@ class ReservationsController extends AppController
                 throw new BadRequestException('booking_reference must be missing.');
             }
             $query->where([
-                'Reservations.source !=' => BookingSourcesTable::WALK_IN,
-                'Reservations.status !=' => 'cancelled',
+                'Reservations.source NOT IN' => [BookingSourcesTable::WALK_IN, BookingSourcesTable::DIRECT],
+                'Reservations.status NOT IN' => ReservationsTable::NEVER_STAYED,
                 'OR' => [
                     'Reservations.booking_reference IS' => null,
                     'Reservations.booking_reference NOT REGEXP' => '[[:alnum:]]',
@@ -140,13 +149,24 @@ class ReservationsController extends AppController
                 'Reservations.status IN' => ReservationsTable::HOLDS_ROOM,
                 ['Reservations.status' => 'checked_out', 'Reservations.checked_out_at >=' => $from],
                 ['Reservations.status' => 'cancelled', 'Reservations.cancelled_at >=' => $from],
+                ['Reservations.status' => 'no_show', 'Reservations.no_show_at >=' => $from],
             ]]);
+        }
+
+        // `hold=expired` (phase 4): bookings whose hold has passed, the list
+        // behind Operations' count.
+        $hold = $this->request->getQuery('hold');
+        if ($hold !== null && $hold !== '') {
+            if ($hold !== 'expired') {
+                throw new BadRequestException('hold must be expired.');
+            }
+            $query->where(ReservationsTable::holdExpiredConditions());
         }
 
         $onDate = $this->queryDate('on_date');
         if ($onDate !== null) {
             $query->where([
-                'Reservations.status !=' => 'cancelled',
+                'Reservations.status NOT IN' => ReservationsTable::NEVER_STAYED,
                 'Reservations.check_in <=' => $onDate,
                 'Reservations.check_out >=' => $onDate,
             ]);
@@ -166,8 +186,10 @@ class ReservationsController extends AppController
         // Attach a price quote to each reservation, and where its room charge
         // stands: null (not posted yet), 'open' (on the guest's tab, not yet
         // collected) or 'settled' (collected).
+        $this->decorateDeposits($rows);
         foreach ($rows as $r) {
             $r->set('quote', $reservations->quote($r, $this->resolveBaseRate((int)$r->property_id, $r->room_id)));
+            $this->setDepositExpectation($r);
             $r->set('room_charge_invoice', $chargeStatus[(int)$r->id] ?? null);
             $r->set('billing_state', self::billingState($chargeStatus[(int)$r->id] ?? null));
             $r->set('booked_by', $bookedBy[(int)$r->id] ?? null);
@@ -183,7 +205,8 @@ class ReservationsController extends AppController
     }
 
     /**
-     * GET /api/reservations/stats → {booked, checked_out_today, cancelled_today, not_billed, open_invoices}
+     * GET /api/reservations/stats
+     *   → {booked, checked_out_today, cancelled_today, no_shows_today, not_billed, open_invoices}
      *
      * The Front Desk summary cards, counted in the database rather than from
      * whatever page of reservations the table happens to have loaded.
@@ -201,9 +224,15 @@ class ReservationsController extends AppController
                 'Reservations.status' => 'checked_out',
                 'Reservations.checked_out_at >=' => BusinessTime::startOf($today),
             ]),
+            // A rebooked reservation was replaced, not lost (phase 5).
             'cancelled_today' => $count([
                 'Reservations.status' => 'cancelled',
+                'Reservations.rebooked_to_id IS' => null,
                 'Reservations.cancelled_at >=' => BusinessTime::startOf($today),
+            ]),
+            'no_shows_today' => $count([
+                'Reservations.status' => 'no_show',
+                'Reservations.no_show_at >=' => BusinessTime::startOf($today),
             ]),
             'not_billed' => $this->notBilled($this->scopeToProperty($reservations->find()))->count(),
             // Every open invoice (room charges, food charged to the room…):
@@ -214,7 +243,7 @@ class ReservationsController extends AppController
         ]);
         $this->viewBuilder()->setOption(
             'serialize',
-            ['booked', 'checked_out_today', 'cancelled_today', 'not_billed', 'open_invoices'],
+            ['booked', 'checked_out_today', 'cancelled_today', 'no_shows_today', 'not_billed', 'open_invoices'],
         );
     }
 
@@ -336,8 +365,11 @@ class ReservationsController extends AppController
      * The promo rate is resolved server-side from the promo_rates the admin
      * configured for the booking source — it is not accepted from the client.
      *
-     * An advance booking (check-in after today) with a guest collects a 50%
-     * downpayment of the quoted total, recorded as a settled invoice.
+     * Three types, by `source`: `walk_in`, `direct` (a Direct Booking: no
+     * channel sold it) and online (a booking source's code). Nothing is
+     * collected automatically. A Direct or Online Booking may carry
+     * `deposit` {amount, method, transaction_reference?, deposit_key}, taken
+     * with the booking (finance.deposit.record; see DepositsTable::take()).
      *
      * A check-in before today records a stay that already happened, and only
      * an admin may add one (see isBackdated()). Its status follows the dates:
@@ -366,6 +398,15 @@ class ReservationsController extends AppController
             $this->request->getData('source') ?? BookingSourcesTable::WALK_IN,
             $this->request->getData('check_in'),
         );
+        $deposit = $this->parseDeposit($this->request->getData('deposit'), false);
+        if ($deposit !== null) {
+            $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD);
+            // Said before the room check would answer a repeat with "taken".
+            $taken = ['property_id' => $propertyId, 'duplicate_request_key' => $deposit['key']];
+            if ($this->fetchTable('Deposits')->exists($taken)) {
+                throw new ConflictException('This deposit was already recorded.');
+            }
+        }
         // Build step 8: a past stay and a referral discount (R3) say why,
         // asked before anything is written.
         if ($backdated) {
@@ -376,139 +417,48 @@ class ReservationsController extends AppController
         }
 
         // Rolls back the inline-created guest if the reservation fails to save.
-        $ok = $reservations->getConnection()->transactional(
-            function () use (
-                $reservations,
+        // A variable, not an arrow function, which would hand `&$reservation` its own copy.
+        $create = function () use (
+            $reservations,
+            $propertyId,
+            $totalGuests,
+            $beneficiaries,
+            $extras,
+            $backdated,
+            $deposit,
+            &$reservation,
+        ): bool {
+            $guestId = $this->resolveGuestId($propertyId);
+            [$reservation, $saved] = $this->saveNewReservation(
                 $propertyId,
+                $guestId,
                 $totalGuests,
                 $beneficiaries,
                 $extras,
                 $backdated,
-                &$reservation,
-            ): bool {
-                $guestId = $this->resolveGuestId($propertyId);
-                $source = $this->request->getData('source') ?? BookingSourcesTable::WALK_IN;
-                $roomId = $this->request->getData('room_id');
+            );
+            if (!$saved) {
+                return false;
+            }
 
-                // Serialise bookings for this room so two receptionists can't
-                // both pass the availability rule before either has saved.
-                if ($roomId) {
-                    $reservations->lockRoom((int)$roomId, $propertyId);
-                }
+            // One event per action (build step 8), in this transaction:
+            // a past stay, a walk-in (occupies the room) or a booking (holds it).
+            $this->recordReservationEvent(
+                $reservation,
+                $backdated
+                    ? ReservationEventsTable::BACKDATED
+                    : ($reservation->source === BookingSourcesTable::WALK_IN
+                        ? ReservationEventsTable::WALKED_IN : ReservationEventsTable::BOOKED),
+                ['after' => $this->stateOf($reservation)],
+            );
 
-                if (
-                    $source !== BookingSourcesTable::WALK_IN
-                    && !$this->fetchTable('BookingSources')->exists([
-                        'BookingSources.property_id' => $propertyId,
-                        'BookingSources.code' => $source,
-                    ])
-                ) {
-                    throw new BadRequestException('Unknown booking source.');
-                }
+            if ($deposit !== null) {
+                $this->takeDeposit($reservation, $deposit);
+            }
 
-                // The rate is never client-supplied, and it's fixed now (step 9,
-                // C1): the room's base rate, and the channel's promo rate (base ×
-                // the admin's multiplier) when one is configured, with where
-                // each came from.
-                $basis = $this->priceBasis($propertyId, $roomId ? (int)$roomId : null, $source);
-
-                // A walk-in is a guest standing at the desk, so it isn't a
-                // future booking at all: the stay starts today and they take
-                // the room on save, rather than being booked and then checked
-                // in a moment later. The date is decided here rather than
-                // trusted from the form — "walk-in" and "arriving next week"
-                // can't both be true. A backdated stay is the exception: an
-                // admin recording a past walk-in keeps the date they entered.
-                $isWalkIn = $source === BookingSourcesTable::WALK_IN;
-                $channelDiscount = $this->resolveChannelDiscount($source);
-                $checkIn = $isWalkIn && !$backdated
-                    ? BusinessTime::today()->format('Y-m-d')
-                    : $this->request->getData('check_in');
-                $checkOut = $this->request->getData('check_out');
-
-                // A past stay is saved as whatever its dates say it is by now,
-                // with the event times taken from those dates rather than from
-                // the moment it was typed in — so it doesn't count toward
-                // today's check-ins/check-outs.
-                $status = $isWalkIn ? 'checked_in' : 'booked';
-                $checkedInAt = $isWalkIn ? new DateTime() : null;
-                $checkedOutAt = null;
-                if ($backdated) {
-                    $ended = is_string($checkOut) && $checkOut <= BusinessTime::today()->format('Y-m-d');
-                    $status = $ended ? 'checked_out' : 'checked_in';
-                    $checkedInAt = BusinessTime::midnightOf($checkIn);
-                    $checkedOutAt = $ended ? BusinessTime::midnightOf($checkOut) : null;
-                }
-
-                // A room off service can't take a guest now, and one out of
-                // service can't be booked at all (G4, R3).
-                $this->assertRoomCanTake($propertyId, $roomId ? (int)$roomId : null, $status);
-
-                $reservation = $reservations->newEntity([
-                    'property_id' => $propertyId,
-                    'room_id' => $roomId,
-                    'guest_id' => $guestId,
-                    'check_in' => $checkIn,
-                    'check_out' => $checkOut,
-                    'status' => $status,
-                    'checked_in_at' => $checkedInAt,
-                    'checked_out_at' => $checkedOutAt,
-                    'source' => $source,
-                    // Both belong to the channel, so a walk-in never carries
-                    // them however the form was filled in before the type was
-                    // switched.
-                    'booking_reference' => $isWalkIn ? null : $this->trimmedOrNull('booking_reference'),
-                    'sold_rate' => $isWalkIn ? null : $this->trimmedOrNull('sold_rate'),
-                    'channel_discount_type' => $channelDiscount['type'],
-                    'channel_discount_value' => $channelDiscount['value'],
-                    'total_guests' => $totalGuests,
-                    'discount_amount' => $this->resolveReferralAmount(),
-                    'promo_rate' => $basis['promo_rate'],
-                    'nightly_rate' => $basis['nightly_rate'],
-                    'rate_source' => $basis['rate_source'],
-                    'additional_beds' => (int)($this->request->getData('additional_beds') ?? 0),
-                ]);
-
-                if ($reservations->save($reservation) === false) {
-                    return false;
-                }
-
-                // Before the downpayment below: it quotes the booking, and the
-                // quote prices from these.
-                $this->saveBeneficiaries($reservation, $beneficiaries);
-                $this->saveExtras($reservation, $extras);
-
-                // The room is taken from this moment, exactly as transition()
-                // does on check-in. No early check-in fee: that charge is for
-                // arriving ahead of a booked date, which a walk-in has none of,
-                // and there is no confirmation step here to ask about it. A
-                // past stay that has already ended leaves the room as it is.
-                if ($status === 'checked_in' && $reservation->room_id) {
-                    $rooms = $this->fetchTable('Rooms');
-                    $room = $rooms->get($reservation->room_id);
-                    RoomsTable::setOccupied($room, true);
-                    $rooms->saveOrFail($room);
-                }
-
-                // Only an advance booking takes a downpayment, so this is a
-                // no-op for a walk-in — its stay starts today.
-                if ($guestId !== null) {
-                    $this->collectAdvanceDownpayment($reservation, $propertyId, $guestId);
-                }
-
-                // One event per action (build step 8), in this transaction:
-                // a past stay, a walk-in (occupies the room) or a booking (holds it).
-                $this->recordReservationEvent(
-                    $reservation,
-                    $backdated
-                        ? ReservationEventsTable::BACKDATED
-                        : ($isWalkIn ? ReservationEventsTable::WALKED_IN : ReservationEventsTable::BOOKED),
-                    ['after' => $this->stateOf($reservation)],
-                );
-
-                return true;
-            },
-        );
+            return true;
+        };
+        $ok = $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($create));
 
         if (!$ok) {
             $this->validationFailed($reservation->getErrors());
@@ -517,6 +467,141 @@ class ReservationsController extends AppController
         }
 
         $this->respondWithReservation($reservation, 201);
+    }
+
+    /**
+     * Write a new reservation from the request, inside the caller's transaction:
+     * priced now, the room locked and checked, its beneficiaries and extras
+     * saved and the room taken when the guest is in it. Shared by add() and
+     * rebook(); the caller records the event.
+     *
+     * @param list<array<string, mixed>> $beneficiaries Parsed beneficiaries.
+     * @param list<array<string, mixed>> $extras Parsed extra charges.
+     * @return array{0: \App\Model\Entity\Reservation, 1: bool} The reservation, and whether it saved.
+     */
+    private function saveNewReservation(
+        int $propertyId,
+        ?int $guestId,
+        int $totalGuests,
+        array $beneficiaries,
+        array $extras,
+        bool $backdated,
+    ): array {
+        /** @var \App\Model\Table\ReservationsTable $reservations */
+        $reservations = $this->fetchTable('Reservations');
+        $source = $this->request->getData('source') ?? BookingSourcesTable::WALK_IN;
+        $roomId = $this->request->getData('room_id');
+
+        // Serialise bookings for this room so two receptionists can't
+        // both pass the availability rule before either has saved.
+        if ($roomId) {
+            $reservations->lockRoom((int)$roomId, $propertyId);
+        }
+
+        if (
+            BookingSourcesTable::isChannel($source)
+            && !$this->fetchTable('BookingSources')->exists([
+                'BookingSources.property_id' => $propertyId,
+                'BookingSources.code' => $source,
+            ])
+        ) {
+            throw new BadRequestException('Unknown booking source.');
+        }
+
+        // The rate is never client-supplied, and it's fixed now (step 9,
+        // C1): the room's base rate, and the channel's promo rate (base ×
+        // the admin's multiplier) when one is configured, with where
+        // each came from.
+        $basis = $this->priceBasis($propertyId, $roomId ? (int)$roomId : null, $source);
+
+        // A walk-in is a guest standing at the desk, so it isn't a
+        // future booking at all: the stay starts today and they take
+        // the room on save, rather than being booked and then checked
+        // in a moment later. The date is decided here rather than
+        // trusted from the form — "walk-in" and "arriving next week"
+        // can't both be true. A backdated stay is the exception: an
+        // admin recording a past walk-in keeps the date they entered.
+        $isWalkIn = $source === BookingSourcesTable::WALK_IN;
+        $channelDiscount = $this->resolveChannelDiscount($source);
+        $checkIn = $isWalkIn && !$backdated
+            ? BusinessTime::today()->format('Y-m-d')
+            : $this->request->getData('check_in');
+        $checkOut = $this->request->getData('check_out');
+
+        // A past stay is saved as whatever its dates say it is by now,
+        // with the event times taken from those dates rather than from
+        // the moment it was typed in — so it doesn't count toward
+        // today's check-ins/check-outs.
+        $status = $isWalkIn ? 'checked_in' : 'booked';
+        $checkedInAt = $isWalkIn ? new DateTime() : null;
+        $checkedOutAt = null;
+        if ($backdated) {
+            $ended = is_string($checkOut) && $checkOut <= BusinessTime::today()->format('Y-m-d');
+            $status = $ended ? 'checked_out' : 'checked_in';
+            $checkedInAt = BusinessTime::midnightOf($checkIn);
+            $checkedOutAt = $ended ? BusinessTime::midnightOf($checkOut) : null;
+        }
+
+        // A room off service can't take a guest now, and one out of
+        // service can't be booked at all (G4, R3).
+        $this->assertRoomCanTake($propertyId, $roomId ? (int)$roomId : null, $status);
+
+        // Only a booking is held: a walk-in or past stay stores none.
+        $holdUntil = $status === 'booked' ? $this->parseHoldUntil() : null;
+        if ($holdUntil !== null) {
+            $this->assertHoldAllowed($propertyId, $holdUntil, $checkIn, true);
+        }
+
+        $reservation = $reservations->newEntity([
+            'property_id' => $propertyId,
+            'room_id' => $roomId,
+            'guest_id' => $guestId,
+            'check_in' => $checkIn,
+            'check_out' => $checkOut,
+            'status' => $status,
+            'checked_in_at' => $checkedInAt,
+            'checked_out_at' => $checkedOutAt,
+            'source' => $source,
+            // Both belong to a channel, so a walk-in or Direct Booking
+            // never carries them however the form was filled in before
+            // the type was switched.
+            'booking_reference' => BookingSourcesTable::isChannel($source)
+                ? $this->trimmedOrNull('booking_reference') : null,
+            'sold_rate' => BookingSourcesTable::isChannel($source)
+                ? $this->trimmedOrNull('sold_rate') : null,
+            'channel_discount_type' => $channelDiscount['type'],
+            'channel_discount_value' => $channelDiscount['value'],
+            'total_guests' => $totalGuests,
+            'discount_amount' => $this->resolveReferralAmount(),
+            'promo_rate' => $basis['promo_rate'],
+            'nightly_rate' => $basis['nightly_rate'],
+            'rate_source' => $basis['rate_source'],
+            'additional_beds' => (int)($this->request->getData('additional_beds') ?? 0),
+        ]);
+
+        $reservation->set('hold_until', $holdUntil);
+        if ($reservations->save($reservation) === false) {
+            return [$reservation, false];
+        }
+
+        // Before any deposit below: it is checked against the quote,
+        // which prices from these.
+        $this->saveBeneficiaries($reservation, $beneficiaries);
+        $this->saveExtras($reservation, $extras);
+
+        // The room is taken from this moment, exactly as transition()
+        // does on check-in. No early check-in fee: that charge is for
+        // arriving ahead of a booked date, which a walk-in has none of,
+        // and there is no confirmation step here to ask about it. A
+        // past stay that has already ended leaves the room as it is.
+        if ($status === 'checked_in' && $reservation->room_id) {
+            $rooms = $this->fetchTable('Rooms');
+            $room = $rooms->get($reservation->room_id);
+            RoomsTable::setOccupied($room, true);
+            $rooms->saveOrFail($room);
+        }
+
+        return [$reservation, true];
     }
 
     /**
@@ -568,8 +653,13 @@ class ReservationsController extends AppController
         $isStay = in_array($reservation->status, ['checked_in', 'checked_out'], true);
 
         $source = $this->request->getData('source') ?? $reservation->source;
+        if (BookingSourcesTable::typeOf($source) !== BookingSourcesTable::typeOf((string)$reservation->source)) {
+            throw new BadRequestException(
+                "A reservation's type (walk-in, Direct or Online) can't be changed: cancel it and book again.",
+            );
+        }
         if (
-            $source !== BookingSourcesTable::WALK_IN
+            BookingSourcesTable::isChannel($source)
             && !$this->fetchTable('BookingSources')->exists([
                 'BookingSources.property_id' => $propertyId,
                 'BookingSources.code' => $source,
@@ -625,6 +715,25 @@ class ReservationsController extends AppController
             }
         }
 
+        // The hold (phase 4): omitting the key leaves it, empty clears it. Its
+        // rules apply when it or the check-in date changes, so a passed hold
+        // never blocks an unrelated edit.
+        $holdGiven = array_key_exists('hold_until', (array)$this->request->getData());
+        $holdUntil = $holdGiven ? $this->parseHoldUntil() : $reservation->hold_until;
+        $holdChanged = $holdUntil?->format('Y-m-d H:i') !== $reservation->hold_until?->format('Y-m-d H:i');
+        $checkInChanged = $newCheckIn !== null && $newCheckIn !== $reservation->check_in?->format('Y-m-d');
+        if ($holdChanged && $holdUntil !== null && $reservation->status !== 'booked') {
+            throw new BadRequestException('Only a booking that hasn\'t checked in yet can be held.');
+        }
+        if ($reservation->status === 'booked' && $holdUntil !== null && ($holdChanged || $checkInChanged)) {
+            $this->assertHoldAllowed(
+                $propertyId,
+                $holdUntil,
+                $newCheckIn ?? $reservation->check_in?->format('Y-m-d'),
+                $holdChanged,
+            );
+        }
+
         // Build step 8: which event this edit is, and the reasons it needs,
         // asked before anything changes. Correcting a stay (Manager), moving a
         // check-in before today (Manager) and setting a referral discount (R3)
@@ -664,6 +773,8 @@ class ReservationsController extends AppController
                 $extras,
                 $isStay,
                 $movesIntoPast,
+                $holdUntil,
+                $holdChanged,
             ): bool {
                 // Lock, then check (build step 8): a second request for the
                 // same reservation waits here, then sees what the first did.
@@ -675,6 +786,9 @@ class ReservationsController extends AppController
                     throw new BadRequestException('This reservation was changed meanwhile; reload it and try again.');
                 }
                 $before = $this->stateOf($reservation);
+                if ($holdChanged) {
+                    $reservation->set('hold_until', $holdUntil);
+                }
 
                 if ($roomId) {
                     $reservations->lockRoom((int)$roomId, $propertyId);
@@ -685,22 +799,25 @@ class ReservationsController extends AppController
                     'check_in' => $this->request->getData('check_in') ?? $reservation->check_in,
                     'check_out' => $this->request->getData('check_out') ?? $reservation->check_out,
                     'source' => $source,
-                    'booking_reference' => $source === BookingSourcesTable::WALK_IN
-                        ? null
-                        : $this->trimmedOrNull('booking_reference') ?? $reservation->booking_reference,
+                    'booking_reference' => BookingSourcesTable::isChannel($source)
+                        ? $this->trimmedOrNull('booking_reference') ?? $reservation->booking_reference
+                        : null,
                     'total_guests' => $totalGuests,
                     'discount_amount' => $this->resolveReferralAmount(),
                     'promo_rate' => $basis['promo_rate'],
                     'nightly_rate' => $basis['nightly_rate'],
                     'rate_source' => $basis['rate_source'],
-                    'sold_rate' => $source === BookingSourcesTable::WALK_IN
-                        ? null
-                        : $this->trimmedOrNull('sold_rate') ?? $reservation->sold_rate,
+                    'sold_rate' => BookingSourcesTable::isChannel($source)
+                        ? $this->trimmedOrNull('sold_rate') ?? $reservation->sold_rate
+                        : null,
                     'channel_discount_type' => $channelDiscount['type'],
                     'channel_discount_value' => $channelDiscount['value'],
                     'additional_beds' => (int)($this->request->getData('additional_beds')
                         ?? $reservation->additional_beds),
                 ], ['accessibleFields' => ['property_id' => false]]);
+
+                // Judged on the dates and room as they will be saved.
+                $this->assertNoDowngradeAfterDeposit($reservation);
 
                 $previousRoomId = $reservation->getOriginal('room_id');
                 if ($reservation->room_id && (int)$previousRoomId !== (int)$reservation->room_id) {
@@ -736,9 +853,8 @@ class ReservationsController extends AppController
                     }
                 }
 
-                if ($reservation->guest_id !== null) {
-                    $this->collectAdvanceDownpayment($reservation, $propertyId, (int)$reservation->guest_id);
-                }
+                // No edit may leave a reservation worth less than it holds.
+                $this->assertDepositsWithinQuote((int)$reservation->id);
 
                 // One event, with every changed field before and after. An
                 // edit that changes nothing (e.g. the same correction sent
@@ -832,6 +948,9 @@ class ReservationsController extends AppController
                 }
                 if ($locked->source === BookingSourcesTable::WALK_IN) {
                     throw new BadRequestException('A walk-in has no Booking ID.');
+                }
+                if ($locked->source === BookingSourcesTable::DIRECT) {
+                    throw new BadRequestException('A Direct Booking has no Booking ID.');
                 }
                 if (ReservationsTable::isRealBookingReference($locked->booking_reference)) {
                     throw new BadRequestException(
@@ -934,7 +1053,8 @@ class ReservationsController extends AppController
             if ($blocker !== null) {
                 throw new BadRequestException(
                     "This reservation can't be deleted: {$blocker}."
-                    . ($reservation->status === 'cancelled' || $this->isSettled($reservation)
+                    . (in_array($reservation->status, ReservationsTable::NEVER_STAYED, true)
+                        || $this->isSettled($reservation)
                         ? ''
                         : ' Cancel it instead.'),
                 );
@@ -995,8 +1115,14 @@ class ReservationsController extends AppController
         if ($this->isSettled($reservation)) {
             return 'its invoice is already settled';
         }
+        if ($reservation->rebooked_from_id !== null || $reservation->rebooked_to_id !== null) {
+            return 'it is linked to a rebooked reservation';
+        }
         if ((float)$reservation->downpayment > 0) {
             return 'a downpayment was collected for it';
+        }
+        if ($this->fetchTable('Deposits')->exists(['reservation_id' => $id])) {
+            return 'a deposit was recorded for it';
         }
 
         $invoices = $this->fetchTable('Invoices');
@@ -1094,11 +1220,29 @@ class ReservationsController extends AppController
                 );
             }
         }
-        // Build step 8, R2: cancelling once money was taken (a downpayment
-        // collected, or charges posted to the guest's invoice) says why.
+        // Deposits it holds or has applied are settled with it (phase 3): 90%
+        // goes back, 10% is kept, and how it went back is required.
+        /** @var \App\Model\Table\DepositsTable $depositsTable */
+        $depositsTable = $this->fetchTable('Deposits');
+        $hasDeposits = $transition === 'cancel' && $depositsTable->openOn((int)$reservation->id) !== [];
+        $refundReference = $this->trimmedOrNull('refund_reference');
+        if ($hasDeposits) {
+            $refundMethod = (string)$this->request->getData('refund_method');
+            if (!in_array($refundMethod, DepositsTable::METHODS, true)) {
+                throw new BadRequestException(
+                    'Choose how the deposit refund was paid: ' . implode(', ', DepositsTable::METHODS) . '.',
+                );
+            }
+            if (in_array($refundMethod, DepositsTable::WALLETS, true) && $refundReference === null) {
+                throw new BadRequestException('Enter the transaction reference for an e-wallet refund.');
+            }
+        }
+        // Build step 8, R2: cancelling once money was taken (a deposit or
+        // downpayment collected, or charges posted to the guest's invoice) says why.
         $invoicesTable = $this->fetchTable('Invoices');
         $moneyTaken = $transition === 'cancel' && (
-            (float)$reservation->downpayment > 0
+            $hasDeposits
+            || (float)$reservation->downpayment > 0
             || $invoicesTable->invoiceForLine('reservation', (int)$reservation->id) !== null
             || $invoicesTable->invoiceForLine('early_check_in', (int)$reservation->id) !== null
         );
@@ -1107,6 +1251,7 @@ class ReservationsController extends AppController
         }
         // An invoice change the ledger refuses (e.g. a line on a settled
         // invoice) rolls the whole transition back and answers 400.
+        $housekeepingTaskId = null;
         try {
             $reservations->getConnection()->transactional(function () use (
                 $reservations,
@@ -1115,7 +1260,10 @@ class ReservationsController extends AppController
                 $transition,
                 $fromStatus,
                 $refundMethod,
+                $refundReference,
+                $hasDeposits,
                 $moneyTaken,
+                &$housekeepingTaskId,
             ) {
                 // Lock, then check (build step 8): the second of two identical
                 // requests waits here, then finds the status already moved on,
@@ -1133,6 +1281,17 @@ class ReservationsController extends AppController
                 }
                 $invoices = $this->fetchTable('Invoices');
                 $chargePostedBefore = $invoices->invoiceForLine('reservation', (int)$reservation->id) !== null;
+                // Rooms R1 (H6): what the room reads as when a guest checks in, so a
+                // check-in into a room not Ready is on the record (a warning, never a block).
+                $cleanlinessAtCheckIn = null;
+                if ($transition === 'check-in' && $reservation->room_id) {
+                    /** @var \App\Model\Table\HousekeepingTasksTable $housekeeping */
+                    $housekeeping = $this->fetchTable('HousekeepingTasks');
+                    $cleanlinessAtCheckIn = $housekeeping->cleanlinessOf(
+                        (int)$reservation->property_id,
+                        [(int)$reservation->room_id],
+                    )[(int)$reservation->room_id]['cleanliness'] ?? null;
+                }
 
                 $reservation->set('status', $rule['to']);
                 // Log when the check-in/out *event* actually happened (distinct from
@@ -1146,11 +1305,29 @@ class ReservationsController extends AppController
                 }
                 $reservations->saveOrFail($reservation);
 
-                if ($reservation->room_id) {
+                // Cancelling a booking whose guest never arrived leaves the room
+                // as it is: someone else may be in it.
+                if ($reservation->room_id && ($transition !== 'cancel' || $fromStatus === 'checked_in')) {
                     $rooms = $this->fetchTable('Rooms');
                     $room = $rooms->get($reservation->room_id);
                     RoomsTable::setOccupied($room, $rule['room'] === 'occupied');
                     $rooms->saveOrFail($room);
+                }
+
+                // Rooms R1 (H2): a real check-out opens the room's cleaning task,
+                // inside this transaction (the task and its event commit or roll
+                // back with the check-out). It never refuses one: a room that
+                // already has an open task keeps it.
+                if ($transition === 'check-out' && $reservation->room_id) {
+                    /** @var \App\Model\Table\HousekeepingTasksTable $housekeeping */
+                    $housekeeping = $this->fetchTable('HousekeepingTasks');
+                    $reservations->lockRoom((int)$reservation->room_id, (int)$reservation->property_id);
+                    $housekeepingTaskId = $housekeeping->openForCheckout(
+                        $this->eventContext(),
+                        (int)$reservation->property_id,
+                        (int)$reservation->room_id,
+                        (int)$reservation->id,
+                    );
                 }
 
                 // The room charge is usually already posted from Mark paid
@@ -1196,6 +1373,19 @@ class ReservationsController extends AppController
                 // check-out (a cancelled booking shouldn't leave any of those on
                 // the guest's tab).
                 if ($transition === 'cancel') {
+                    // Deposits first: an applied one is released from the
+                    // invoice before its charge is reversed.
+                    /** @var \App\Model\Table\DepositsTable $deposits */
+                    $deposits = $this->fetchTable('Deposits');
+                    foreach ($deposits->openOn((int)$reservation->id) as $deposit) {
+                        $deposits->refundOnCancel(
+                            $this->eventContext(),
+                            $deposit,
+                            round((float)$deposit->amount * (1 - DepositsTable::RETENTION_RATE), 2),
+                            $refundMethod,
+                            $refundReference,
+                        );
+                    }
                     $invoices = $this->fetchTable('Invoices');
                     $invoices->reverseLinesFor($this->eventContext(), 'early_check_in', (int)$reservation->id);
                     $invoices->reverseLinesFor($this->eventContext(), 'reservation', (int)$reservation->id);
@@ -1235,12 +1425,19 @@ class ReservationsController extends AppController
                 if ($transition === 'check-in') {
                     $changes['early_check_in'] = (bool)$this->request->getData('early_check_in')
                         && $invoices->invoiceForLine('early_check_in', (int)$reservation->id) !== null;
+                    if ($cleanlinessAtCheckIn !== null) {
+                        $changes['room_cleanliness'] = $cleanlinessAtCheckIn;
+                    }
                 } elseif ($transition === 'check-out') {
                     $changes['room_charge_posted'] = !$chargePostedBefore
                         && $invoices->invoiceForLine('reservation', (int)$reservation->id) !== null;
                 } else {
                     $changes['charges_reversed'] = $chargePostedBefore;
-                    $changes['downpayment_refunded'] = $refundMethod !== null;
+                    $changes['downpayment_refunded'] = $refundMethod !== null
+                        && (float)$reservation->downpayment > 0;
+                    if ($hasDeposits) {
+                        $changes['deposit_refunded'] = true;
+                    }
                 }
                 $this->recordReservationEvent(
                     $reservation,
@@ -1258,7 +1455,339 @@ class ReservationsController extends AppController
             throw new BadRequestException($e->getMessage());
         }
 
+        $this->respondWithReservation(
+            $reservation,
+            200,
+            $transition === 'check-out' ? ['housekeeping_task_id' => $housekeepingTaskId] : [],
+        );
+    }
+
+    /**
+     * GET /api/reservations/{id}/no-show → what marking it would do now, for
+     * the confirmation: {allowed, refusal, reason_required, deposit_kept,
+     * downpayment_kept}. Changes nothing; the POST works it out again.
+     */
+    public function previewNoShow(int $id): void
+    {
+        $this->request->allowMethod('get');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_MANAGE);
+        $reservation = $this->scopeToProperty($this->fetchTable('Reservations')->find()
+            ->where(['Reservations.id' => $id]))->firstOrFail();
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $refusal = $this->noShowRefusal($reservation);
+
+        $this->set('no_show', [
+            'allowed' => $refusal === null,
+            'refusal' => $refusal,
+            'reason_required' => $refusal === null && $this->hasPostedCharges($reservation),
+            'deposit_kept' => round(array_sum(array_map(
+                fn($d) => (float)$d->amount,
+                $deposits->openOn((int)$reservation->id),
+            )), 2),
+            'downpayment_kept' => round((float)$reservation->downpayment, 2),
+        ]);
+        $this->viewBuilder()->setOption('serialize', ['no_show']);
+    }
+
+    /**
+     * POST /api/reservations/{id}/no-show {reason?}: the guest never arrived
+     * (phase 4, N1/N2). Only a booking, from its check-in date; no undo. Held
+     * and applied deposits are kept in full (a Manager may refund one later),
+     * as is an earlier downpayment; charges already posted are reversed, which
+     * needs a reason. The room is not touched: a booking never occupied it.
+     * Locked, checked, changed and recorded in one transaction, so a repeat is
+     * refused and records nothing.
+     */
+    public function markNoShow(int $id): void
+    {
+        $this->request->allowMethod('post');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_MANAGE);
+        $reservations = $this->fetchTable('Reservations');
+        $reservation = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))
+            ->firstOrFail();
+
+        $mark = function () use ($reservations, &$reservation): void {
+            $locked = $reservations->lockReservation((int)$reservation->id);
+            if ($locked === null) {
+                throw new NotFoundException('Reservation not found.');
+            }
+            $reservation = $locked;
+            $refusal = $this->noShowRefusal($reservation);
+            if ($refusal !== null) {
+                throw new BadRequestException($refusal);
+            }
+            $reverses = $this->hasPostedCharges($reservation);
+            if ($reverses) {
+                $this->requireReason('Charges are already posted for it, so marking a no-show needs a reason.');
+            }
+            $reservation->set('status', 'no_show');
+            $reservation->set('no_show_at', new DateTime());
+            $reservations->saveOrFail($reservation);
+
+            // Deposits first: an applied one is released from the invoice
+            // before its charge is reversed.
+            /** @var \App\Model\Table\DepositsTable $deposits */
+            $deposits = $this->fetchTable('Deposits');
+            $kept = 0.0;
+            foreach ($deposits->openOn((int)$reservation->id) as $deposit) {
+                $kept += (float)$deposit->amount;
+                $deposits->retainOnNoShow($this->eventContext(), $deposit);
+            }
+            $changes = ['status' => ['before' => 'booked', 'after' => 'no_show']];
+            if ($kept > 0) {
+                $changes['deposit_retained'] = round($kept, 2);
+            }
+            if ($reverses) {
+                /** @var \App\Model\Table\InvoicesTable $invoices */
+                $invoices = $this->fetchTable('Invoices');
+                foreach (self::NO_SHOW_REVERSES as $source) {
+                    $invoices->reverseLinesFor($this->eventContext(), $source, (int)$reservation->id);
+                }
+                $changes['charges_reversed'] = true;
+            }
+            $this->recordReservationEvent($reservation, ReservationEventsTable::MARKED_NO_SHOW, $changes);
+        };
+        try {
+            $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($mark));
+        } catch (RuntimeException $e) {
+            throw new BadRequestException($e->getMessage());
+        }
+
         $this->respondWithReservation($reservation, 200);
+    }
+
+    /**
+     * POST /api/reservations/{id}/rebook {…as POST /reservations, reason}: a
+     * booking holding a deposit gets a smaller room or a shorter stay (phase 5).
+     * In one transaction the old one is cancelled (posted charges reversed), a
+     * new booking is made for the same guest at today's price, every deposit
+     * moves to it (no refund, nothing retained) and the two are linked, each
+     * with a `rebooked` event. Answers both. A repeat finds the old one
+     * cancelled, is refused and records nothing.
+     */
+    public function rebook(int $id): void
+    {
+        $this->request->allowMethod('post');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_MANAGE);
+        $propertyId = (int)$this->effectivePropertyId();
+        /** @var \App\Model\Table\ReservationsTable $reservations */
+        $reservations = $this->fetchTable('Reservations');
+        $old = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))->firstOrFail();
+
+        $data = (array)$this->request->getData();
+        if (array_intersect_key($data, array_flip(['guest_id', 'guest', 'guest_name', 'deposit'])) !== []) {
+            throw new BadRequestException(
+                'Rebook keeps the guest and moves the deposit: send neither. A top-up is recorded afterwards.',
+            );
+        }
+        $source = $this->request->getData('source');
+        if (!is_string($source) || $source === '' || $source === BookingSourcesTable::WALK_IN) {
+            throw new BadRequestException('Rebook makes a Direct or Online booking: choose its type.');
+        }
+        $checkIn = $this->request->getData('check_in');
+        if (is_string($checkIn) && $this->isBeforeToday($checkIn)) {
+            throw new BadRequestException("A rebooked stay can't start before today.");
+        }
+        $totalGuests = $this->resolveTotalGuests();
+        $beneficiaries = $this->parseBeneficiaries($totalGuests);
+        $extras = $this->parseExtras($propertyId) ?? [];
+        $this->requireReason('Rebooking needs a reason: why the booking is replaced.');
+
+        $new = null;
+        $rebook = function () use (
+            $reservations,
+            $propertyId,
+            &$old,
+            &$new,
+            $totalGuests,
+            $beneficiaries,
+            $extras,
+        ): bool {
+            $locked = $reservations->lockReservation((int)$old->id);
+            if ($locked === null) {
+                throw new NotFoundException('Reservation not found.');
+            }
+            $old = $locked;
+            /** @var \App\Model\Table\DepositsTable $deposits */
+            $deposits = $this->fetchTable('Deposits');
+            if ($old->status !== 'booked') {
+                throw new BadRequestException("Cannot rebook a reservation that is {$old->status}.");
+            }
+            if ($this->isSettled($old)) {
+                throw new BadRequestException('Its invoice is already settled, so it can no longer be rebooked.');
+            }
+            if ((float)$old->downpayment > 0) {
+                throw new BadRequestException(
+                    'This booking collected an earlier downpayment: cancel it and book again.',
+                );
+            }
+
+            // Both rooms, lowest id first, so two rebookings can't deadlock.
+            $rooms = array_unique(array_filter([(int)$old->room_id, (int)$this->request->getData('room_id')]));
+            sort($rooms);
+            foreach ($rooms as $roomId) {
+                $reservations->lockRoom($roomId, $propertyId);
+            }
+            $open = $deposits->openOn((int)$old->id);
+            if ($open === []) {
+                throw new BadRequestException('It holds no deposit: edit or cancel it instead.');
+            }
+
+            $reverses = $this->hasPostedCharges($old);
+            $old->set('status', 'cancelled');
+            $old->set('cancelled_at', new DateTime());
+            $reservations->saveOrFail($old);
+
+            [$new, $saved] = $this->saveNewReservation(
+                $propertyId,
+                $old->guest_id,
+                $totalGuests,
+                $beneficiaries,
+                $extras,
+                false,
+            );
+            if (!$saved) {
+                return false;
+            }
+
+            $moved = round(array_sum(array_map(fn($d) => (float)$d->amount, $open)), 2);
+            $quoted = $this->quotedTotal((int)$new->id);
+            if ($moved > $quoted) {
+                throw new BadRequestException(sprintf(
+                    'The new stay costs %s, less than the deposits of %s: a Manager refunds the deposit first.',
+                    number_format($quoted, 2),
+                    number_format($moved, 2),
+                ));
+            }
+            // Deposits first: an applied one is released from the invoice
+            // before its charge is reversed.
+            foreach ($open as $deposit) {
+                $deposits->transfer($this->eventContext(), $deposit, (int)$new->id);
+            }
+            if ($reverses) {
+                /** @var \App\Model\Table\InvoicesTable $invoices */
+                $invoices = $this->fetchTable('Invoices');
+                foreach (self::NO_SHOW_REVERSES as $lineSource) {
+                    $invoices->reverseLinesFor($this->eventContext(), $lineSource, (int)$old->id);
+                }
+            }
+
+            $old->set('rebooked_to_id', (int)$new->id);
+            $reservations->saveOrFail($old);
+            $new->set('rebooked_from_id', (int)$old->id);
+            $reservations->saveOrFail($new);
+
+            $this->recordReservationEvent($old, ReservationEventsTable::REBOOKED, [
+                'status' => ['before' => 'booked', 'after' => 'cancelled'],
+                'rebooked_to' => (int)$new->id,
+                'deposit_moved' => $moved,
+            ] + ($reverses ? ['charges_reversed' => true] : []));
+            $this->recordReservationEvent($new, ReservationEventsTable::REBOOKED, [
+                'after' => $this->stateOf($new),
+                'rebooked_from' => (int)$old->id,
+                'deposit_moved' => $moved,
+            ]);
+
+            return true;
+        };
+        $ok = $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($rebook));
+        if (!$ok) {
+            $this->validationFailed($new->getErrors());
+
+            return;
+        }
+
+        $this->response = $this->response->withStatus(201);
+        $this->set(['reservation' => $this->presented((int)$new->id), 'previous' => $this->presented((int)$old->id)]);
+        $this->viewBuilder()->setOption('serialize', ['reservation', 'previous']);
+    }
+
+    /**
+     * Why this reservation can't be marked a no-show now, or null when it can.
+     */
+    private function noShowRefusal(Reservation $reservation): ?string
+    {
+        if ($reservation->status !== 'booked') {
+            return "Cannot mark a reservation that is {$reservation->status} as a no-show.";
+        }
+        if ($reservation->check_in?->format('Y-m-d') > BusinessTime::todayString()) {
+            return 'Before the check-in date this is a cancellation.';
+        }
+        if ($this->isSettled($reservation)) {
+            return 'Its invoice is already settled, so it can no longer be marked a no-show.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether anything of this booking is on an invoice, to be reversed.
+     */
+    private function hasPostedCharges(Reservation $reservation): bool
+    {
+        $invoices = $this->fetchTable('Invoices');
+        foreach (self::NO_SHOW_REVERSES as $source) {
+            if ($invoices->invoiceForLine($source, (int)$reservation->id) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * There is no stay to bill for a cancellation or a no-show.
+     */
+    private function refuseBillingNeverStayed(Reservation $reservation): void
+    {
+        if ($reservation->status === 'cancelled') {
+            throw new BadRequestException("A cancelled reservation can't be billed.");
+        }
+        if ($reservation->status === 'no_show') {
+            throw new BadRequestException("A no-show can't be billed.");
+        }
+    }
+
+    /**
+     * The hold-until asked for ("YYYY-MM-DD HH:MM", hotel time), or null when
+     * empty.
+     */
+    private function parseHoldUntil(): ?DateTime
+    {
+        $value = $this->request->getData('hold_until');
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $parsed = is_string($value)
+            ? DateTimeImmutable::createFromFormat('!Y-m-d H:i', $value, new DateTimeZone(BusinessTime::timezone()))
+            : false;
+        if ($parsed === false || $parsed->format('Y-m-d H:i') !== $value) {
+            throw new BadRequestException('hold_until must be a date and time as YYYY-MM-DD HH:MM.');
+        }
+
+        return DateTime::createFromInterface($parsed)->setTimezone(date_default_timezone_get());
+    }
+
+    /**
+     * A hold ends no later than the property allows for that arrival, and a
+     * newly set one is in the future.
+     */
+    private function assertHoldAllowed(int $propertyId, DateTime $holdUntil, mixed $checkIn, bool $isNew): void
+    {
+        if ($isNew && $holdUntil <= DateTime::now()) {
+            throw new BadRequestException('Hold it until a time that hasn\'t passed.');
+        }
+        if (!is_string($checkIn) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkIn) !== 1) {
+            return; // The check-in date's own validation answers.
+        }
+        $latest = ReservationRules::of($propertyId)->latestHold(new Date($checkIn));
+        if ($holdUntil > $latest) {
+            throw new BadRequestException(sprintf(
+                'For this arrival it can be held until %s at the latest.',
+                $latest->setTimezone(BusinessTime::timezone())->format('Y-m-d H:i'),
+            ));
+        }
     }
 
     /**
@@ -1324,10 +1853,11 @@ class ReservationsController extends AppController
             return [];
         }
         $events = $this->fetchTable('ReservationEvents')->find()
-            ->select(['reservation_id', 'actor_id', 'source', 'occurred_at'])
+            ->select(['reservation_id', 'actor_id', 'source', 'occurred_at', 'event_type', 'changes'])
             ->where([
                 'reservation_id IN' => $ids,
                 'event_type IN' => [
+                    ReservationEventsTable::REBOOKED,
                     ReservationEventsTable::BOOKED,
                     ReservationEventsTable::WALKED_IN,
                     ReservationEventsTable::BACKDATED,
@@ -1341,6 +1871,10 @@ class ReservationsController extends AppController
 
         $result = [];
         foreach ($events as $e) {
+            // Of the two `rebooked` events, only the new reservation's made it.
+            if ($e->event_type === ReservationEventsTable::REBOOKED && !isset($e->changes['rebooked_from'])) {
+                continue;
+            }
             $result[(int)$e->reservation_id] ??= [
                 'name' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
                 'recorded' => $e->source !== 'import',
@@ -1415,9 +1949,21 @@ class ReservationsController extends AppController
                 ->all()->toList();
         }
 
+        $depositEvents = $this->fetchTable('DepositEvents')->find()
+            ->where(['reservation_id' => $id])->all()->toList();
+        // A deposit that left with a Rebook still shows here: its transfer is
+        // filed under the reservation it went to.
+        if ($reservation->rebooked_to_id !== null && $depositEvents !== []) {
+            $left = $this->fetchTable('DepositEvents')->find()->where([
+                'deposit_id IN' => array_unique(array_map(fn($e) => (int)$e->deposit_id, $depositEvents)),
+                'event_type' => DepositEventsTable::TRANSFERRED,
+            ])->all()->filter(fn($e) => (int)($e->changes['reservation_id'][0] ?? 0) === $id)->toList();
+            $depositEvents = array_merge($depositEvents, $left);
+        }
+
         $actorIds = array_values(array_unique(array_filter(array_map(
             fn($e) => $e->actor_id,
-            array_merge($reservationEvents, $invoiceEvents),
+            array_merge($reservationEvents, $invoiceEvents, $depositEvents),
         ))));
         $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
             ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
@@ -1456,6 +2002,23 @@ class ReservationsController extends AppController
                 'or_number' => $e->or_number,
                 'correlation_id' => $e->correlation_id,
                 '_order' => [$e->occurred_at?->getTimestamp() ?? 0, 1, (int)$e->id],
+            ];
+        }
+        foreach ($depositEvents as $e) {
+            $history[] = [
+                'id' => 'deposit-event-' . $e->id,
+                'source' => 'deposit',
+                'event' => $e->event_type,
+                'at' => $e->occurred_at,
+                'actor' => $actor($e),
+                'recorded' => true,
+                'reason' => $e->reason,
+                'deposit_id' => (int)$e->deposit_id,
+                'amount' => round((float)$e->amount, 2),
+                'method' => $e->method,
+                'transaction_reference' => $e->transaction_reference,
+                'correlation_id' => $e->correlation_id,
+                '_order' => [$e->occurred_at?->getTimestamp() ?? 0, 2, (int)$e->id],
             ];
         }
         // Oldest first; within one moment the reservation's own event leads.
@@ -1614,8 +2177,8 @@ class ReservationsController extends AppController
             ->where(['property_id' => $propertyId])
             ->where(['OR' => [['room_id IS' => null], ['room_id' => (int)$roomId]]])
             ->all()->extract('id')->toList();
-        $promoIds = $reservation->source === BookingSourcesTable::WALK_IN ? [] : $this->fetchTable('PromoRates')
-            ->find('all', withDeleted: true)->select(['id'])
+        $promoIds = !BookingSourcesTable::isChannel((string)$reservation->source) ? [] : $this
+            ->fetchTable('PromoRates')->find('all', withDeleted: true)->select(['id'])
             ->where(['property_id' => $propertyId, 'source' => $reservation->source])
             ->where(['OR' => [['room_id IS' => null], ['room_id' => (int)$roomId]]])
             ->all()->extract('id')->toList();
@@ -1696,22 +2259,31 @@ class ReservationsController extends AppController
                     ->epilog('FOR UPDATE')->firstOrFail();
                 /** @var \App\Model\Table\InvoicesTable $invoices */
                 $invoices = $this->fetchTable('Invoices');
+                $charged = $invoices->invoiceForLine('reservation', (int)$reservation->id);
                 $count = $invoices->reverseLinesFor(
                     $this->eventContext(),
                     'reservation',
                     (int)$reservation->id,
                     InvoiceEventsTable::LINE_REVERSED,
+                    false,
                 );
                 if ($count === 0) {
                     return 0;
                 }
-
-                return $count + $invoices->reverseLinesFor(
+                $count += $invoices->reverseLinesFor(
                     $this->eventContext(),
                     'downpayment_credit',
                     (int)$reservation->id,
                     InvoiceEventsTable::LINE_REVERSED,
+                    false,
                 );
+                // Refused, and nothing reversed, when applied deposits would
+                // be worth more than what's left on the invoice.
+                if ($charged !== null) {
+                    $invoices->assertDepositsCovered($invoices->get($charged->id));
+                }
+
+                return $count;
             });
         } catch (RuntimeException $e) {
             throw new BadRequestException($e->getMessage());
@@ -1756,16 +2328,27 @@ class ReservationsController extends AppController
      */
     private function postChargeOrFail(Reservation $reservation): void
     {
-        if ($reservation->status === 'cancelled') {
-            throw new BadRequestException("A cancelled reservation can't be billed.");
-        }
+        $this->refuseBillingNeverStayed($reservation);
         if (!$reservation->guest_id) {
             throw new BadRequestException('Add a guest first to post the room charge.');
         }
 
         $reservations = $this->fetchTable('Reservations');
         $invoices = $this->fetchTable('Invoices');
-        $reservations->getConnection()->transactional(function () use ($reservations, $invoices, $reservation): void {
+        $post = function () use ($reservations, $invoices, $reservation): void {
+            // Lock, then check: nothing is read before this lock, so a second
+            // request (or a check-out) that waited here sees the first one's charge.
+            $locked = $reservations->lockReservation((int)$reservation->id);
+            if ($locked === null) {
+                throw new NotFoundException('Reservation not found.');
+            }
+            $this->refuseBillingNeverStayed($locked);
+            if (!$locked->guest_id) {
+                throw new BadRequestException('Add a guest first to post the room charge.');
+            }
+            $reservation = $locked;
+
+            // (A refusal to apply a held deposit rolls the whole posting back.)
             // Still set for any older screen that reads it; billing no longer does.
             $reservation->set('payment_status', 'paid');
             $reservations->saveOrFail($reservation);
@@ -1783,7 +2366,8 @@ class ReservationsController extends AppController
                     "There's no room rate for this stay, so there's nothing to post. Set the room's rate first.",
                 );
             }
-        });
+        };
+        $this->refusingDeposits(fn() => $reservations->getConnection()->transactional($post));
     }
 
     /**
@@ -1936,6 +2520,22 @@ class ReservationsController extends AppController
                     );
                 }
                 $hasChargeLine = true;
+            }
+        }
+
+        // Held deposits are applied once the charge they pay for is on the
+        // invoice: its total stays whole and they come off the balance due.
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $held = array_filter(
+            $deposits->openOn((int)$reservation->id),
+            fn($d) => $d->state === DepositsTable::HELD,
+        );
+        $charged = $held === [] || !$hasChargeLine
+            ? null : $invoices->invoiceForLine('reservation', (int)$reservation->id);
+        if ($charged !== null) {
+            foreach ($held as $deposit) {
+                $deposits->apply($this->eventContext(), $deposit, $charged);
             }
         }
 
@@ -2168,7 +2768,7 @@ class ReservationsController extends AppController
     private function resolveChannelDiscount(string $source, ?Reservation $current = null): array
     {
         $none = ['type' => null, 'value' => null];
-        if ($source === BookingSourcesTable::WALK_IN) {
+        if (!BookingSourcesTable::isChannel($source)) {
             return $none;
         }
         if ($current !== null && $this->request->getData('channel_discount_type') === null) {
@@ -2336,7 +2936,7 @@ class ReservationsController extends AppController
      */
     private function assertRoomCanTake(int $propertyId, ?int $roomId, string $status): void
     {
-        if ($roomId === null || $status === 'checked_out' || $status === 'cancelled') {
+        if ($roomId === null || in_array($status, ReservationsTable::FINISHED, true)) {
             return;
         }
         $room = $this->fetchTable('Rooms')->find()
@@ -2412,7 +3012,7 @@ class ReservationsController extends AppController
     {
         $base = $this->resolveRate($propertyId, $roomId);
         $promo = null;
-        if ($source !== BookingSourcesTable::WALK_IN) {
+        if (BookingSourcesTable::isChannel($source)) {
             $query = $this->fetchTable('PromoRates')->find()
                 ->where(['PromoRates.property_id' => $propertyId, 'PromoRates.source' => $source]);
             $query->where($roomId !== null
@@ -2505,43 +3105,232 @@ class ReservationsController extends AppController
             && $value < BusinessTime::today()->format('Y-m-d');
     }
 
+    // ---- Deposits (Reservation Types phase 3) -------------------------------
+
     /**
-     * Advance booking (check-in after today): collect a 50% downpayment of
-     * the quoted total (promo rate and discount included) as an
-     * immediately-settled invoice, so it shows in collections right away.
-     * A no-op if check-in isn't in the future, or the quoted downpayment is
-     * 0 — used by both add() (a brand-new booking) and edit() (a 'booked'
-     * reservation edited into becoming, or remaining, an advance booking;
-     * edit() only ever reaches here when no downpayment was collected yet).
+     * POST /api/reservations/{id}/deposits {amount, method,
+     * transaction_reference?, deposit_key} (Manager + Front Desk Staff) —
+     * take a deposit for a booked or checked-in Online or Direct Booking.
+     * The rules are DepositsTable::take()'s; a repeated deposit_key is 409
+     * and records nothing.
      */
-    private function collectAdvanceDownpayment(Reservation $reservation, int $propertyId, int $guestId): void
+    public function addDeposit(int $id): void
     {
-        if ($reservation->check_in === null || $reservation->check_in <= BusinessTime::today()) {
-            return;
-        }
-
+        $this->request->allowMethod('post');
+        $this->authorize(Permissions::FINANCE_DEPOSIT_RECORD, 'You can\'t take deposits.');
         $reservations = $this->fetchTable('Reservations');
-        $quote = $reservations->quote(
-            $reservation,
-            $this->resolveBaseRate($propertyId, $reservation->room_id ? (int)$reservation->room_id : null),
-        );
-        $downpayment = round($quote['total'] * self::DOWNPAYMENT_RATE, 2);
-        if ($downpayment <= 0) {
-            return;
+        $reservation = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))
+            ->firstOrFail();
+        $deposit = $this->parseDeposit($this->request->getData(), true);
+
+        $this->refusingDeposits(fn() => $reservations->getConnection()->transactional(
+            function () use ($reservations, $reservation, $deposit): void {
+                $locked = $reservations->lockReservation((int)$reservation->id);
+                if ($locked === null) {
+                    throw new NotFoundException('Reservation not found.');
+                }
+                $this->takeDeposit($locked, $deposit);
+            },
+        ));
+
+        $this->respondWithReservation($reservation, 201);
+    }
+
+    /**
+     * The deposit a request asks to take, or null when it asks for none (a
+     * booking with an empty or zero amount, as an Online Booking pre-fills).
+     *
+     * @return array{amount: float, method: string, reference: string|null, key: string,
+     *   receivedOn: string|null, receivedReason: string|null}|null
+     * @throws \Cake\Http\Exception\ForbiddenException When an earlier day is entered without the permission.
+     */
+    private function parseDeposit(mixed $data, bool $required): ?array
+    {
+        $data = is_array($data) ? $data : [];
+        if (array_key_exists('received_at', $data)) {
+            throw new BadRequestException('Send the day it was received as received_date (YYYY-MM-DD).');
+        }
+        $amount = $data['amount'] ?? null;
+        if (!$required && ($amount === null || $amount === '' || (is_numeric($amount) && (float)$amount == 0.0))) {
+            return null;
+        }
+        if (!is_numeric($amount) || (float)$amount <= 0) {
+            throw new BadRequestException('Enter the deposit amount, more than zero.');
+        }
+        $key = $data['deposit_key'] ?? null;
+        if (!is_string($key) || trim($key) === '' || strlen($key) > 64) {
+            throw new BadRequestException('deposit_key must be a string of up to 64 characters.');
+        }
+        $method = $data['method'] ?? '';
+        $reference = $data['transaction_reference'] ?? null;
+
+        $receivedOn = $this->parseReceivedDate($data['received_date'] ?? null);
+        $receivedReason = $data['received_reason'] ?? null;
+
+        return [
+            'amount' => round((float)$amount, 2),
+            'method' => is_string($method) ? $method : '',
+            'reference' => is_string($reference) && trim($reference) !== '' ? trim($reference) : null,
+            'key' => trim($key),
+            'receivedOn' => $receivedOn,
+            'receivedReason' => is_string($receivedReason) ? $receivedReason : null,
+        ];
+    }
+
+    /**
+     * The earlier hotel day a deposit was received, or null for today. Only a
+     * holder of finance.deposit.backdate may enter one (G3); how far back is
+     * the property's date rules' to say (DepositsTable).
+     */
+    private function parseReceivedDate(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $date = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d', $value) : false;
+        if ($date === false || $date->format('Y-m-d') !== $value) {
+            throw new BadRequestException('received_date must be a date (YYYY-MM-DD).');
+        }
+        $today = BusinessTime::todayString();
+        if ($value === $today) {
+            return null;
+        }
+        if ($value > $today) {
+            throw new BadRequestException('A deposit can\'t be dated in the future.');
+        }
+        if (!$this->can(Permissions::FINANCE_DEPOSIT_BACKDATE)) {
+            throw new ForbiddenException('Only a Manager can enter a deposit received on an earlier day.');
         }
 
-        $reservation->set('downpayment', $downpayment);
-        $reservations->saveOrFail($reservation);
-        $this->fetchTable('Invoices')->settledInvoiceWith(
+        return $value;
+    }
+
+    /**
+     * Take the deposit against the reservation's quote, inside the caller's
+     * transaction.
+     *
+     * @param array<string, mixed> $deposit From parseDeposit().
+     */
+    private function takeDeposit(Reservation $reservation, array $deposit): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $deposits->take(
             $this->eventContext(),
-            $propertyId,
-            $guestId,
-            (int)$reservation->id,
-            sprintf('Downpayment (50%%) — booking #%d', $reservation->id),
-            $downpayment,
-            'downpayment',
-            (int)$reservation->id,
+            $reservation,
+            $this->quotedTotal((int)$reservation->id),
+            $deposit['amount'],
+            $deposit['method'],
+            $deposit['reference'],
+            $deposit['key'],
+            $deposit['receivedOn'],
+            $deposit['receivedReason'],
         );
+    }
+
+    /**
+     * What the reservation is quoted at now, read afresh.
+     */
+    private function quotedTotal(int $reservationId): float
+    {
+        $reservations = $this->fetchTable('Reservations');
+        $fresh = $reservations->get($reservationId);
+        $quote = $reservations->quote(
+            $fresh,
+            $this->resolveBaseRate((int)$fresh->property_id, $fresh->room_id),
+        );
+
+        return round((float)$quote['total'], 2);
+    }
+
+    /**
+     * @throws \Cake\Http\Exception\BadRequestException When the reservation now
+     *   quotes less than the deposits it holds.
+     */
+    private function assertDepositsWithinQuote(int $reservationId): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $held = $deposits->totalOn($reservationId);
+        if ($held > 0 && $held > $this->quotedTotal($reservationId)) {
+            throw new BadRequestException(sprintf(
+                'This reservation holds deposits of %s, more than it would then cost. '
+                . 'A Manager refunds the deposit first.',
+                number_format($held, 2),
+            ));
+        }
+    }
+
+    /**
+     * Once a deposit is held or applied, a shorter stay or a cheaper room is not
+     * an edit (phase 5, the accountant's rule): it goes through Rebook.
+     *
+     * @param \App\Model\Entity\Reservation $reservation Patched with the edit, not yet saved.
+     * @throws \Cake\Http\Exception\BadRequestException
+     */
+    private function assertNoDowngradeAfterDeposit(Reservation $reservation): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        if ($deposits->totalOn((int)$reservation->id) <= 0) {
+            return;
+        }
+        $checkIn = $reservation->getOriginal('check_in');
+        $checkOut = $reservation->getOriginal('check_out');
+        if (
+            $checkIn instanceof Date && $checkOut instanceof Date
+            && $reservation->check_in instanceof Date && $reservation->check_out instanceof Date
+            && $reservation->check_in->diffInDays($reservation->check_out) < $checkIn->diffInDays($checkOut)
+        ) {
+            throw new BadRequestException('A shorter stay after a deposit: use Rebook.');
+        }
+        $roomId = $reservation->room_id;
+        $previousRoomId = $reservation->getOriginal('room_id');
+        if ((int)$roomId !== (int)$previousRoomId) {
+            $propertyId = (int)$reservation->property_id;
+            $current = (float)($reservation->getOriginal('nightly_rate')
+                ?? $this->resolveBaseRate($propertyId, $previousRoomId));
+            if (round($this->resolveBaseRate($propertyId, $roomId), 2) < round($current, 2)) {
+                throw new BadRequestException('A cheaper room after a deposit: use Rebook.');
+            }
+        }
+    }
+
+    /**
+     * Run an action that may take or apply a deposit, answering a refusal as
+     * 400 and a repeated request as 409.
+     */
+    private function refusingDeposits(callable $action): mixed
+    {
+        try {
+            return $action();
+        } catch (DuplicateDepositException $e) {
+            throw new ConflictException($e->getMessage());
+        } catch (DepositRefusedException $e) {
+            throw new BadRequestException($e->getMessage());
+        }
+    }
+
+    /**
+     * Each reservation's deposits with what a Manager could still give back.
+     *
+     * @param list<\App\Model\Entity\Reservation> $rows With Deposits contained.
+     */
+    private function decorateDeposits(array $rows): void
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $rules = [];
+        foreach ($rows as $r) {
+            $total = 0.0;
+            foreach ($r->deposits ?? [] as $d) {
+                $deposits->describe($d, $rules[$r->property_id] ??= DepositDateRules::of((int)$r->property_id));
+                if (in_array($d->state, [DepositsTable::HELD, DepositsTable::APPLIED], true)) {
+                    $total += (float)$d->amount;
+                }
+            }
+            $r->set('deposit_total', round($total, 2));
+        }
     }
 
     // ---- Reservation ledger (build step 8) ---------------------------------
@@ -2557,7 +3346,7 @@ class ReservationsController extends AppController
     ];
     private const TRACKED_TEXT = ['status', 'source', 'booking_reference', 'channel_discount_type'];
     private const TRACKED_DATES = ['check_in', 'check_out'];
-    private const TRACKED_MOMENTS = ['checked_in_at', 'checked_out_at'];
+    private const TRACKED_MOMENTS = ['checked_in_at', 'checked_out_at', 'hold_until', 'no_show_at'];
     /** The parts of a reservation that are its discounts (a change records `discount_changed`). */
     private const DISCOUNT_STATE = [
         'channel_discount_type',
@@ -2680,26 +3469,73 @@ class ReservationsController extends AppController
     }
 
     /**
-     * Answer with the reservation as the screens read it: its quote and billing state.
+     * GET /api/reservations/{id} — one reservation, shaped like a row of the list (quote,
+     * deposits, billing state, who booked it). Another property's, or a deleted one, is 404.
      */
-    private function respondWithReservation(Reservation $reservation, int $status): void
+    public function view(int $id): void
+    {
+        $this->request->allowMethod('get');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_VIEW);
+        $reservations = $this->fetchTable('Reservations');
+        $found = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))->firstOrFail();
+        $reservation = $this->presented((int)$found->id);
+        $reservation->set('booked_by', $this->bookedBy([(int)$found->id])[(int)$found->id] ?? null);
+
+        $this->set('reservation', $reservation);
+        $this->viewBuilder()->setOption('serialize', ['reservation']);
+    }
+
+    /**
+     * Answer with the reservation as the screens read it.
+     *
+     * @param array<string, mixed> $extra Fields to add to the answer (not stored), e.g. the check-out's task.
+     */
+    private function respondWithReservation(Reservation $reservation, int $status, array $extra = []): void
+    {
+        $this->response = $this->response->withStatus($status);
+        $presented = $this->presented((int)$reservation->id);
+        foreach ($extra as $field => $value) {
+            $presented->set($field, $value);
+        }
+        $this->set('reservation', $presented);
+        $this->viewBuilder()->setOption('serialize', ['reservation']);
+    }
+
+    /**
+     * A reservation read afresh, with its deposits, quote and billing state.
+     */
+    private function presented(int $id): Reservation
     {
         $reservations = $this->fetchTable('Reservations');
         $full = $reservations->get(
-            $reservation->id,
+            $id,
             contain: self::RESERVATION_CONTAIN,
         );
+        $this->decorateDeposits([$full]);
         $full->set('quote', $reservations->quote(
             $full,
             $this->resolveBaseRate((int)$full->property_id, $full->room_id),
         ));
         $chargeInvoice = $this->roomChargeStatuses([(int)$full->id])[(int)$full->id] ?? null;
+        $this->setDepositExpectation($full);
         $full->set('room_charge_invoice', $chargeInvoice);
         $full->set('billing_state', self::billingState($chargeInvoice));
 
-        $this->response = $this->response->withStatus($status);
-        $this->set('reservation', $full);
-        $this->viewBuilder()->setOption('serialize', ['reservation']);
+        return $full;
+    }
+
+    /**
+     * What a deposit is expected to be (the type's default share of the quote;
+     * nothing for a walk-in or a reservation never stayed) beside what is held
+     * or applied. Worked out, never stored.
+     */
+    private function setDepositExpectation(Reservation $reservation): void
+    {
+        $rate = $reservation->source === BookingSourcesTable::DIRECT
+            && !in_array($reservation->status, ReservationsTable::NEVER_STAYED, true)
+            ? DepositsTable::DEFAULT_RATE_DIRECT : 0.0;
+        $reservation->set('expected_deposit', round((float)$reservation->get('quote')['total'] * $rate, 2));
+        $reservation->set('deposit_received', (float)$reservation->get('deposit_total'));
     }
 
     /**

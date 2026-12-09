@@ -18,3 +18,34 @@ export const listRoles = () =>
 // Every change to a role definition (G7), newest first → { events, page, has_more }. Managers.
 export const roleHistory = (page = 1) =>
   client.get('/roles/history', { params: { page } }).then((r) => r.data)
+
+// How late a booking may be held → {hold_latest_days_before, hold_latest_time,
+// defaults}. Changing them (Manager) needs a reason.
+export const reservationRules = (propertyId) =>
+  client.get('/reservation-rules', { params: withProp({}, propertyId) }).then((r) => r.data.reservation_rules)
+
+export const saveReservationRules = (data, propertyId) =>
+  client.patch('/reservation-rules', withProp(data, propertyId)).then((r) => r.data.reservation_rules)
+
+// The property's limits on dating a deposit earlier → {max_days_back,
+// previous_month_until_day, defaults, today, earliest_date}. Changing them
+// (Manager) needs a reason.
+export const depositDateRules = (propertyId) =>
+  client.get('/deposit-date-rules', { params: withProp({}, propertyId) }).then((r) => r.data.deposit_date_rules)
+
+export const saveDepositDateRules = (data, propertyId) =>
+  client.patch('/deposit-date-rules', withProp(data, propertyId)).then((r) => r.data.deposit_date_rules)
+
+// Time keeping settings (T1, Manager): the hotel's time zone, breaks on/off and paid,
+// the pay period in force and one that starts later → {timezone, breaks_enabled,
+// breaks_paid, version, pay_period, pending_pay_period}. Saving needs a reason.
+export const timeSettings = (propertyId) =>
+  client.get('/time-settings', { params: withProp({}, propertyId) }).then((r) => r.data.time_settings)
+
+export const saveTimeSettings = (data, propertyId) =>
+  client.put('/time-settings', withProp(data, propertyId)).then((r) => r.data.time_settings)
+
+// The pay periods a schedule cuts between two dates (YYYY-MM-DD), at most 24 →
+// {configured, periods: [{start, end, schedule_effective_from}]}.
+export const payPeriods = (propertyId, params = {}) =>
+  client.get('/pay-periods', { params: withProp(params, propertyId) }).then((r) => r.data)

@@ -7,7 +7,7 @@ import { canOpen, navItem } from '../nav'
 import { operationsToday } from '../api/operations'
 import { SkeletonCards, SkeletonTable } from '../components/Skeleton'
 import {
-  SectionTitle, TopRow, AttentionPanel, GuestMonitor, PosOverview, InventoryMonitor, StaffMonitor,
+  SectionTitle, TopRow, AttentionPanel, GuestMonitor, PosOverview, InventoryMonitor, StaffMonitor, RecentActivity,
 } from '../components/operations/Operations'
 import { describeError } from '../utils/apiError'
 
@@ -30,6 +30,25 @@ const REFRESH_MS = 5 * 60 * 1000
 // Manager + Front Desk Staff: today at the property —
 // rooms, arrivals/departures, collected today, what needs attention — then the
 // module summaries. Front Desk Staff get the same page minus Staff.
+// Quick actions (UI-008): each starts a process another module owns and shows only
+// to someone who may do it at their property (permission and scope, like the Hub).
+function QuickActions({ navigate }) {
+  const { can, scope } = useAuth()
+  const items = [
+    { label: 'New reservation', to: '/front-desk?new=1', ok: scope === 'property' && can(P.FRONT_DESK_RESERVATION_MANAGE) },
+    { label: 'Add staff', to: '/staff?new=1', ok: scope === 'property' && can(P.STAFF_ACCOUNT_MANAGE) },
+    { label: 'Open Finance', to: '/finance', ok: canOpen(navItem('/finance'), { scope, can }) },
+  ].filter((i) => i.ok)
+  if (items.length === 0) return null
+  return (
+    <div className="mb-6 flex flex-wrap gap-2" aria-label="Quick actions">
+      {items.map((i) => (
+        <Button key={i.to} size="sm" variant="outline-secondary" onClick={() => navigate(i.to)}>{i.label}</Button>
+      ))}
+    </div>
+  )
+}
+
 export default function Operations() {
   const { user, can, scope } = useAuth()
   const navigate = useNavigate()
@@ -61,10 +80,25 @@ export default function Operations() {
   }, [load])
 
   // A jump lands keyboard and screen reader users on the section too.
+  // Stock cards open Inventory filtered to that list, for people who can open Inventory.
+  const openStock = canOpen(navItem('/inventory'), { scope, can })
+    ? (stock, type) => navigate(`/inventory?stock=${stock}&type=${type === 'reusable' ? 'reusable' : 'consumable'}`)
+    : null
+
+  // Staff → Time, for people who can open Staff and see everyone's time.
+  const openTime = can(P.STAFF_TIME_VIEW_ALL) && canOpen(navItem('/staff'), { scope, can })
+    ? () => navigate('/staff?tab=time') : null
+  const openApprovals = can(P.STAFF_TIMESHEET_APPROVE) && canOpen(navItem('/staff'), { scope, can })
+    ? () => navigate('/staff?tab=time&view=timesheets&status=submitted') : null
   const jumpTo = (ref) => {
     ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     ref.current?.focus({ preventScroll: true })
   }
+
+  // Rooms R3: housekeeping and work orders open their Front Desk tab, only for people who can see it.
+  const frontDesk = canOpen(navItem('/front-desk'), { scope, can })
+  const openHousekeeping = frontDesk && can(P.ROOMS_HOUSEKEEPING_VIEW) ? () => navigate('/front-desk?tab=housekeeping') : null
+  const openWorkOrders = frontDesk && can(P.ROOMS_WORKORDER_VIEW) ? () => navigate('/front-desk?tab=workorders') : null
 
   // A KPI figure or attention line jumps to the list behind it.
   const pickGuests = (key) => {
@@ -94,6 +128,8 @@ export default function Operations() {
         </div>
       </div>
 
+      <QuickActions navigate={navigate} />
+
       {error && !data && <Alert variant="danger">{error}</Alert>}
       {!error && !data && <Loading />}
 
@@ -105,8 +141,14 @@ export default function Operations() {
 
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
+            onOpenTime={openTime} onOpenApprovals={openApprovals}
+            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders}
             onPickInventory={() => jumpTo(inventoryRef)}
-            onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null} />
+            onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
+            onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
+              ? () => navigate('/front-desk?hold=expired') : null} />
+
+          {seesStaff && data.staff && <RecentActivity activity={data.activity ?? []} />}
 
           {/* Rooms overview beside Today + POS sales. */}
           <TopRow data={data} onPickGuests={pickGuests} roomFilter={roomFilter} onRoomFilter={setRoomFilter}
@@ -121,20 +163,22 @@ export default function Operations() {
               The Staff card never sizes the row: on desktop it's taken out of
               flow (absolute) and fills what POS/Inventory set, elsewhere it
               gets a fixed height; either way its feed scrolls inside. */}
-          <div className={`mb-8 grid grid-cols-1 gap-6 ${seesStaff && data.staff ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+          {/* Cards fill the row by width (a card wants about 19rem), so a wide screen shows three and a tablet two, whatever is shown (UI-013). */}
+          <div className="mb-8 grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-6">
             <section className="grid grid-rows-[auto_1fr]">
               <SectionTitle>POS overview</SectionTitle>
               <PosOverview pos={data.pos} />
             </section>
             <section ref={inventoryRef} tabIndex={-1} className="grid scroll-mt-4 grid-rows-[auto_1fr] outline-none">
               <SectionTitle>Inventory</SectionTitle>
-              <InventoryMonitor inventory={data.inventory} />
+              <InventoryMonitor inventory={data.inventory} onOpenStock={openStock} />
             </section>
             {seesStaff && data.staff && (
               <section className="grid grid-rows-[auto_1fr]">
                 <SectionTitle>Staff</SectionTitle>
                 <div className="relative h-[28rem] lg:h-auto lg:min-h-[20rem]">
-                  <StaffMonitor staff={data.staff} activity={data.activity ?? []}
+                  <StaffMonitor staff={data.staff} activity={data.activity ?? []} onShift={data.on_shift ?? null}
+                    onOpenTime={openTime}
                     className="h-full lg:absolute lg:inset-0" />
                 </div>
               </section>

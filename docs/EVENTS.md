@@ -208,6 +208,8 @@ one transaction.
 | `checked_out` | | | Check-out (`room_charge_posted` when the check-out posted it) |
 | `cancelled` | | | Cancelled with no money taken |
 | `cancelled_after_payment` | yes | | Cancelled after a downpayment was collected or charges were posted |
+| `marked_no_show` | | | The guest never arrived (from the check-in date; no undo). `changes` holds the status, `deposit_retained` (amount kept) and `charges_reversed`; a reason is asked by the controller when posted charges are reversed. Setting, changing or clearing a hold-until is part of `edited` (`hold_until`); a passed hold records nothing |
+| `rebooked` | yes | | A booking holding a deposit is replaced (Rebook): one on the closed reservation (`changes`: status, `rebooked_to`, `deposit_moved`, `charges_reversed`), one on the new one (`after`, `rebooked_from`, `deposit_moved`); no separate `cancelled` or `booked` event |
 | `deleted` | yes | | A Manager deletes a reservation entered by mistake: soft, the whole reservation in `changes` |
 | `booking_reference_added` | | | A missing online Booking ID (blank or a placeholder such as "-") is filled in later, while the reservation can still be edited; `changes` holds before/after |
 
@@ -242,7 +244,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -437,7 +439,8 @@ the last change; the ceiling seen is the ceiling now), logged at every start-up.
 ### role_events (`RoleEvents`)
 
 Role definitions (final review G7, approved 2026-10-12 as R-D1–R-D6): the presets (`admin` Manager,
-`receptionist` Front Desk Staff) and the permissions each holds, plus a history-only `platform` role
+`receptionist` Front Desk Staff, and since the starter roles migration `property_owner`, `housekeeping`,
+`maintenance`, `cashier`, `storekeeper`, `accountant`) and the permissions each holds, plus a history-only `platform` role
 for the Platform Owner's code-defined grants (R-D5). Subject `role_id`; typed column `permission`.
 Platform events: no property, never in Activity. Written only by `App\Auth\RoleDefinitions`, called
 from migrations: **no actor** (a deploy, source `system`), the reason the migration gives (the
@@ -474,6 +477,149 @@ if the role changed since (E3b-D2). A permission-set change is one `permission_g
 `permission_revoked` per difference under one request id, so history replays; the start-up check
 verifies custom roles' history against their grants. Custom roles are given to people only from
 Phase 3c.
+
+### deposit_events (`DepositEvents`)
+
+Deposits taken against reservations (Reservation Types phase 2, approved 2026-12-02). Subject
+`deposit_id` (a `deposits` row: one per payment, never deleted; state `held`, `applied`, `retained`
+, `refunded` or `voided`). A deposit is a payment record, not an invoice line: the guest's invoice keeps its
+full total and an applied deposit comes off the balance due. Written only by `DepositsTable`, under
+a `FOR UPDATE` lock on the deposit row (and the invoice, when applying); a repeat of any action is
+refused and records nothing. Typed columns `amount` (signed: positive for money taken, applied,
+retained or moved; negative for money given back), `reservation_id`, `invoice_id`, `method`,
+`transaction_reference`. Snapshot: guest id and display name only, reservation id, state, amount,
+method. **Money:** a deposit is Collected on the day of its `deposits.received_at` (the recording
+time, or an earlier day a Manager entered with a reason, within the property's deposit date rules:
+the `received` event keeps when it was recorded, and `changes.received_on` the day); a voided
+deposit counts on no day; a deposit can't be applied for more than its invoice still owes;
+`refunded_on_cancel` and `refunded` are Refunded on the day the money went back; `applied`,
+`retained` and `transferred` move no money. A Manager refund carries a request key, taken once per
+property. A `received` event's `changes` copy the policy in force (default rate for the type, the
+retention rate). `received`, `refunded_on_cancel`, `retained` and `refunded` show in the Operations
+feed. Cancelling a reservation releases an applied deposit from its open invoice and settles it
+(90% back, 10% kept) in the same transaction.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `received` | | | A deposit is taken (amount, method, optional transaction reference, duplicate request key) |
+| `applied` | | | A held deposit is put against the guest's open invoice when the room charge posts |
+| `refunded_on_cancel` | | | The share of a held deposit given back when the reservation is cancelled |
+| `retained` | | | The share kept after a cancellation, or the whole deposit after a no-show (`changes.policy.rule`) |
+| `transferred` | | | A held or applied deposit moves to another reservation of the same guest (Rebook); an applied one is released from its invoice (`changes`) and held again |
+| `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
+| `voided` | yes | | A Manager cancels a wrong entry still held, within the date rules; no money moves |
+
+A `received` event for an earlier day, and a `voided` event, carry `changes.exported_before`
+(`[{exported_at, exported_by, from, to}]`) when a collections export covering that day had already
+been made (G7); the key is absent otherwise.
+
+### time_entry_events (`TimeEntryEvents`)
+
+Time keeping (Time keeping T1; contract `specs/timekeeping-t1-contract.md`). Subject
+`time_entry_id`; `staff_id` (a real column) is the person the entry is about. Written by
+`TimeController` (the clock) and `TimeCorrectionsController` (a Manager's changes) in the same
+transaction as the change, **lock order: the person's `users` row first, then the entry, then the
+timesheet**; one open entry per person across all properties. Every clocking time comes from the
+server (a body that carries one is refused, 422, nothing recorded). Snapshot: `{time_entry_id,
+staff_id, business_date, user_name}`; `changes` holds before/after times and the `break_id`.
+**Clock events stay out of the Activity feed** (the Time screens show them); a Manager's three types
+below are indexed for it and shown there as `time_entry` lines (who, whose entry, when, reason). A Manager never
+changes their own entry (K1).
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `clocked_in` | | | A person starts an entry at the server's time, on the hotel day of that moment |
+| `break_started` | | | A break begins (`changes.break_id`, `changes.paid` = the policy then) |
+| `break_ended` | | | A break ends; also when a clock-out in a read-only subscription (`changes.closed_by_clock_out`) or a Manager's close (`changes.closed_by_correction`) ends an open break |
+| `clocked_out` | | | The open entry closes at the server's time |
+| `entry_corrected` | yes | | A Manager changed times or breaks (`changes`: before/after; `breaks`: added, changed, voided with ids); closing an open entry is `changes.clocked_out_at: [null, …]` (K5) |
+| `entry_added_by_manager` | yes | | A Manager added a missed entry for someone (origin `manager`) |
+| `entry_voided` | yes | | A Manager voided an entry: it stays, kept out of totals |
+
+Rules: a repeated action is refused (400) and records nothing. An open entry can be closed by its
+person for 24 hours; after that only a Manager can. A submitted or approved period refuses every
+change until it is reopened; nothing is recorded in the future, no entry runs over 24 hours, entries
+of one person never overlap. A correction that moves an entry to another hotel day is refused when
+the old or the new period is frozen.
+
+### timesheet_events (`TimesheetEvents`)
+
+Timesheets (Time keeping T1, slice 3). Subject `timesheet_id`; `staff_id` (the person) and
+`period_start` are real columns. A person-period has a row from its first submit; the row is never
+deleted. Written by `TimesheetsController` under a lock on the person's `users` row, then the
+timesheet. Snapshot: `{timesheet_id, staff_id, period_start, period_end, worked_minutes,
+entry_count, user_name}`. **Every type is indexed** for Operations → Activity (shown there as
+`timesheet` lines: who, whose timesheet, period, on behalf or not, reason). A submit on someone's behalf records both people: `actor_id` and
+`staff_id` (`changes.on_behalf`).
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `submitted` | | | A finished period went to approval (the person's own, or a Manager's on their behalf): totals snapshotted, entries frozen |
+| `approved` | | | Approved by someone who is neither the person nor the preparer (K1) |
+| `reopened` | yes | | A submitted or approved period reopened: its entries are editable again |
+
+Rules: an approval or reopening of your own timesheet is refused (403); so is approving one you
+prepared. A repeated submit or approval is refused and records nothing. At a property with a single
+Manager the Manager's own timesheet stays `submitted` (they can't approve it, nor can a Manager who
+submitted it for them), until a second approver exists.
+
+### housekeeping_events (`HousekeepingEvents`)
+
+Rooms R1 (contract `specs/rooms-housekeeping-contract.md`, approved 2026-12-10). Subject `task_id`
+(a cleaning task); `room_id` is a real column. A check-out opens a **Dirty** task inside its own
+transaction (the actor is whoever checked the guest out; `changes.reservation_id`). The room's
+cleanliness is derived from its tasks and never stored on the room: Dirty, Cleaning (optional),
+Cleaned awaiting inspection, Ready; a room that never had a task shows none. Written by
+`HousekeepingController` and the check-out, under a lock on the room row and then the task row
+(lock order: reservation, room, task). Snapshot: `{task_id, room_id, room_number}`; `changes` holds
+`status` before/after (and `assigned_to`, `inspection_waived`). **Only the exceptions are indexed**
+for Operations → Activity (`sent_back`, `voided`) as lines `{type: 'housekeeping', event, room, reason, ...}`;
+the routine steps are in the task's history.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `task_created` | | | A check-out opened a Dirty task (an existing Dirty task for the room is kept and records nothing) |
+| `assigned` | | | The task was given to someone, or taken (`changes.assigned_to`) |
+| `started` | | | Dirty → Cleaning (optional; fills `assigned_to` when empty) |
+| `marked_clean` | | | Dirty or Cleaning → Cleaned; with inspection switched off the room is Ready at once (`changes.inspection_waived`) |
+| `inspected` | | | Cleaned → Ready (a pass); never by the person who cleaned (403) |
+| `sent_back` | yes | | A failed inspection: Cleaned → Dirty, the assignee kept; the reason says what was missed |
+| `voided` | yes | | The task no longer applies |
+| `reset_by_checkout` | | | A guest checked out of a room whose open task was Cleaned or Cleaning: back to Dirty, assignee kept (not a feed type) |
+
+Rules: a repeated action is refused (409 on a stale version, 400 on a task already past that step) and
+records nothing. One open task per room. The setting `inspection_required` (default yes) is a
+`config_changes` row (entity `housekeeping_settings`, reason required); with it off a cleaned task
+is marked `inspection_waived`, `inspected_by` stays empty and the room reads Ready. No grants exist
+yet: until a role holds `rooms.housekeeping.*` nobody can use the endpoints.
+
+### work_order_events (`WorkOrderEvents`)
+
+Rooms R2 (contract `specs/rooms-housekeeping-contract.md`). Subject `work_order_id` (a repair or
+problem to fix); `room_id` is a real column, empty for a common area (then the order has a
+`location`). It is the why and who of a repair; it never changes a room's service status by itself.
+Written by `WorkOrdersController`, under a lock on the room row (if any) and then the work order row
+(lock order: reservation, room, work order). Snapshot: `{work_order_id, room_id, room_number, location,
+title, priority}`; `changes` holds before/after. **Only the exceptions are indexed** for Operations →
+Activity (`reported_urgent`, `voided`, `reopened`, `room_linked`) as lines `{type: 'work_order', event,
+room, location, title, priority, reason, ...}`; the routine steps are in the
+work order's history. An urgent report is recorded as `reported_urgent` instead of `reported`.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `reported` | | | A problem was reported (low or normal priority) |
+| `reported_urgent` | | | An urgent problem was reported (feed) |
+| `assigned` | | | The work order was given to someone holding `rooms.workorder.update` (`changes.assigned_to`) |
+| `started` | | | Open → In progress (fills `assigned_to` when empty) |
+| `updated` | | | Title, priority, description or place changed (`changes` before/after) |
+| `completed` | | | Open or In progress → Done; never returns the room to service |
+| `voided` | yes | | The work order no longer applies (feed) |
+| `reopened` | yes | | A done or void work order is open again (feed) |
+| `room_linked` | | | The room's service status was changed from the work order (`changes.room_event_id`, `changes.service_status`); the `room_events` row has its own reason (feed) |
+
+Rules: a repeated action is refused (409 on a stale version, 400 on a work order already past that
+step) and records nothing. No grants exist yet: until a role holds `rooms.workorder.*` nobody can
+use the endpoints.
 
 ## Retention (final review G5)
 

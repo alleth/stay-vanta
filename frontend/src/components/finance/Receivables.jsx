@@ -100,7 +100,15 @@ export function Receivables({ propertyId, outstanding, onOpenInvoices }) {
                         {STAY_STATUS[r.status]?.label ?? r.status}
                       </Badge>
                     </td>
-                    <td className="text-right tabular-nums">{formatMoney(r.quote?.total)}</td>
+                    <td className="text-right tabular-nums">
+                      {formatMoney(r.quote?.total)}
+                      {Number(r.deposit_total) > 0 && (
+                        <div className="whitespace-nowrap text-xs text-muted">
+                          Deposit held {formatMoney(r.deposit_total)} · balance{' '}
+                          {formatMoney(Math.max(0, Number(r.quote?.total ?? 0) - Number(r.deposit_total)))}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

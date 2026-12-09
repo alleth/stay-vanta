@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Table, Badge, Button, Spinner, Alert, Form, Modal } from '../components/ui'
+import { Card, Table, Badge, Button, Alert, Form, Modal } from '../components/ui'
 import {
   listSubscribers,
   createSubscriber,
-  createSubscriberManager,
   updateProperty,
   propertyChanges,
   startSupport,
@@ -19,6 +18,9 @@ import ConfigHistory from '../components/settings/ConfigHistory'
 import { SkeletonTable } from '../components/Skeleton'
 import { formatMoney } from '../utils/format'
 import { describeError } from '../utils/apiError'
+import { useSubmit } from '../hooks/useSubmit'
+import { notify } from '../utils/notify'
+import { ADMIN_NOTICES } from '../utils/adminNotices'
 
 const BLANK = {
   name: '',
@@ -45,8 +47,7 @@ export default function Subscribers() {
 
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(BLANK)
-  const [saving, setSaving] = useState(false)
-  const [formError, setFormError] = useState(null)
+  const [actionError, setActionError] = useState(null)
 
   async function load() {
     setError(null)
@@ -66,11 +67,13 @@ export default function Subscribers() {
   async function toggle(p) {
     const next = p.subscription_status === 'active' ? 'inactive' : 'active'
     setBusyId(p.id)
+    setActionError(null)
     try {
       await updateProperty(p.id, { subscription_status: next })
+      notify(ADMIN_NOTICES.subscriptionSwitched(p.name, next === 'active'))
       await load()
-    } catch {
-      setError('Could not update the subscription.')
+    } catch (ex) {
+      setActionError(describeError(ex, 'Could not update the subscription.'))
     } finally {
       setBusyId(null)
     }
@@ -78,33 +81,21 @@ export default function Subscribers() {
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
-  async function submit(e) {
-    e.preventDefault()
-    setFormError(null)
-    setSaving(true)
-    try {
-      const property = await createSubscriber({
-        name: form.name,
-        type: form.type,
-        address: form.address,
-        subscription_fee: form.subscription_fee || 0,
-      })
-      await createSubscriberManager(property.id, {
-        name: form.admin_name,
-        email: form.admin_email,
-        password: form.admin_password,
-      })
-      setForm(BLANK)
-      setShowForm(false)
-      await load()
-    } catch (err) {
-      setFormError(
-        describeError(err, 'Could not create the subscriber. Check the fields (email must be unique).'),
-      )
-    } finally {
-      setSaving(false)
-    }
-  }
+  const { run: submit, busy: saving, err: formError } = useSubmit(async () => {
+    // One request: if the Manager's account is refused nothing is created, and
+    // the form keeps what was typed.
+    const { property } = await createSubscriber({
+      name: form.name,
+      type: form.type,
+      address: form.address,
+      subscription_fee: form.subscription_fee || 0,
+      manager: { name: form.admin_name, email: form.admin_email, password: form.admin_password },
+    })
+    setForm(BLANK)
+    setShowForm(false)
+    await load()
+    return property
+  }, { notice: (property) => ADMIN_NOTICES.subscriberCreated(property.name) })
 
   if (error) return <Alert variant="danger">{error}</Alert>
   if (!rows) return <SkeletonTable rows={5} />
@@ -113,7 +104,7 @@ export default function Subscribers() {
     <div>
       <div className="mb-1 flex items-center justify-between">
         <h1 className="sv-serif m-0 text-[2rem] font-bold">Subscribers</h1>
-        <Button variant="primary" size="sm" onClick={() => setShowForm((s) => !s)}>
+        <Button variant="primary" size="sm" disabled={saving} onClick={() => setShowForm((s) => !s)}>
           {showForm ? 'Cancel' : 'Add subscriber'}
         </Button>
       </div>
@@ -173,8 +164,8 @@ export default function Subscribers() {
                 </div>
               </div>
               <div className="mt-4 text-right">
-                <Button type="submit" variant="primary" disabled={saving}>
-                  {saving ? <Spinner size="sm" /> : 'Create subscriber'}
+                <Button type="submit" variant="primary" busy={saving} busyText="Saving…">
+                  Create subscriber
                 </Button>
               </div>
             </Form>
@@ -194,6 +185,7 @@ export default function Subscribers() {
         </Card.Body>
       </Card>
 
+      {actionError && <Alert variant="danger">{actionError}</Alert>}
       <Card>
         <Card.Header>Registered hotels &amp; resorts</Card.Header>
         <Table hover>
@@ -250,16 +242,12 @@ export default function Subscribers() {
                     <Button
                       size="sm"
                       variant="outline-secondary"
-                      disabled={busyId === p.id}
+                      busy={busyId === p.id}
+                      busyText="Saving…"
+                      disabled={busyId !== null}
                       onClick={() => toggle(p)}
                     >
-                      {busyId === p.id ? (
-                        <Spinner size="sm" />
-                      ) : p.subscription_status === 'active' ? (
-                        'Deactivate'
-                      ) : (
-                        'Activate'
-                      )}
+                      {p.subscription_status === 'active' ? 'Deactivate' : 'Activate'}
                     </Button>
                   </td>
                 </tr>
@@ -280,6 +268,7 @@ export default function Subscribers() {
           onHide={() => setSupportFor(null)}
           onConfirm={async (reason) => {
             await startSupport(supportFor.id, reason)
+            notify(ADMIN_NOTICES.supportStarted(supportFor.name))
             setSupportFor(null)
             await refresh()
             navigate('/hub')

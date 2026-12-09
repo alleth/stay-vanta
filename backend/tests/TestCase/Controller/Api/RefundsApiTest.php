@@ -256,7 +256,7 @@ class RefundsApiTest extends TestCase
         $this->assertSame($money->historical(null, null)['net'], $money->cashMovement(null, null)['net']);
     }
 
-    public function testCancellingAnAdvanceBookingRefundsItsDownpaymentOnce(): void
+    public function testCancellingAnEarlierBookingRefundsItsDownpaymentOnce(): void
     {
         $this->insertRow('BookingSources', ['property_id' => $this->propertyId, 'name' => 'Agoda', 'code' => 'agoda']);
         $this->callAs($this->deskToken, 'POST', '/api/reservations', [
@@ -265,6 +265,7 @@ class RefundsApiTest extends TestCase
         ]);
         $this->assertResponseCode(201, (string)$this->_response->getBody());
         $id = (int)$this->responseJson()['reservation']['id'];
+        $this->legacyDownpayment($id);
         $invoice = $this->getTableLocator()->get('Invoices')->invoiceForLine('downpayment', $id);
         $before = $this->invoiceRecord((int)$invoice->id);
         $downpayment = (float)$invoice->total;

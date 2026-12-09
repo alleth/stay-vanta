@@ -5,6 +5,9 @@ import {
 import { SummaryGroup, SummaryRow } from '../StatCard'
 import { formatMoney } from '../../utils/format'
 import { staffActivity } from '../../api/operations'
+import { timeStatus } from '../../api/time'
+import { useProperty } from '../../context/PropertyContext'
+import { formatClock } from '../../utils/hotelTime'
 import { roleLabel, roomServiceLabel } from '../../utils/roles'
 import { SkeletonTable } from '../Skeleton'
 import { describeError } from '../../utils/apiError'
@@ -41,7 +44,7 @@ const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`
 // `walk_in` → "Walk-in"; a booking source code → its words.
 const sourceLabel = (code) => (code === 'walk_in'
   ? 'Walk-in'
-  : (code ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))
+  : code === 'direct' ? 'Direct Booking' : (code ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))
 
 const shortDate = (ymd) => (ymd
   ? new Date(`${ymd}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -68,8 +71,14 @@ export function SectionTitle({ children, aside }) {
 
 // A quiet line for a list with nothing in it — a card that disappears reads
 // as "didn't load", so an empty list says so.
-function Empty({ children }) {
-  return <p className="px-4 py-6 text-center text-sm text-muted">{children}</p>
+// `good` marks an empty list that is good news ("No arrivals due today"): a green tick, not grey.
+function Empty({ children, good = false }) {
+  return (
+    <p className={`px-4 py-6 text-center text-sm ${good ? '' : 'text-muted'}`}>
+      {good && <span aria-hidden className="mr-1.5 text-emerald-700 dark:text-emerald-400">✓</span>}
+      {children}
+    </p>
+  )
 }
 
 /* ------------------------------------------------------------ KPI row */
@@ -121,6 +130,12 @@ function CollectedTodayKpi({ revenue, pos }) {
           <span className="text-muted">Invoices settled</span>
           <span className="tabular-nums">{formatMoney(revenue.invoices)}</span>
         </div>
+        {revenue.deposits > 0 && (
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-muted">Deposits</span>
+            <span className="tabular-nums">{formatMoney(revenue.deposits)}</span>
+          </div>
+        )}
         {revenue.refunded > 0 && (
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-muted">Refunded</span>
@@ -164,7 +179,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -176,8 +191,16 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'low', group: 'today', n: a.low_stock, sev: 'warning', text: (n) => `${plural(n, 'item')} at or below reorder level`, ...inventory },
     { key: 'in', group: 'today', n: a.arrivals_pending - a.late_arrivals, sev: 'info', text: (n) => `${plural(n, 'arrival')} due today`, ...arrivals },
     { key: 'leaving', group: 'today', n: a.departures_pending - a.overdue_departures, sev: 'info', text: (n) => `${plural(n, 'check-out')} due today`, ...departures },
+    { key: 'holds', group: 'today', n: a.holds_expired, sev: 'warning', text: (n) => `${plural(n, 'hold')} past ${n === 1 ? 'its' : 'their'} time`, hint: 'Front Desk', onClick: onOpenHolds },
     // Plain text for anyone who can't open POS (a custom role, for example).
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
+    { key: 'sheets', group: 'today', n: a.timesheets_to_approve, sev: 'warning', text: (n) => `${plural(n, 'timesheet')} waiting for approval`, hint: 'Staff', onClick: onOpenApprovals },
+    { key: 'openshift', group: 'now', n: a.open_past_clockouts, sev: 'danger', text: (n) => `${plural(n, 'shift')} still open from earlier`, hint: 'Staff', onClick: onOpenTime },
+    // Rooms R3: null (no view permission) shows nothing; no link when the tab can't be opened.
+    { key: 'urgentwo', group: 'today', n: a.urgent_work_orders, sev: 'danger', text: (n) => `${plural(n, 'urgent work order')}`, hint: 'Work orders', onClick: onOpenWorkOrders },
+    { key: 'toclean', group: 'today', n: a.rooms_to_clean, sev: 'warning', text: (n) => `${plural(n, 'room')} to clean`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
+    { key: 'toinspect', group: 'today', n: a.rooms_to_inspect, sev: 'info', text: (n) => `${plural(n, 'room')} waiting for inspection`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
+    { key: 'openwo', group: 'today', n: a.open_work_orders, sev: 'info', text: (n) => `${plural(n, 'open work order')}`, hint: 'Work orders', onClick: onOpenWorkOrders },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
   ]
   return items.filter((i) => i.n > 0)
@@ -205,9 +228,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -398,8 +421,8 @@ const GUEST_STATE = {
   departed: { bg: 'secondary', label: 'checked out' },
 }
 
-function GuestRows({ list, empty, dateCol }) {
-  if (list.rows.length === 0) return <Empty>{empty}</Empty>
+function GuestRows({ list, empty, dateCol, good = false }) {
+  if (list.rows.length === 0) return <Empty good={good}>{empty}</Empty>
   return (
     <>
       <Table hover>
@@ -445,10 +468,10 @@ export function GuestMonitor({ guests, tab, onTab, className = '' }) {
     <Card className={className}>
       <Tabs activeKey={tab} onSelect={onTab} className="px-2 pt-1">
         <Tab eventKey="arrivals" title={title('Arrivals', guests.arrivals)}>
-          <GuestRows list={guests.arrivals} dateCol="in" empty="No arrivals due today." />
+          <GuestRows list={guests.arrivals} dateCol="in" empty="No arrivals due today." good />
         </Tab>
         <Tab eventKey="departures" title={title('Departures', guests.departures)}>
-          <GuestRows list={guests.departures} dateCol="out" empty="No check-outs due today." />
+          <GuestRows list={guests.departures} dateCol="out" empty="No check-outs due today." good />
         </Tab>
         <Tab eventKey="in_house" title={title('In-house', guests.in_house)}>
           <GuestRows list={guests.in_house} dateCol="in" empty="No guests are checked in." />
@@ -549,7 +572,8 @@ export function PosOverview({ pos }) {
 
 const qty = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 })
 
-function StockList({ title, rows, total, tone, emptyText }) {
+// `onOpen(tracking_type)`, when given, opens Inventory filtered to this list (UI-009); plain text without it.
+function StockList({ title, rows, total, tone, emptyText, onOpen = null }) {
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between">
@@ -557,25 +581,44 @@ function StockList({ title, rows, total, tone, emptyText }) {
         <span className={`text-sm font-semibold tabular-nums ${total > 0 ? tone : 'text-muted'}`}>{total}</span>
       </div>
       {rows.length === 0 ? (
-        <p className="text-sm text-muted">{emptyText}</p>
+        <p className="text-sm"><span aria-hidden className="mr-1.5 text-emerald-700 dark:text-emerald-400">✓</span>{emptyText}</p>
       ) : (
         <ul className="space-y-1.5">
-          {rows.map((it) => (
-            <li key={it.id} className="flex items-baseline justify-between gap-2 text-sm">
-              <span className="min-w-0 truncate">{it.name}</span>
-              <span className="shrink-0 tabular-nums text-muted">
-                <span className={tone}>{qty(it.quantity)}</span> / {qty(it.reorder_level)} {it.unit}
-              </span>
+          {rows.map((it) => {
+            const body = (
+              <>
+                <span className="min-w-0 truncate">{it.name}</span>
+                <span className="shrink-0 tabular-nums text-muted">
+                  <span className={tone}>{qty(it.quantity)}</span> / {qty(it.reorder_level)} {it.unit}
+                </span>
+              </>
+            )
+            return (
+              <li key={it.id}>
+                {onOpen ? (
+                  <button type="button" onClick={() => onOpen(it.tracking_type)}
+                    className="flex min-h-11 w-full items-baseline justify-between gap-2 rounded text-left text-sm hover:bg-subtle sm:min-h-0">{body}</button>
+                ) : (
+                  <div className="flex items-baseline justify-between gap-2 text-sm">{body}</div>
+                )}
+              </li>
+            )
+          })}
+          {total > rows.length && (
+            <li className="text-xs text-muted">
+              {onOpen
+                ? <button type="button" className="underline" onClick={() => onOpen(rows[0]?.tracking_type)}>+{total - rows.length} more on Inventory</button>
+                : <>+{total - rows.length} more on Inventory</>}
             </li>
-          ))}
-          {total > rows.length && <li className="text-xs text-muted">+{total - rows.length} more on Inventory</li>}
+          )}
         </ul>
       )}
     </div>
   )
 }
 
-export function InventoryMonitor({ inventory }) {
+// `onOpenStock(stock, tracking_type)` opens Inventory filtered; null without Inventory permission.
+export function InventoryMonitor({ inventory, onOpenStock = null }) {
   const topUsed = Math.max(...inventory.most_used.map((u) => u.quantity), 1)
   return (
     <Card className="@container h-full">
@@ -592,9 +635,11 @@ export function InventoryMonitor({ inventory }) {
       </Card.Body>
       <Card.Body className="grid gap-5 border-b border-line @md:grid-cols-2">
         <StockList title="Out of stock" rows={inventory.out_of_stock} total={inventory.out_of_stock_count}
-          tone="text-red-600 dark:text-red-400" emptyText="Nothing is out of stock." />
+          tone="text-red-600 dark:text-red-400" emptyText="Nothing is out of stock."
+          onOpen={onOpenStock && ((t) => onOpenStock('out', t))} />
         <StockList title="Low stock" rows={inventory.low_stock} total={inventory.low_stock_count}
-          tone="text-amber-600 dark:text-amber-400" emptyText="Nothing at or below its reorder level." />
+          tone="text-amber-600 dark:text-amber-400" emptyText="Nothing at or below its reorder level."
+          onOpen={onOpenStock && ((t) => onOpenStock('low', t))} />
       </Card.Body>
       <Card.Body>
         <div className="mb-2 text-xs font-medium uppercase tracking-[0.04em] text-muted">Most used · 7 days</div>
@@ -668,6 +713,8 @@ const RESERVATION_TEXT = {
   cancelled: 'Cancelled reservation',
   cancelled_after_payment: 'Cancelled reservation (after payment)',
   deleted: 'Deleted reservation',
+  marked_no_show: 'Marked no-show',
+  rebooked: 'Rebooked',
 }
 
 function reservationText(e) {
@@ -676,7 +723,9 @@ function reservationText(e) {
   const dates = e.check_in ? ` · ${e.check_in} → ${e.check_out ?? '?'}` : ''
   const after = e.backdated_entry ? ' · entered after the stay' : ''
   const why = e.reason ? ` · “${e.reason}”` : ''
-  return `${RESERVATION_TEXT[e.event] ?? e.event} · ${guest}${room}${dates}${after}${why}`
+  const link = e.rebooked_to ? ` · replaced by #${e.rebooked_to}`
+    : e.rebooked_from ? ` · replaces #${e.rebooked_from}` : ''
+  return `${RESERVATION_TEXT[e.event] ?? e.event} · ${guest}${room}${dates}${link}${after}${why}`
 }
 
 // Configuration lines (build step 9): price changes and deletions only —
@@ -715,12 +764,53 @@ function roomText(e) {
   return `${ROOM_EVENT_LABELS[e.event] ?? e.event} · Room ${e.room ?? '?'}${change}${e.reason ? ` · “${e.reason}”` : ''}`
 }
 
+// Time keeping (T1): a Manager's changes to someone's time, and timesheet steps.
+const TIME_TEXT = {
+  entry_added_by_manager: 'Added a time entry for',
+  entry_corrected: 'Corrected a time entry of',
+  entry_voided: 'Voided a time entry of',
+}
+const SHEET_TEXT = { submitted: 'Submitted the timesheet of', approved: 'Approved the timesheet of', reopened: 'Reopened the timesheet of' }
+
+function timeText(e) {
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  if (e.type === 'timesheet') {
+    const behalf = e.event === 'submitted' && e.on_behalf ? ' (on their behalf)' : ''
+    return `${SHEET_TEXT[e.event] ?? `Timesheet ${e.event} for`} ${e.person ?? 'a staff member'} · period from ${e.period_start}${behalf}${reason}`
+  }
+  return `${TIME_TEXT[e.event] ?? `Time entry ${e.event} for`} ${e.person ?? 'a staff member'}${reason}`
+}
+
+const DEPOSIT_TEXT = {
+  received: 'Deposit received',
+  refunded: 'Deposit refunded',
+  refunded_on_cancel: 'Deposit refunded (booking cancelled)',
+  retained: 'Deposit retained',
+  voided: 'Deposit voided',
+}
+
+// Rooms R3: only the exceptions reach the feed (routine steps stay in each item's history).
+const HK_TEXT = { sent_back: 'Room sent back after inspection', voided: 'Cleaning task voided' }
+const WO_TEXT = { reported_urgent: 'Urgent problem reported', voided: 'Work order voided', reopened: 'Work order reopened', room_linked: 'Room status changed from a work order' }
+function roomsText(e) {
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  if (e.type === 'housekeeping') return `${HK_TEXT[e.event] ?? `Cleaning task ${e.event}`} · Room ${e.room ?? '?'}${reason}`
+  const where = e.room ? `Room ${e.room}` : (e.location || 'Common area')
+  return `${WO_TEXT[e.event] ?? `Work order ${e.event}`} · ${where} · ${e.title ?? 'work order'}${reason}`
+}
+
 function activityText(e) {
+  if (e.type === 'housekeeping' || e.type === 'work_order') return roomsText(e)
   if (e.type === 'access') return accessText(e)
   if (e.type === 'room') return roomText(e)
+  if (e.type === 'time_entry' || e.type === 'timesheet') return timeText(e)
   if (e.type === 'guest') return guestText(e)
   if (e.type === 'config') return configText(e)
   if (e.type === 'invoice') return invoiceText(e)
+  if (e.type === 'deposit') {
+    return `${DEPOSIT_TEXT[e.event] ?? `Deposit ${e.event}`} · ${formatMoney(e.amount)}${e.method ? ` · ${refundMethodLabel(e.method)}` : ''}`
+      + `${e.guest ? ` · ${e.guest}` : ''}${e.reason ? ` · “${e.reason}”` : ''}`
+  }
   if (e.type === 'reservation') return reservationText(e)
   if (e.type === 'sale_refund') {
     return `Refunded order #${e.order_id} · ${formatMoney(e.amount)}${method(e)}${e.reason ? ` · “${e.reason}”` : ''}`
@@ -844,12 +934,68 @@ function ActivityModal({ onHide }) {
 // thing (stock movements, food orders) — see API.md for why reservations
 // aren't in it.
 //
+// Who is clocked in now (T1), above the staff feed. Plain text unless the viewer can open Staff → Time.
+function OnShift({ onShift, onOpen }) {
+  const { propertyId } = useProperty()
+  const [tz, setTz] = useState(null)
+  // The hotel's time zone, for "since 8:02 AM" (Operations carries none).
+  useEffect(() => {
+    let active = true
+    timeStatus(propertyId).then((st) => { if (active) setTz(st.timezone) }).catch(() => {})
+    return () => { active = false }
+  }, [propertyId])
+  const body = (
+    <>
+      <div className="mb-1 text-xs font-medium uppercase tracking-[0.04em] text-muted">{onShift.count} on shift</div>
+      {onShift.people.length === 0 ? (
+        <p className="text-sm text-muted">Nobody is clocked in.</p>
+      ) : (
+        <ul className="space-y-1 text-sm">
+          {onShift.people.map((p) => (
+            <li key={p.user_id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              {p.on_break && <Badge bg="warning">On break</Badge>}
+              <span className="shrink-0 text-xs text-muted">{tz ? `since ${formatClock(p.since, tz)}` : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+  return onOpen ? (
+    <button type="button" onClick={onOpen} className="block w-full shrink-0 border-b border-line px-4 py-3 text-left hover:bg-subtle">{body}</button>
+  ) : (
+    <div className="shrink-0 border-b border-line px-4 py-3">{body}</div>
+  )
+}
+
 // Fixed-height by design: the card fills whatever height its grid slot gives
 // it (`h-full`, from the Operations page's grid) and scrolls inside, so a busy
 // day's feed or a long staff list never stretches the row or pushes the
 // sections below down. Activity and the staff list share one scroll area
 // behind a toggle rather than stacking.
-export function StaffMonitor({ staff, activity, className = '' }) {
+// The newest few lines of the activity feed, high on the page where a Manager looks first
+// (UI-007). Same data and wording as the Staff card (the `activity` already in the response);
+// "View all" opens the whole feed. Manager only: the caller passes nothing without the permission.
+export function RecentActivity({ activity, limit = 5 }) {
+  const [showAll, setShowAll] = useState(false)
+  return (
+    <Card className="mb-8">
+      <Card.Header className="flex items-center justify-between gap-2">
+        <span>Recent activity</span>
+        <Button size="sm" variant="link" onClick={() => setShowAll(true)}>View all activity →</Button>
+      </Card.Header>
+      {activity.length === 0 ? (
+        <Empty>No activity recorded yet.</Empty>
+      ) : (
+        <ListGroup>{activity.slice(0, limit).map((e) => <ActivityItem key={e.id} e={e} />)}</ListGroup>
+      )}
+      {showAll && <ActivityModal onHide={() => setShowAll(false)} />}
+    </Card>
+  )
+}
+
+export function StaffMonitor({ staff, activity, onShift = null, onOpenTime = null, className = '' }) {
   const [view, setView] = useState('activity')
   const [showAll, setShowAll] = useState(false)
   return (
@@ -869,6 +1015,8 @@ export function StaffMonitor({ staff, activity, className = '' }) {
           </Button>
         </ButtonGroup>
       </Card.Header>
+
+      {onShift && <OnShift onShift={onShift} onOpen={onOpenTime} />}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === 'activity' ? (

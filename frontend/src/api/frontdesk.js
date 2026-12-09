@@ -57,7 +57,7 @@ export const listReservations = (propertyId, params = {}) =>
 export const pageReservations = (propertyId, params = {}) =>
   client.get('/reservations', { params: withProp(params, propertyId) }).then((r) => r.data)
 
-// The summary cards → {booked, checked_out_today, cancelled_today, not_billed, open_invoices}.
+// The summary cards → {booked, checked_out_today, cancelled_today, no_shows_today, not_billed, open_invoices}.
 export const reservationStats = (propertyId) =>
   client.get('/reservations/stats', { params: withProp({}, propertyId) }).then((r) => r.data)
 
@@ -104,6 +104,56 @@ export const postRoomCharge = (id) =>
 export const addBookingReference = (id, bookingReference) =>
   client.post(`/reservations/${id}/booking-reference`, { booking_reference: bookingReference })
     .then((r) => r.data.reservation)
+
+// No-show (from the check-in date, no undo): what marking would do now →
+// {allowed, refusal, reason_required, deposit_kept, downpayment_kept}.
+export const noShowPreview = (id) =>
+  client.get(`/reservations/${id}/no-show`).then((r) => r.data.no_show)
+
+export const markNoShow = (id, reason) =>
+  client.post(`/reservations/${id}/no-show`, reason ? { reason } : {}).then((r) => r.data.reservation)
+
+// One reservation by id (GET /reservations/{id}), or null when it is not there:
+// another property's, or deleted (404).
+export async function getReservation(id, propertyId) {
+  try {
+    const r = await client.get(`/reservations/${id}`, { params: withProp({}, propertyId) })
+    return r.data.reservation
+  } catch (ex) {
+    if (ex?.response?.status === 404) return null
+    throw ex
+  }
+}
+
+// A reservation read again, or null.
+export const findReservation = (reservation, propertyId) => getReservation(reservation.id, propertyId)
+
+// Rebook: closes a booking that holds a deposit and makes a new one in one
+// step; the guest is kept and the deposits move. → {reservation, previous}
+export const rebookReservation = (id, data, propertyId) =>
+  client.post(`/reservations/${id}/rebook`, withProp(data, propertyId)).then((r) => r.data)
+
+// The other side of a Rebook, by id, or null.
+export const findReservationById = (id, propertyId) => getReservation(id, propertyId)
+
+// Deposits: money taken for a reservation. Recording returns the reservation
+// with its deposits; a Manager's refund returns the deposit.
+export const recordDeposit = (id, data) =>
+  client.post(`/reservations/${id}/deposits`, data).then((r) => r.data.reservation)
+
+export const refundDeposit = (id, data) =>
+  client.post(`/deposits/${id}/refund`, data).then((r) => r.data.deposit)
+
+export const voidDeposit = (id, reason) =>
+  client.post(`/deposits/${id}/void`, { reason }).then((r) => r.data.deposit)
+
+// May a deposit be dated `date`, why not, and which collections exports
+// already cover that day → {date, backdated, allowed, refusal, exports}.
+// `forVoid`: asked before voiding a deposit received that day, so the exports
+// (today included) need only the void permission.
+export const checkDepositDate = (date, { forVoid = false } = {}) =>
+  client.get('/deposit-date-check', { params: { date, ...(forVoid ? { for: 'void' } : {}) } })
+    .then((r) => r.data.deposit_date)
 
 // Reverse room charge (Manager, reason required): reverses the stay's room
 // charge lines and downpayment credit on the open invoice (Billed → Not

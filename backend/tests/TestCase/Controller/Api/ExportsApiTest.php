@@ -180,9 +180,9 @@ class ExportsApiTest extends TestCase
         [, $day] = $this->csvRows();
         $figures = (new Collections($this->propertyId))->figuresOn($this->today);
         $this->assertSame($this->today, $day[0]);
-        $this->assertSame((float)$figures['collected']['total'], (float)$day[3]);
-        $this->assertSame((float)$figures['net'], (float)$day[5]);
-        $this->assertSame(1500.0, (float)$day[3]);
+        $this->assertSame((float)$figures['collected']['total'], (float)$day[4]);
+        $this->assertSame((float)$figures['net'], (float)$day[6]);
+        $this->assertSame(1500.0, (float)$day[4]);
     }
 
     public function testOnlyManagersExport(): void

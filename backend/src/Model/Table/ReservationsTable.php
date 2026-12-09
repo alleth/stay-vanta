@@ -9,6 +9,7 @@ use App\Model\StatutoryDiscount;
 use ArrayObject;
 use Cake\Event\EventInterface;
 use Cake\I18n\Date;
+use Cake\I18n\DateTime;
 use Cake\ORM\Query\SelectQuery;
 use Cake\ORM\RulesChecker;
 use Cake\ORM\Table;
@@ -24,7 +25,13 @@ use Closure;
  */
 class ReservationsTable extends Table
 {
-    public const STATUSES = ['booked', 'checked_in', 'checked_out', 'cancelled'];
+    public const STATUSES = ['booked', 'checked_in', 'checked_out', 'cancelled', 'no_show'];
+
+    /** The guest never stayed: not a stay anywhere stays are listed or counted. */
+    public const NEVER_STAYED = ['cancelled', 'no_show'];
+
+    /** Over: nothing more happens to the reservation. */
+    public const FINISHED = ['checked_out', 'cancelled', 'no_show'];
 
     /**
      * Statuses that actually hold a room. A checked-out or cancelled booking
@@ -69,6 +76,24 @@ class ReservationsTable extends Table
         ]);
         $this->hasMany('ReservationDiscounts', ['dependent' => true]);
         $this->hasMany('ReservationExtraCharges', ['dependent' => true]);
+        // Money taken against it; never deleted with it (DepositsTable owns them).
+        $this->hasMany('Deposits');
+    }
+
+    /**
+     * A stay date is spelled YYYY-MM-DD, the one form the request checks read
+     * (the date rule alone also takes "2026-1-5").
+     *
+     * @return array<string, mixed>
+     */
+    private static function dateSpelling(): array
+    {
+        return [
+            'rule' => fn(mixed $value): bool => $value instanceof Date
+                || (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $value) === 1),
+            'message' => 'Write the date as YYYY-MM-DD.',
+            'last' => true,
+        ];
     }
 
     /**
@@ -121,13 +146,13 @@ class ReservationsTable extends Table
 
         $validator
             ->date('check_in')
-            ->add('check_in', 'format', self::dateFormat())
+            ->add('check_in', 'format', self::dateSpelling())
             ->requirePresence('check_in', 'create')
             ->notEmptyDate('check_in');
 
         $validator
             ->date('check_out')
-            ->add('check_out', 'format', self::dateFormat())
+            ->add('check_out', 'format', self::dateSpelling())
             ->requirePresence('check_out', 'create')
             ->notEmptyDate('check_out')
             ->add('check_out', 'after', [
@@ -170,6 +195,21 @@ class ReservationsTable extends Table
             ->allowEmptyString('channel_discount_value');
 
         return $validator;
+    }
+
+    /**
+     * Bookings whose hold has passed: the same set as the entity's
+     * `hold_expired`.
+     *
+     * @return array<string, mixed>
+     */
+    public static function holdExpiredConditions(): array
+    {
+        return [
+            'Reservations.status' => 'booked',
+            'Reservations.hold_until IS NOT' => null,
+            'Reservations.hold_until <=' => DateTime::now(),
+        ];
     }
 
     /**

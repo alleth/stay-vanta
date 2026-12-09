@@ -324,6 +324,23 @@ class AppController extends Controller
     }
 
     /**
+     * The request's `request_key` (UI-016): null when it sends none, else a
+     * string of up to 64 characters, which the action takes once.
+     */
+    protected function requestKey(): ?string
+    {
+        $key = $this->request->getData('request_key');
+        if ($key === null) {
+            return null;
+        }
+        if (!is_string($key) || trim($key) === '' || strlen($key) > 64) {
+            throw new BadRequestException('request_key must be a string of up to 64 characters.');
+        }
+
+        return $key;
+    }
+
+    /**
      * Who is acting in this request, for every ledger write: the user, their
      * role now, the request's property, its correlation id (one per request,
      * from CorrelationIdMiddleware) and the `reason` it sent, if any. Built

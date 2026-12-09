@@ -78,7 +78,9 @@ trait ApiScenarioTrait
     private const PROPERTY_SCOPED_TABLES = [
         'FoodOrders', 'Invoices', 'Reservations', 'Guests', 'FoodMenuItems',
         'InventoryItems', 'InventoryCategories', 'ReceiptSeries', 'ExtraCharges', 'PromoRates',
-        'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions',
+        'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions', 'Deposits',
+        'DepositDateRules', 'ReservationRules', 'TimeSettings', 'PayPeriodSchedules', 'TimeBreaks', 'TimeEntries', 'Timesheets',
+        'HousekeepingTasks', 'HousekeepingSettings', 'WorkOrders',
     ];
 
     /**
@@ -87,7 +89,8 @@ trait ApiScenarioTrait
      */
     private const LEDGER_TABLES = [
         'activity_index', 'food_order_events', 'stock_movements', 'invoice_events', 'reservation_events', 'config_changes',
-        'access_events', 'guest_events', 'room_events',
+        'access_events', 'guest_events', 'room_events', 'deposit_events', 'time_entry_events', 'timesheet_events',
+        'housekeeping_events', 'work_order_events',
     ];
 
     protected function createProperty(string $name): int
@@ -214,6 +217,28 @@ trait ApiScenarioTrait
         ]);
 
         return (int)$entity->id;
+    }
+
+    /**
+     * Give a reservation the automatic 50% downpayment bookings took before
+     * Reservation Types phase 3, which must keep cancelling correctly.
+     */
+    protected function legacyDownpayment(int $reservationId, float $amount = 1000.0): int
+    {
+        $reservations = $this->getTableLocator()->get('Reservations');
+        $reservation = $reservations->get($reservationId);
+        $reservations->updateAll(['downpayment' => $amount], ['id' => $reservationId]);
+
+        return (int)$this->getTableLocator()->get('Invoices')->settledInvoiceWith(
+            EventContext::system((int)$reservation->property_id, 'test-fixture'),
+            (int)$reservation->property_id,
+            (int)$reservation->guest_id,
+            $reservationId,
+            'Downpayment (50%)',
+            $amount,
+            'downpayment',
+            $reservationId,
+        )->id;
     }
 
     protected function cleanupScenario(): void

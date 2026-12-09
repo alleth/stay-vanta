@@ -6,30 +6,13 @@ namespace App\Test\TestCase;
 use Cake\TestSuite\TestCase;
 
 /**
- * The Railway deployment files (DEPLOYMENT.md §5–§6). Railway reads
- * `railway.json` for both services: the API and the `retention` cron
- * service share it, because Railway ignores a custom config file on a
- * service created after Config as Code was deprecated (found 2026-10-18;
- * `railway.retention.json` was deleted). The retention schedule lives in
- * the dashboard, and the job protects itself: it waits for the database
- * and runs once per hotel day. Config as Code stops being read on
- * 2026-12-01 (docs/BACKLOG.md).
+ * The Railway deployment (DEPLOYMENT.md §2, §5, §6). No config file: every
+ * service setting lives in the Railway dashboard and is listed in
+ * DEPLOYMENT.md "Service settings"; the repository supplies the Dockerfile and
+ * the entrypoint, which the API and the `retention` cron service share.
  */
 class DeploymentConfigTest extends TestCase
 {
-    /**
-     * @return array<string, mixed>
-     */
-    private function config(string $file): array
-    {
-        $json = (string)file_get_contents(ROOT . DS . $file);
-        $this->assertNotSame('', $json, "$file is missing");
-        $config = json_decode($json, true);
-        $this->assertIsArray($config, "$file is not valid JSON");
-
-        return $config;
-    }
-
     private function jobBranch(): string
     {
         $entrypoint = (string)file_get_contents(ROOT . DS . 'docker' . DS . 'entrypoint.sh');
@@ -44,16 +27,38 @@ class DeploymentConfigTest extends TestCase
         return substr($entrypoint, $start, $end - $start);
     }
 
-    public function testTheSharedConfigCarriesNothingServiceSpecific(): void
+    public function testNoRailwayConfigFileIsLeft(): void
     {
-        // Both services read this file, and code values override the
-        // dashboard: a schedule here would give the API a cron schedule and
-        // override the retention service's.
-        $deploy = $this->config('railway.json')['deploy'];
-        $this->assertArrayNotHasKey('cronSchedule', $deploy);
-        $this->assertArrayNotHasKey('startCommand', $deploy, 'the entrypoint decides (STAYVANTA_JOB)');
-        $this->assertArrayNotHasKey('healthcheckPath', $deploy, 'the job has no web server');
-        $this->assertFileDoesNotExist(ROOT . DS . 'railway.retention.json', 'Railway ignores it for the retention service');
+        // Railway lets a file's values override the dashboard, so a file
+        // added back would silently undo the documented settings.
+        foreach ([ROOT, dirname(ROOT)] as $dir) {
+            foreach (['railway.json', 'railway.toml', 'railway.retention.json', '.railway'] as $file) {
+                $this->assertFileDoesNotExist($dir . DS . $file);
+            }
+        }
+    }
+
+    public function testTheImageNeedsNoConfigFile(): void
+    {
+        // Railway finds `Dockerfile` at the service's Root Directory
+        // (`backend`); the entrypoint is the only start command.
+        $dockerfile = (string)file_get_contents(ROOT . DS . 'Dockerfile');
+        $this->assertStringContainsString('ENTRYPOINT ["entrypoint.sh"]', $dockerfile);
+    }
+
+    public function testTheDashboardSettingsAreDocumented(): void
+    {
+        $doc = (string)file_get_contents(dirname(ROOT) . DS . 'DEPLOYMENT.md');
+        $this->assertStringContainsString('### Service settings (Railway dashboard', $doc);
+        $rows = [
+            '| Source → Branch | `main` | `production` | `main` | `production` |',
+            '| Source → Root Directory | `backend` | `backend` | `backend` | `backend` |',
+            '| Deploy → Restart Policy | On Failure, 10 retries | On Failure, 10 retries | **Never** | **Never** |',
+            '| Deploy → Cron Schedule | empty | empty | `0 19 * * *` | `0 19 * * *` |',
+        ];
+        foreach ($rows as $row) {
+            $this->assertStringContainsString($row, $doc);
+        }
     }
 
     /**

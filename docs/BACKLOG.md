@@ -3,6 +3,31 @@
 Agreed follow-up work that isn't on the current build order. Each item says when it becomes
 ready, so it isn't started too early.
 
+## Priority order (approved 2026-12-02)
+
+The order work is picked up, so nothing half-built is left and blockers come before what they
+unlock. Every feature still goes through the design review in `CLAUDE.md` before code.
+
+1. **Close open work** (done for StayVanta: B1 fix, landing wording and the Railway config move are
+   merged; the dashboard check is done; promotion to production follows testing on staging).
+2. **Reservation Types phases 2-5**, starting with the deposit foundation (in progress). Approved,
+   designed, phase 1 accepted; advance bookings are what a property uses most.
+3. **UI-016 action feedback**, stage A kit (in progress), then reproducing bugs B2 and B3. They may
+   double-record POS sales and stock.
+4. **Time keeping (Staff → Time):** design review first, no code (waiting for a decision).
+5. **Rooms: housekeeping and maintenance** (next). Larger; needs screen design; check-out creates
+   cleaning tasks.
+6. **Starter roles and a Property Owner role** (next), which unlocks Void & Reissue and approvals.
+7. **Back office, in map order:** Purchasing, stock counts, Expenses, Cash shifts (waiting; each
+   needs a design review and separation of duties).
+8. **Multi-property switcher / Portfolio** (UI-011; waiting until a customer needs it).
+9. **Small items in parallel when a developer is free:** Front Desk reservations export button, the
+   remaining UI items (003, 005, 007-014), phpcs cleanup, `existsIn` rules (next).
+10. **Last, only on an explicit go:** Phase 3d-3 (irreversible), the `CLAUDE.md` cleanup, Privacy
+    Policy publication (waiting for its remaining values).
+
+Not scheduled: anything that conflicts with `CLAUDE.md`'s freeze or approval rules.
+
 ## Content review after the terminology settles
 
 **Ready when:** the naming release (build step 3) is in production and its terms have been in use
@@ -12,7 +37,7 @@ for a while, so screenshots and wording only need redoing once.
 unchanged on purpose (decided 2026-10-02) to keep that release focused and low-risk.
 
 Review and update together, as one release:
-- [ ] Landing page (`frontend/src/pages/Landing.jsx`): still says "Dashboard" and "revenue"
+- [x] Landing page (`frontend/src/pages/Landing.jsx`): approved terms and new headline, done ahead of the rest (PR from `agent/andy/landing-terms`); the items below stay open
 - [ ] Terms of Service (`frontend/src/pages/TermsOfService.jsx`)
 - [ ] Privacy Policy (`frontend/src/pages/PrivacyPolicy.jsx`)
 - [ ] Help documentation
@@ -119,34 +144,27 @@ Carry these into steps 6–10:
   that's when it was recorded, not the stay's dates.
 - The deployment gate (resolved, under observation) is described above ("CI gate on deployment").
 
-## Move both Railway services off Config as Code before 2026-12-01
+## Move both Railway services off Config as Code
 
-**Ready when:** now; decide by about 2026-11-15 to leave room for staging, then production.
+**Decided 2026-12-02:** dashboard settings (`DEPLOYMENT.md` §2, "Service settings").
+`backend/railway.json` is removed (PR #15). The CareerPass part of this move is a separate
+project and stays open.
 
-**Why:** Railway deprecated Config as Code: `railway.json` / `railway.toml` stop being read on
-2026-12-01, and a service created after the deprecation can't use a custom config file at all
-(found 2026-10-18: the `retention` service accepted `/backend/railway.retention.json`, recorded it,
-and silently deployed with `railway.json`; the file was deleted). A platform-maintenance task,
-separate from the retention rollout.
+**Cutoff:** this entry first recorded 2026-12-01. Railway's documentation read on 2026-12-02 says
+existing `railway.json` / `railway.toml` files are read until **2027-01-01**
+(https://docs.railway.com/infrastructure-as-code).
 
-**What `backend/railway.json` provides today, to both services (API and `retention`):** builder
-`DOCKERFILE`, `dockerfilePath`, restart policy `ON_FAILURE` with 10 retries. After the cutoff Railway
-still builds the Dockerfile (it does whenever it finds one); the restart policy falls back to each
-service's dashboard setting.
+- [x] Dashboard set for `stay-vanta` and `retention`, in staging and production, config-file path empty
+  (checked 2026-12-03: every setting matches `DEPLOYMENT.md` §2; `stay-vanta` Serverless is on in
+  staging by choice, off in production).
+- [x] `backend/railway.json` removed (PR #15).
+- [ ] Merged; staging deployments checked (Dockerfile build, restart policy, retention schedule).
+- [ ] Production: dashboard set, then promoted and checked the same way.
+- [ ] First scheduled `retention` run after the change checked in each environment.
 
-**Options:**
-- (a) Dashboard settings per service and environment: API `ON_FAILURE` × 10; `retention` never
-  retries (honoured once the file is gone). The intended retention settings are in
-  `DEPLOYMENT.md` §6, "Intended retention-service settings".
-- (b) Infrastructure as Code (`.railway/railway.ts`, applied with `railway config plan` /
-  `railway config apply`, not on push). Its reference doesn't document cron schedules or restart
-  policies: verify before choosing it. Railway refuses plans for services still managed by
-  `railway.json`.
-
-**Either way:** remove `railway.json` and clear any config-file path; rewrite `DeploymentConfigTest`
-around the new source of truth (today it checks that `railway.json` carries nothing
-service-specific); staging first, then production; the retention job's own guards (database wait,
-once per hotel day) stay regardless.
+**Not chosen:** Infrastructure as Code (`.railway/railway.ts`, applied by CLI, not on push). Its
+reference doesn't document restart policy, cron schedule, Serverless or Dockerfile settings (read
+2026-12-02). Revisit if it does.
 
 ## Smaller items
 
@@ -166,7 +184,7 @@ once per hotel day) stay regardless.
   advice holds for staging comparisons: wake MySQL and wait for "ready for connections" first.
   Production has shown no sleeping.
 
-- [ ] **Staff accounts can name a property that doesn't exist.** `POST /api/users` as the Platform
+- [x] **Staff accounts can name a property that doesn't exist.** (Done: `POST /api/users` answers 400 "That property does not exist."; `PropertyMembershipsTable` has `existsIn` rules for person, property and role. The retired `users.property_id` needs none.) `POST /api/users` as the Platform
   Owner accepts any `property_id` (found 2026-10-03: a timed-out property creation left
   `property_id` 0 in a script, and two staging accounts were created bound to it; they're
   deactivated). `UsersTable` has no `existsIn` rule for `property_id`. Add one (Platform Owner

@@ -20,6 +20,10 @@ class ReservationExtraChargesTable extends Table
     /** A quantity above this is almost certainly a typo, not a request. */
     public const MAX_QUANTITY = 99;
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -32,6 +36,10 @@ class ReservationExtraChargesTable extends Table
         $this->belongsTo('Reservations');
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator->notEmptyString('name');

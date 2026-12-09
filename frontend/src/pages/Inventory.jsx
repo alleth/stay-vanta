@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
-  Card, Table, Button, Badge, Modal, Form, Alert, Spinner, ButtonGroup, InputGroup, Pagination, Dropdown,
+  Card, Table, Button, Badge, Modal, Form, Alert, ButtonGroup, InputGroup, Pagination, Dropdown,
 } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
+import { NOTICES } from '../utils/notices'
+import { notify } from '../utils/notify'
+import { newRequestKey, sendOnce } from '../utils/requestKeys'
 import { SkeletonTable, SkeletonTableRows } from '../components/Skeleton'
 import {
   listCategories, createCategory, deleteCategory,
@@ -50,7 +54,10 @@ export default function Inventory() {
   const [movements, setMovements] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [view, setView] = useState('consumable') // consumable | reusable
+  // Operations' stock cards open this page filtered: ?stock=out|low&type=consumable|reusable (UI-009).
+  const [params, setParams] = useSearchParams()
+  const stock = ['out', 'low'].includes(params.get('stock')) ? params.get('stock') : null
+  const [view, setView] = useState(params.get('type') === 'reusable' ? 'reusable' : 'consumable') // consumable | reusable
   const [expanded, setExpanded] = useState(() => new Set()) // parent items with sub-items open
 
   // The Consumables/Reusables table is server-paginated and searchable (the
@@ -90,7 +97,8 @@ export default function Inventory() {
     setItemsLoading(true)
     try {
       const params = { tracking_type: view, page: itemsPage, limit: ITEMS_PER_PAGE }
-      if (view === 'consumable') params.top_level = 1
+      if (stock) params.stock = stock
+      else if (view === 'consumable') params.top_level = 1
       if (itemsQ) params.q = itemsQ
       const data = await listItemsPage(propertyId, params)
       setItems(data.items ?? [])
@@ -102,7 +110,7 @@ export default function Inventory() {
     } finally {
       setItemsLoading(false)
     }
-  }, [propertyId, view, itemsPage, itemsQ])
+  }, [propertyId, view, itemsPage, itemsQ, stock])
 
   useEffect(() => {
     // loadBase()/loadItems() only update state after awaiting the network,
@@ -181,7 +189,7 @@ export default function Inventory() {
           </small>
         </div>
         {(canManageCategories || canManageItems) && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {canManageCategories && (
               <>
                 <Button variant="outline-secondary" onClick={() => setModal('categories')}>
@@ -202,6 +210,16 @@ export default function Inventory() {
       </div>
 
       {error && <Alert variant="danger">{error}</Alert>}
+
+      {stock && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <Badge bg={stock === 'out' ? 'danger' : 'warning'}>
+            {stock === 'out' ? 'Out of stock' : 'Low stock'}
+          </Badge>
+          <span className="text-muted">Showing only items {stock === 'out' ? 'with none left' : 'at or below their low-stock threshold'}.</span>
+          <Button size="sm" variant="outline-secondary" onClick={() => setParams({})}>Show all</Button>
+        </div>
+      )}
 
       <ButtonGroup className="mb-4">
         {[['consumable', 'Consumables'], ['reusable', 'Reusables']].map(([val, label]) => (
@@ -266,12 +284,12 @@ export default function Inventory() {
                   {!itemsLoading && items
                     .flatMap((p) => [
                       { it: p, isChild: false },
-                      ...(!reusable && !itemsQ && expanded.has(p.id)
+                      ...(!reusable && !itemsQ && !stock && expanded.has(p.id)
                         ? (itemsChildren[p.id] ?? []).map((c) => ({ it: c, isChild: true }))
                         : []),
                     ])
                     .map(({ it, isChild }) => {
-                    const kids = (!reusable && !itemsQ) ? (itemsChildren[it.id] ?? []) : []
+                    const kids = (!reusable && !itemsQ && !stock) ? (itemsChildren[it.id] ?? []) : []
                     const isOpen = expanded.has(it.id)
                     const available = Number(it.quantity)
                     const total = Number(it.total_quantity ?? 0)
@@ -422,6 +440,7 @@ export default function Inventory() {
         onHide={() => setDeletingItem(null)}
         onConfirm={async (reason) => {
           await deleteItem(deletingItem.id, reason)
+          notify(NOTICES.deleted('Item', deletingItem.name))
           setDeletingItem(null)
           refresh()
         }} />
@@ -467,11 +486,12 @@ function CategoryModal({ propertyId, onClose, onSaved }) {
   const [name, setName] = useState('')
   const [kind, setKind] = useState('food_stock')
   const { run, busy, err } = useSubmit(async () => {
-    await createCategory({ name, kind }, propertyId)
+    const saved = await createCategory({ name, kind }, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: NOTICES.categoryAdded })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>New category</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -488,8 +508,8 @@ function CategoryModal({ propertyId, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Create'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">Create</Button>
         </Modal.Footer>
       </Form>
     </Modal>
@@ -563,6 +583,7 @@ function CategoriesModal({ categories, propertyId, onClose, onChanged }) {
       onHide={() => setDeleting(null)}
       onConfirm={async (reason) => {
         await deleteCategory(deleting.id, reason)
+        notify(NOTICES.deleted('Category', deleting.name))
         setDeleting(null)
         await onChanged()
       }} />
@@ -584,6 +605,7 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
     quantity: 0,
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const [requestKey] = useState(newRequestKey) // one dialog, one new item
   const reusable = form.tracking_type === 'reusable'
   const typeChanged = editing && form.tracking_type !== item.tracking_type
   const hasChildren = editing && Boolean(item.has_children)
@@ -604,16 +626,15 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
 
   const { run, busy, err } = useSubmit(async () => {
     const payload = { ...form, parent_id: reusable ? null : form.parent_id || null }
-    if (editing) {
-      delete payload.quantity // never edit quantity directly
-      await updateItem(item.id, payload)
-    } else {
-      await createItem(payload, propertyId)
-    }
+    if (editing) delete payload.quantity // never edit quantity directly
+    const saved = editing
+      ? await updateItem(item.id, payload)
+      : await sendOnce(() => createItem({ ...payload, request_key: requestKey }, propertyId))
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.itemSaved(saved, !editing) })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>{editing ? 'Edit item' : 'New item'}</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -674,8 +695,8 @@ function ItemModal({ propertyId, categories, item, defaultTracking, onClose, onS
           )}
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : editing ? 'Save' : 'Create'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">{editing ? 'Save' : 'Create'}</Button>
         </Modal.Footer>
       </Form>
     </Modal>
@@ -686,6 +707,7 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
   const { item, action } = target
   const reusable = trackingOf(item) === 'reusable'
   const a = (reusable ? REUSABLE_ACTIONS : CONSUMABLE_ACTIONS)[action]
+  const [requestKey] = useState(newRequestKey) // one dialog, one movement
   const [quantity, setQuantity] = useState(1)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
@@ -695,8 +717,9 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
   // Adding stock (restock / acquire) can carry details of what exactly came in.
   const isAddingStock = action === 'in' || action === 'acquire'
   const { run, busy, err } = useSubmit(async () => {
-    await recordMovement(
+    const saved = await sendOnce(() => recordMovement(
       {
+        request_key: requestKey,
         inventory_item_id: item.id,
         direction: a.direction,
         quantity: Number(quantity),
@@ -705,11 +728,12 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
         note: note.trim() || undefined,
       },
       propertyId,
-    )
+    ))
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.stockMoved(saved, item, a.label) })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{a.label} — {item.name}</Modal.Title>
@@ -750,9 +774,10 @@ function MoveModal({ propertyId, target, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant={a.direction === 'in' ? 'success' : 'danger'} disabled={busy}>
-            {busy ? <Spinner size="sm" /> : a.label}
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" variant={a.direction === 'in' ? 'success' : 'danger'}
+            busy={busy} busyText="Saving…">
+            {a.label}
           </Button>
         </Modal.Footer>
       </Form>

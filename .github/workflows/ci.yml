@@ -77,6 +77,18 @@ jobs:
           name: schema-dump
           path: backend/config/Migrations/schema-dump-default.lock
 
+      # A merge once left the committed dump at 0 bytes and every test still
+      # passed, since tests migrate from scratch. Checked last, so a run on
+      # such a commit still uploads the artifact that repairs it. It reads the
+      # commit, not the working copy: the dump step above rewrites that file.
+      - name: Check the committed schema dump isn't empty
+        run: |
+          size=$(git cat-file -s HEAD:backend/config/Migrations/schema-dump-default.lock 2>/dev/null || echo 0)
+          if [ "$size" -eq 0 ]; then
+            echo "::error::config/Migrations/schema-dump-default.lock is empty or missing in this commit. Commit this run's schema-dump artifact."
+            exit 1
+          fi
+
   frontend:
     name: Frontend lint & build (Node 22)
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Card, Table, Button, Badge, Modal, Form, Alert, Spinner, InputGroup, Pagination,
+  Card, Table, Button, Badge, Modal, Form, Alert, InputGroup, Pagination,
 } from '../ui'
 import { useSubmit } from '../../hooks/useSubmit'
 import { SkeletonTableRows } from '../Skeleton'
@@ -10,6 +10,8 @@ import {
 import { describeError } from '../../utils/apiError'
 import ReasonModal from '../ReasonModal'
 import ConfigHistory from '../settings/ConfigHistory'
+import { notify } from '../../utils/notify'
+import { ADMIN_NOTICES } from '../../utils/adminNotices'
 
 // Finance → Receipt booklets (moved from Inventory in build step 9, per the
 // module map: receipt numbers are Finance's). Registering, switching on/off
@@ -20,6 +22,8 @@ const SERIES_PER_PAGE = 10
 
 // A number the way it reads on the physical page (prefix + zero-padded digits).
 const seriesNumber = (s, n) => `${s.prefix ?? ''}${String(n).padStart(s.pad_length ?? 0, '0')}`
+
+const seriesName = (s) => `${SERIES_TYPE_LABEL[s.type] ?? s.type} ${seriesNumber(s, s.start_number)}`
 
 export function ReceiptBooklets({ canManage, canSeeHistory, propertyId }) {
   const [modal, setModal] = useState(false)
@@ -63,11 +67,12 @@ export function ReceiptBooklets({ canManage, canSeeHistory, propertyId }) {
     load()
   }, [load])
 
-  async function act(key, fn) {
+  async function act(key, fn, notice) {
     setPending(key)
     setErr(null)
     try {
       await fn()
+      notify(notice)
       await load()
     } catch (ex) {
       setErr(describeError(ex, 'Action failed.'))
@@ -133,9 +138,10 @@ export function ReceiptBooklets({ canManage, canSeeHistory, propertyId }) {
                   {canManage && (
                     <td className="whitespace-nowrap text-right">
                       <Button size="sm" variant="outline-secondary" className="mr-1"
-                        disabled={pending !== null}
-                        onClick={() => act(`toggle-${s.id}`, () => updateReceiptSeries(s.id, { is_active: !s.is_active }))}>
-                        {pending === `toggle-${s.id}` ? <Spinner size="sm" /> : s.is_active ? 'Deactivate' : 'Activate'}
+                        busy={pending === `toggle-${s.id}`} busyText="Saving…" disabled={pending !== null}
+                        onClick={() => act(`toggle-${s.id}`, () => updateReceiptSeries(s.id, { is_active: !s.is_active }),
+                          ADMIN_NOTICES.seriesSwitched(seriesName(s), !s.is_active))}>
+                        {s.is_active ? 'Deactivate' : 'Activate'}
                       </Button>
                       {canSeeHistory && (
                         <Button size="sm" variant="outline-secondary" className="mr-1"
@@ -181,6 +187,7 @@ export function ReceiptBooklets({ canManage, canSeeHistory, propertyId }) {
         onHide={() => setDeleting(null)}
         onConfirm={async (reason) => {
           await deleteReceiptSeries(deleting.id, reason)
+          notify(ADMIN_NOTICES.seriesDeleted(seriesName(deleting)))
           setDeleting(null)
           await load()
         }} />
@@ -212,16 +219,17 @@ function SeriesModal({ propertyId, onClose, onSaved }) {
   const [form, setForm] = useState({ type: 'invoice', prefix: '', start_number: '', end_number: '' })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const { run, busy, err } = useSubmit(async () => {
-    await createReceiptSeries(form, propertyId)
+    const series = await createReceiptSeries(form, propertyId)
     onSaved()
-  })
+    return series
+  }, { notice: (series) => ADMIN_NOTICES.seriesRegistered(seriesName(series)) })
 
   const preview = form.start_number
     ? `${form.prefix}${form.start_number}`
     : null
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>Register booklet series</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -257,8 +265,8 @@ function SeriesModal({ propertyId, onClose, onSaved }) {
           )}
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Register'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">Register</Button>
         </Modal.Footer>
       </Form>
     </Modal>

@@ -27,5 +27,15 @@ final class EventLedgers
         'PlatformSettingEvents' => 'platform_setting',
         // Role definitions: presets and their permissions (final review G7).
         'RoleEvents' => 'role',
+        // Deposits taken against reservations (Reservation Types phase 2).
+        'DepositEvents' => 'deposit',
+        // Time keeping: clock-ins, breaks and clock-outs (T1, slice 2).
+        'TimeEntryEvents' => 'time_entry',
+        // Timesheets: submit, approve, reopen (T1, slice 3).
+        'TimesheetEvents' => 'timesheet',
+        // Rooms: cleaning tasks (R1).
+        'HousekeepingEvents' => 'housekeeping_task',
+        // Rooms: work orders (R2).
+        'WorkOrderEvents' => 'work_order',
     ];
 }

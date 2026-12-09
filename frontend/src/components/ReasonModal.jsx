@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Modal, Form, Button, Alert, Spinner } from './ui'
+import { Modal, Form, Button, Alert } from './ui'
 import { useSubmit } from '../hooks/useSubmit'
 
 // Shortest reason accepted: enough to say *why*, not just "ok".
@@ -38,7 +38,7 @@ export default function ReasonModal({
   }
 
   return (
-    <Modal show={show} onHide={close}>
+    <Modal show={show} onHide={close} locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{title}</Modal.Title>
@@ -63,8 +63,9 @@ export default function ReasonModal({
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={close} disabled={busy}>Back</Button>
-          <Button type="submit" variant="danger" disabled={busy || !ready || (!optional && trimmed.length < MIN_LENGTH)}>
-            {busy ? <Spinner size="sm" /> : confirmLabel}
+          <Button type="submit" variant="danger" busy={busy} busyText="Working…"
+            disabled={!ready || (!optional && trimmed.length < MIN_LENGTH)}>
+            {confirmLabel}
           </Button>
         </Modal.Footer>
       </Form>

@@ -16,7 +16,17 @@ use RuntimeException;
  */
 final class PermissionCatalog
 {
-    private const HOLDERS = ['PO' => 'owner', 'M' => 'admin', 'FD' => 'receptionist'];
+    private const HOLDERS = [
+        'PO' => 'owner',
+        'M' => 'admin',
+        'FD' => 'receptionist',
+        'OW' => 'property_owner',
+        'HK' => 'housekeeping',
+        'MT' => 'maintenance',
+        'CA' => 'cashier',
+        'SK' => 'storekeeper',
+        'AC' => 'accountant',
+    ];
 
     /**
      * @var array<string, array{roles: list<string>, elevated: bool, module: string}>|null
@@ -49,10 +59,19 @@ final class PermissionCatalog
             $roles = [];
             foreach (explode(',', str_replace('†', '', $m[2])) as $holder) {
                 $holder = trim($holder);
+                // `none`: defined and enforced, but granted to no role yet.
+                if ($holder === 'none') {
+                    continue;
+                }
                 if (!isset(self::HOLDERS[$holder])) {
                     throw new RuntimeException("Unknown holder '$holder' for $m[1] in docs/PERMISSIONS.md.");
                 }
                 $roles[] = self::HOLDERS[$holder];
+            }
+            // The Property Owner holds everything the Manager holds (derived in code);
+            // only the marker row lists it by itself.
+            if (in_array('admin', $roles, true)) {
+                $roles[] = 'property_owner';
             }
             if (isset($rows[$m[1]])) {
                 throw new RuntimeException("$m[1] is listed twice in docs/PERMISSIONS.md.");

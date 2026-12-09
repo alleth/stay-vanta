@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Model\Entity;
 
+use Cake\I18n\DateTime;
 use Cake\ORM\Entity;
 
 /**
@@ -23,7 +24,12 @@ use Cake\ORM\Entity;
  * @property \Cake\I18n\DateTime|null $checked_in_at   when check-in actually happened
  * @property \Cake\I18n\DateTime|null $checked_out_at  when check-out actually happened
  * @property \Cake\I18n\DateTime|null $cancelled_at    when the booking was cancelled
- * @property string $status         booked | checked_in | checked_out | cancelled
+ * @property \Cake\I18n\DateTime|null $hold_until      until when the booking is held (phase 4)
+ * @property \Cake\I18n\DateTime|null $no_show_at      when it was marked a no-show
+ * @property bool $hold_expired     worked out, never stored
+ * @property int|null $rebooked_from_id  the reservation this one replaced (phase 5)
+ * @property int|null $rebooked_to_id    the reservation that replaced this one
+ * @property string $status         booked | checked_in | checked_out | cancelled | no_show
  * @property string $source         walk_in, or one of the property's booking_sources codes
  * @property string|null $promo_rate
  * @property string|null $nightly_rate Base rate fixed at booking (step 9, C1); null = before step 9 (live).
@@ -75,4 +81,17 @@ class Reservation extends Entity
      * `billing_state` answer who acted and what's owed.
      */
     protected array $_hidden = ['receptionist_id', 'payment_status'];
+
+    protected array $_virtual = ['hold_expired'];
+
+    /**
+     * A booking whose hold has passed. Flagged only: nothing releases it (R8).
+     */
+    protected function _getHoldExpired(): bool
+    {
+        $holdUntil = $this->_fields['hold_until'] ?? null;
+
+        return ($this->_fields['status'] ?? null) === 'booked'
+            && $holdUntil !== null && $holdUntil <= DateTime::now();
+    }
 }

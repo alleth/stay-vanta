@@ -5,6 +5,7 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
+use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DuplicateRefundException;
 use App\Model\Table\InvoiceEventsTable;
 use Cake\Database\Expression\QueryExpression;
@@ -29,10 +30,12 @@ class InvoicesController extends AppController
             $invoices->find()->contain(['Guests', 'InvoiceLines'])->orderBy(['Invoices.created' => 'DESC']),
         );
 
-        if (($guestId = $this->request->getQuery('guest_id')) !== null) {
+        $guestId = $this->request->getQuery('guest_id');
+        if ($guestId !== null) {
             $query->where(['Invoices.guest_id' => (int)$guestId]);
         }
-        if (($status = $this->request->getQuery('status')) !== null) {
+        $status = $this->request->getQuery('status');
+        if ($status !== null) {
             $query->where(['Invoices.status' => $status]);
         }
 
@@ -61,6 +64,7 @@ class InvoicesController extends AppController
             $invoice->set('settled_by', $settledBy[(int)$invoice->id] ?? null);
         }
 
+        $this->withBalances($list);
         $this->set('invoices', $list);
         $this->viewBuilder()->setOption('serialize', ['invoices']);
     }
@@ -138,6 +142,15 @@ class InvoicesController extends AppController
             fn($e) => in_array($e['event'], InvoiceEventsTable::REFUND_TYPES, true),
         )));
         $invoice->set('refundable', $invoices->refundable($invoice));
+        $this->withBalances([$invoice]);
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = $this->fetchTable('Deposits');
+        $rules = DepositDateRules::of((int)$invoice->property_id);
+        $invoice->set('deposits', array_map(
+            fn($d) => $deposits->describe($d, $rules),
+            $deposits->find()->where(['applied_invoice_id' => $invoice->id, 'state' => 'applied'])
+                ->orderBy(['id' => 'ASC'])->all()->toList(),
+        ));
 
         $this->set('invoice', $invoice);
         $this->viewBuilder()->setOption('serialize', ['invoice']);
@@ -204,6 +217,34 @@ class InvoicesController extends AppController
     }
 
     /**
+     * Each invoice's `deposits_applied` and `balance_due`: its total (kept
+     * whole) less the deposits applied to it. On a settled invoice the
+     * balance is what was paid at settlement.
+     *
+     * @param list<\App\Model\Entity\Invoice> $invoices Invoices.
+     */
+    private function withBalances(array $invoices): void
+    {
+        if ($invoices === []) {
+            return;
+        }
+        $applied = [];
+        $rows = $this->fetchTable('Deposits')->find()
+            ->select(['applied_invoice_id', 'amount'])
+            ->where(['applied_invoice_id IN' => array_map(fn($i) => (int)$i->id, $invoices), 'state' => 'applied'])
+            ->disableHydration()->all();
+        foreach ($rows as $row) {
+            $id = (int)$row['applied_invoice_id'];
+            $applied[$id] = ($applied[$id] ?? 0.0) + (float)$row['amount'];
+        }
+        foreach ($invoices as $invoice) {
+            $sum = round($applied[(int)$invoice->id] ?? 0.0, 2);
+            $invoice->set('deposits_applied', $sum);
+            $invoice->set('balance_due', round((float)$invoice->total - $sum, 2));
+        }
+    }
+
+    /**
      * Current names of the people behind these events.
      *
      * @param list<\Cake\Datasource\EntityInterface> $events Ledger rows.
@@ -247,6 +288,7 @@ class InvoicesController extends AppController
             throw new BadRequestException($e->getMessage());
         }
 
+        $this->withBalances([$invoice]);
         $this->set('invoice', $invoice);
         $this->viewBuilder()->setOption('serialize', ['invoice']);
     }
@@ -278,7 +320,9 @@ class InvoicesController extends AppController
             throw new BadRequestException($e->getMessage());
         }
 
-        $this->set('invoice', $invoices->get($invoice->id, contain: ['Guests', 'InvoiceLines']));
+        $invoice = $invoices->get($invoice->id, contain: ['Guests', 'InvoiceLines']);
+        $this->withBalances([$invoice]);
+        $this->set('invoice', $invoice);
         $this->viewBuilder()->setOption('serialize', ['invoice']);
     }
 

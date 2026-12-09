@@ -1,12 +1,15 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Tab, Tabs, Card, Table, Button, Badge, Modal, Form, Alert, Spinner, InputGroup,
+  Tab, Tabs, Card, Table, Button, Badge, Modal, Form, Alert, InputGroup,
   Pagination,
 } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
+import { NOTICES } from '../utils/notices'
+import { notify } from '../utils/notify'
+import { newRequestKey, sendOnce } from '../utils/requestKeys'
 import { formatMoney } from '../utils/format'
 import {
   listMenu, createMenuItem, updateMenuItem, deleteMenuItem,
@@ -119,11 +122,13 @@ export default function Pos() {
   useEffect(() => { loadOrders() }, [loadOrders])
 
   // `key` identifies the in-flight button (spinner + disable the rest).
-  async function act(key, fn, ...args) {
+  // `notice(saved)` words the success from what the API returned.
+  async function act(key, notice, fn, ...args) {
     setPending(key)
     setError(null)
     try {
-      await fn(...args)
+      const saved = await fn(...args)
+      notify(notice(saved))
       await Promise.all([loadOrders(), loadBase()])
     } catch (ex) {
       setError(describeError(ex, 'Action failed.'))
@@ -160,7 +165,8 @@ export default function Pos() {
         onHide={() => setCancelPaid(null)}
         onConfirm={async (reason) => {
           const refund = returned === 'yes' ? { returned: true, method: refundMethod } : { returned: false }
-          await cancelOrder(cancelPaid.id, reason, refund, refundKey)
+          const saved = await cancelOrder(cancelPaid.id, reason, refund, refundKey)
+          notify(NOTICES.orderCancelled(saved, cancelPaid))
           setCancelPaid(null)
           await Promise.all([loadOrders(), loadBase()])
         }}
@@ -195,7 +201,8 @@ export default function Pos() {
         ready={refundMethod !== ''}
         onHide={() => setRefundLater(null)}
         onConfirm={async (reason) => {
-          await refundSale(refundLater.id, { method: refundMethod, reason, refundKey })
+          const saved = await refundSale(refundLater.id, { method: refundMethod, reason, refundKey })
+          notify(NOTICES.saleRefunded(saved, refundLater))
           setRefundLater(null)
           await loadOrders()
         }}
@@ -284,19 +291,19 @@ export default function Pos() {
                       <td className="whitespace-nowrap text-right">
                         {o.status === 'open' && (
                           <Button size="sm" variant="outline-success" className="mr-1"
-                            disabled={pending !== null}
-                            onClick={() => act(`serve-${o.id}`, serveOrder, o.id)}>
-                            {pending === `serve-${o.id}` ? <Spinner size="sm" /> : 'Serve'}
+                            busy={pending === `serve-${o.id}`} busyText="Saving…" disabled={pending !== null}
+                            onClick={() => act(`serve-${o.id}`, (saved) => NOTICES.orderServed(saved, o), serveOrder, o.id)}>
+                            Serve
                           </Button>
                         )}
                         {o.status !== 'cancelled'
                           && !(!can(P.POS_SALE_CANCEL_PAID) && o.status === 'served' && o.payment_status === 'paid') && (
                           <Button size="sm" variant="outline-danger"
-                            disabled={pending !== null}
+                            busy={pending === `cancel-${o.id}`} busyText="Cancelling…" disabled={pending !== null}
                             onClick={() => (o.payment_status === 'paid'
                               ? openRefund(o, setCancelPaid)
-                              : act(`cancel-${o.id}`, cancelOrder, o.id))}>
-                            {pending === `cancel-${o.id}` ? <Spinner size="sm" /> : 'Cancel'}
+                              : act(`cancel-${o.id}`, (saved) => NOTICES.orderCancelled(saved, o), cancelOrder, o.id))}>
+                            Cancel
                           </Button>
                         )}
                         {o.status === 'cancelled' && o.payment_status === 'paid' && o.refunded === false
@@ -370,6 +377,7 @@ export default function Pos() {
         onHide={() => setRemovingMenu(null)}
         onConfirm={async (reason) => {
           await deleteMenuItem(removingMenu.id, reason)
+          notify(NOTICES.deleted('Menu item', removingMenu.name))
           setRemovingMenu(null)
           await loadBase()
         }} />
@@ -509,6 +517,7 @@ let cartLineKeySeq = 0
 const newCartLineKey = () => `cl-${++cartLineKeySeq}`
 
 function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved }) {
+  const [requestKey] = useState(newRequestKey) // one dialog, one order
   // Cart lines, not a flat { menuId: qty } map: an item with option groups can
   // be added more than once (e.g. two Breakfast Combos, one with Coffee and
   // one with Juice) — each becomes its own line with its own qty + picks.
@@ -681,9 +690,11 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
       }))
     }
     if (guestId) payload.guest_id = Number(guestId)
-    await createOrder(payload, propertyId)
+    payload.request_key = requestKey
+    const order = await sendOnce(() => createOrder(payload, propertyId))
     onSaved()
-  })
+    return order
+  }, { notice: NOTICES.orderPlaced })
 
   const needGuest = payment === 'charge_to_room'
   // Charging to room requires an active stay — a guest who already checked
@@ -701,8 +712,10 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
   }, [needGuest, eligibleGuests, guestId])
 
   return (
-    <Modal show onHide={onClose} centered size="xl">
-      <Form onSubmit={run}>
+    <Modal show onHide={onClose} centered size="xl" locked={busy}>
+      {/* Enter in a field never places the order: only the Place order button does. */}
+      <Form onSubmit={run}
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') e.preventDefault() }}>
         <Modal.Header closeButton><Modal.Title>New order</Modal.Title></Modal.Header>
         <Modal.Body>
           {err && <Alert variant="danger">{err}</Alert>}
@@ -710,6 +723,7 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
             {/* ---- Menu (searchable) ---- */}
             <div className="md:col-span-7">
               <Form.Control size="sm" className="mb-2" value={search} placeholder="Search the menu…"
+                onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
                 onChange={(e) => setSearch(e.target.value)} />
               <div className="h-[380px] overflow-y-auto rounded-lg border border-line">
                 {filteredMenu.length === 0 && (
@@ -976,9 +990,10 @@ function OrderModal({ menu, guests, roomByGuest, propertyId, onClose, onSaved })
           </div>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy || (lines.length === 0 && customLines.length === 0)}>
-            {busy ? <Spinner size="sm" /> : `Place order${count ? ` (${count})` : ''}`}
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Placing…"
+            disabled={lines.length === 0 && customLines.length === 0}>
+            {`Place order${count ? ` (${count})` : ''}`}
           </Button>
         </Modal.Footer>
       </Form>
@@ -1197,13 +1212,13 @@ function MenuModal({ item, defaultType, inventory, propertyId, canSeeHistory, on
       option_groups: validOptionGroups,
       ...(reason.trim() ? { reason: reason.trim() } : {}),
     }
-    if (editing) await updateMenuItem(item.id, payload)
-    else await createMenuItem(payload, propertyId)
+    const saved = editing ? await updateMenuItem(item.id, payload) : await createMenuItem(payload, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.menuItemSaved(saved, !editing) })
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{editing ? 'Edit item' : menuType === 'linen' ? 'Add linen item' : 'Add food item'}</Modal.Title>
@@ -1329,7 +1344,7 @@ function MenuModal({ item, defaultType, inventory, propertyId, canSeeHistory, on
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : editing ? 'Save' : 'Create'}</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">{editing ? 'Save' : 'Create'}</Button>
         </Modal.Footer>
       </Form>
     </Modal>

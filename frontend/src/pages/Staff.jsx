@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Card, Table, Button, Badge, Modal, Form, Alert, Spinner, Tabs, Tab,
+  Card, Table, Button, Badge, Modal, Form, Alert, Tabs, Tab,
 } from '../components/ui'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import TeamTime from '../components/time/TeamTime'
 import { useAuth } from '../context/AuthContext'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
@@ -16,6 +17,8 @@ import AccessHistory from '../components/AccessHistory'
 import SupportSessions from '../components/SupportSessions'
 import { SkeletonTable } from '../components/Skeleton'
 import { roleLabel } from '../utils/roles'
+import { notify } from '../utils/notify'
+import { ADMIN_NOTICES } from '../utils/adminNotices'
 
 const ROLE_VARIANT = { admin: 'primary', receptionist: 'info' }
 
@@ -23,6 +26,8 @@ export default function Staff() {
   const { user, can, scope } = useAuth()
   // A staff member's sign-ins and account history (step 10, Manager).
   const canSeeHistory = can(P.STAFF_ACCESS_HISTORY_VIEW)
+  const canSeeTime = can(P.STAFF_TIME_VIEW_ALL)
+  const [params, setParams] = useSearchParams()
   // Read-only access (a support session, step 10b) sees the list, not the actions.
   const canManage = can(P.STAFF_ACCOUNT_MANAGE)
   const { propertyId } = useProperty()
@@ -37,6 +42,16 @@ export default function Staff() {
   const [modal, setModal] = useState(null) // 'add' | { type: 'reset', user, self } | { type: 'history', user }
   // The account being switched off or on: it asks why (step 10).
   const [switching, setSwitching] = useState(null)
+
+  // `?new=1` (Operations' quick action) opens Add staff once the roles you may give are in.
+  const wantsNew = params.get('new') === '1'
+  const canAdd = canManage && assignable.length > 0
+  useEffect(() => {
+    if (!wantsNew || !canAdd) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setModal('add')
+    setParams({}, { replace: true })
+  }, [wantsNew, canAdd, setParams])
 
   const refresh = useCallback(async () => {
     if (!propertyId) return
@@ -78,7 +93,8 @@ export default function Staff() {
 
       {error && <Alert variant="danger">{error}</Alert>}
 
-      <Tabs defaultActiveKey="people">
+      <Tabs activeKey={params.get('tab') === 'time' && canSeeTime ? 'time' : params.get('tab') === 'security' && canSeeHistory ? 'security' : 'people'}
+        onSelect={(k) => setParams(k === 'people' ? {} : { tab: k })}>
         <Tab eventKey="people" title="People">
           {loading ? (
             <SkeletonTable rows={5} />
@@ -132,6 +148,11 @@ export default function Staff() {
             </Card>
           )}
         </Tab>
+        {canSeeTime && (
+          <Tab eventKey="time" title="Time">
+            <TeamTime propertyId={propertyId} />
+          </Tab>
+        )}
         {canSeeHistory && (
           <Tab eventKey="security" title="Security">
             <SupportSessions />
@@ -156,6 +177,7 @@ export default function Staff() {
         onHide={() => setSwitching(null)}
         onConfirm={async (reason) => {
           await updateStaff(switching.id, { is_active: !switching.is_active, reason })
+          notify(ADMIN_NOTICES.staffSwitched(switching.name, !switching.is_active))
           setSwitching(null)
           await refresh()
         }} />
@@ -189,12 +211,13 @@ function AddStaffModal({ roles, propertyId, onClose, onSaved }) {
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const { run, busy, err } = useSubmit(async () => {
-    await createStaff(form, propertyId)
+    const user = await createStaff(form, propertyId)
     onSaved()
-  })
+    return user
+  }, { notice: (user) => ADMIN_NOTICES.staffCreated(user?.name) })
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>Add staff</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -216,8 +239,8 @@ function AddStaffModal({ roles, propertyId, onClose, onSaved }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Create account'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…">Create account</Button>
         </Modal.Footer>
       </Form>
     </Modal>
@@ -244,7 +267,7 @@ function ResetPasswordModal({ user, self, onClose, onSaved }) {
   }
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={done ? finish : onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{self ? 'Change my password' : `Reset password — ${user.name}`}</Modal.Title>
@@ -288,8 +311,8 @@ function ResetPasswordModal({ user, self, onClose, onSaved }) {
             <Button onClick={finish}>{self ? 'Sign in again' : 'Done'}</Button>
           ) : (
             <>
-              <Button variant="secondary" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : 'Reset'}</Button>
+              <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+              <Button type="submit" busy={busy} busyText="Saving…">Reset</Button>
             </>
           )}
         </Modal.Footer>

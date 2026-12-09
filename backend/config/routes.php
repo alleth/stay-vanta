@@ -205,6 +205,8 @@ return function (RouteBuilder $routes): void {
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
 
         $builder->get('/reservations', ['controller' => 'Reservations', 'action' => 'index']);
+        $builder->get('/reservations/{id}', ['controller' => 'Reservations', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->get('/reservations/stats', ['controller' => 'Reservations', 'action' => 'stats']);
         // Data exports (step 10c, Managers): CSV, recorded as data_exported.
         $builder->get('/reservations/export', ['controller' => 'Reservations', 'action' => 'export']);
@@ -226,6 +228,103 @@ return function (RouteBuilder $routes): void {
             '/reservations/{id}/post-room-charge',
             ['controller' => 'Reservations', 'action' => 'postCharge'],
         )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Reservation Types phase 3: take a deposit; a Manager gives one back.
+        $builder->post(
+            '/reservations/{id}/deposits',
+            ['controller' => 'Reservations', 'action' => 'addDeposit'],
+        )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/deposits/{id}/refund', ['controller' => 'Deposits', 'action' => 'refund'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/deposits/{id}/void', ['controller' => 'Deposits', 'action' => 'void'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'dateRules']);
+        $builder->patch('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'updateDateRules']);
+        $builder->get('/deposit-date-check', ['controller' => 'Deposits', 'action' => 'dateCheck']);
+        // Time keeping T1 (slice 1): break settings and the pay period.
+        $builder->get('/time-settings', ['controller' => 'TimeSettings', 'action' => 'view']);
+        $builder->put('/time-settings', ['controller' => 'TimeSettings', 'action' => 'edit']);
+        $builder->get('/pay-periods', ['controller' => 'TimeSettings', 'action' => 'periods']);
+        // Time keeping T1 (slice 2): clock in and out, breaks, and the entries they make.
+        $builder->get('/time/status', ['controller' => 'Time', 'action' => 'status']);
+        $builder->post('/time/clock-in', ['controller' => 'Time', 'action' => 'clockIn']);
+        $builder->post('/time/clock-out', ['controller' => 'Time', 'action' => 'clockOut']);
+        $builder->post('/time/break-start', ['controller' => 'Time', 'action' => 'breakStart']);
+        $builder->post('/time/break-end', ['controller' => 'Time', 'action' => 'breakEnd']);
+        $builder->get('/time-entries', ['controller' => 'TimeEntries', 'action' => 'index']);
+        $builder->get('/time-entries/{id}', ['controller' => 'TimeEntries', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/time-entries/{id}/history', ['controller' => 'TimeEntries', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Time keeping T1 (slice 3): a Manager's additions and corrections, and timesheets.
+        $builder->post('/time-entries', ['controller' => 'TimeCorrections', 'action' => 'add']);
+        $builder->patch('/time-entries/{id}', ['controller' => 'TimeCorrections', 'action' => 'edit'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/time-entries/{id}/void', ['controller' => 'TimeCorrections', 'action' => 'void'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/timesheets', ['controller' => 'Timesheets', 'action' => 'index']);
+        $sheetPatterns = ['user_id' => '\d+', 'period_start' => '\d{4}-\d{2}-\d{2}'];
+        $builder->get('/timesheets/{user_id}/{period_start}', ['controller' => 'Timesheets', 'action' => 'view'])
+            ->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
+        $builder->get(
+            '/timesheets/{user_id}/{period_start}/history',
+            ['controller' => 'Timesheets', 'action' => 'history'],
+        )->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
+        foreach (['submit', 'approve', 'reopen'] as $sheetAction) {
+            $builder->post(
+                '/timesheets/{user_id}/{period_start}/' . $sheetAction,
+                ['controller' => 'Timesheets', 'action' => $sheetAction],
+            )->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
+        }
+        // Rooms R1: housekeeping tasks (cleaning after a check-out) and their one setting.
+        $builder->get('/housekeeping/board', ['controller' => 'Housekeeping', 'action' => 'board']);
+        $builder->get('/housekeeping/assignees', ['controller' => 'Housekeeping', 'action' => 'assignees']);
+        $builder->get('/housekeeping/tasks', ['controller' => 'Housekeeping', 'action' => 'index']);
+        $builder->get('/housekeeping/tasks/{id}', ['controller' => 'Housekeeping', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/housekeeping/tasks/{id}/history', ['controller' => 'Housekeeping', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $taskActions = [
+            'assign' => 'assign', 'start' => 'start', 'clean' => 'clean',
+            'inspect' => 'inspect', 'send-back' => 'sendBack', 'void' => 'void',
+        ];
+        foreach ($taskActions as $path => $action) {
+            $builder->post(
+                '/housekeeping/tasks/{id}/' . $path,
+                ['controller' => 'Housekeeping', 'action' => $action],
+            )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
+        $builder->get('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'view']);
+        $builder->put('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'edit']);
+        // Rooms R2: work orders (a repair or problem to fix, for a room or a common area).
+        $builder->get('/work-orders/assignees', ['controller' => 'WorkOrders', 'action' => 'assignees']);
+        $builder->get('/work-orders', ['controller' => 'WorkOrders', 'action' => 'index']);
+        $builder->post('/work-orders', ['controller' => 'WorkOrders', 'action' => 'add']);
+        $builder->get('/work-orders/{id}', ['controller' => 'WorkOrders', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->patch('/work-orders/{id}', ['controller' => 'WorkOrders', 'action' => 'edit'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/work-orders/{id}/history', ['controller' => 'WorkOrders', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $orderActions = [
+            'assign' => 'assign', 'start' => 'start', 'complete' => 'complete', 'void' => 'void',
+            'reopen' => 'reopen', 'link-service' => 'linkService',
+        ];
+        foreach ($orderActions as $path => $action) {
+            $builder->post(
+                '/work-orders/{id}/' . $path,
+                ['controller' => 'WorkOrders', 'action' => $action],
+            )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
+        // Reservation Types phase 4: holds and no-shows.
+        $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
+        $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);
+        $builder->get('/reservations/{id}/no-show', ['controller' => 'Reservations', 'action' => 'previewNoShow'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/reservations/{id}/no-show', ['controller' => 'Reservations', 'action' => 'markNoShow'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Reservation Types phase 5: close a booking holding a deposit and book anew.
+        $builder->post('/reservations/{id}/rebook', ['controller' => 'Reservations', 'action' => 'rebook'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         // Reservation Types phase 1: fill in a missing online Booking ID later.
         $builder->post(
             '/reservations/{id}/booking-reference',

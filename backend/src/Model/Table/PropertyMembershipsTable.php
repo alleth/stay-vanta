@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Model\Table;
 
 use Cake\ORM\Query\SelectQuery;
+use Cake\ORM\RulesChecker;
 use Cake\ORM\Table;
 
 /**
@@ -25,6 +26,22 @@ class PropertyMembershipsTable extends Table
         $this->belongsTo('Users');
         $this->belongsTo('Properties');
         $this->belongsTo('Roles');
+    }
+
+    /**
+     * A membership names a person, a property and a role that exist (there
+     * are no foreign keys; a ghost property once got two staff accounts).
+     *
+     * @param \Cake\ORM\RulesChecker $rules The rules.
+     * @return \Cake\ORM\RulesChecker
+     */
+    public function buildRules(RulesChecker $rules): RulesChecker
+    {
+        $rules->add($rules->existsIn('user_id', 'Users', 'This person does not exist.'), 'userExists');
+        $rules->add($rules->existsIn('property_id', 'Properties', 'This property does not exist.'), 'propertyExists');
+        $rules->add($rules->existsIn('role_id', 'Roles', 'This role does not exist.'), 'roleExists');
+
+        return $rules;
     }
 
     /**

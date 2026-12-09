@@ -8,9 +8,18 @@ use App\Auth\StaffHierarchy;
 use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
 use App\Model\Finance\Collections;
+use App\Model\Table\DepositEventsTable;
+use App\Model\Table\HousekeepingEventsTable;
+use App\Model\Table\HousekeepingTasksTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
+use App\Model\Table\ReservationsTable;
+use App\Model\Table\TimeEntriesTable;
+use App\Model\Table\TimeEntryEventsTable;
+use App\Model\Table\TimesheetEventsTable;
+use App\Model\Table\WorkOrderEventsTable;
 use Cake\Http\Exception\BadRequestException;
+use Cake\I18n\DateTime;
 
 /**
  * Operations: what is happening at the property right now (display only).
@@ -54,7 +63,21 @@ class OperationsController extends AppController
         ReservationEventsTable::CHECKED_OUT,
         ReservationEventsTable::CANCELLED,
         ReservationEventsTable::CANCELLED_AFTER_PAYMENT,
+        ReservationEventsTable::MARKED_NO_SHOW,
+        ReservationEventsTable::REBOOKED,
         ReservationEventsTable::DELETED,
+    ];
+
+    /**
+     * Deposit events shown in the activity feed: money taken, given back or
+     * kept. Applying one shows through the invoice's own lines.
+     */
+    private const FEED_DEPOSIT_EVENTS = [
+        DepositEventsTable::RECEIVED,
+        DepositEventsTable::REFUNDED_ON_CANCEL,
+        DepositEventsTable::RETAINED,
+        DepositEventsTable::REFUNDED,
+        DepositEventsTable::VOIDED,
     ];
 
     /** The trailing window for the sales trend, top sellers and most-used stock. */
@@ -88,6 +111,7 @@ class OperationsController extends AppController
         $this->authorize(Permissions::OPERATIONS_TODAY_VIEW, 'Only Managers and Front Desk Staff can view Operations.');
         $propertyId = (int)$this->effectivePropertyId();
         $seesStaff = $this->can(Permissions::OPERATIONS_STAFF_VIEW);
+        $seesTime = $this->can(Permissions::STAFF_TIME_VIEW_ALL);
         $today = BusinessTime::todayString();
         $dayStart = BusinessTime::startOf($today);
         $dayEnd = BusinessTime::endOf($today);
@@ -114,12 +138,15 @@ class OperationsController extends AppController
                 'collected' => $today['collected']['total'],
                 'invoices' => $today['collected']['invoices']['total'],
                 'pos' => $today['collected']['pos']['total'],
+                'deposits' => $today['collected']['deposits']['total'],
                 'refunded' => $today['refunded']['total'],
                 'net' => $today['net'],
             ],
             'inventory' => $inventory,
             'staff' => $seesStaff ? $this->staffSummary($propertyId, $dayStart, $dayEnd) : null,
             'activity' => $seesStaff ? $this->recentActivity($propertyId) : null,
+            // Time keeping (T1): who is on shift now; display only, for those who may see everyone's time.
+            'on_shift' => $seesTime ? $this->onShift($propertyId) : null,
             // Operational only — unpaid stays and open invoices are the
             // Revenue page's "To collect".
             'attention' => $reservationAttention + [
@@ -131,9 +158,86 @@ class OperationsController extends AppController
                 'low_stock' => $inventory['low_stock_count'],
                 'maintenance_rooms' => $rooms['maintenance'],
                 'out_of_service_rooms' => $rooms['out_of_service'],
+                // Rooms (R3): display only. Null without the view permission, so a
+                // role that can't open the Housekeeping or Work Orders screens sees no card.
+                'rooms_to_clean' => $this->can(Permissions::ROOMS_HOUSEKEEPING_VIEW)
+                    ? $this->fetchTable('HousekeepingTasks')->find()
+                        ->where(['property_id' => $propertyId, 'status IN' => [
+                            HousekeepingTasksTable::DIRTY, HousekeepingTasksTable::IN_PROGRESS,
+                        ]])->count()
+                    : null,
+                'rooms_to_inspect' => $this->can(Permissions::ROOMS_HOUSEKEEPING_VIEW)
+                    ? $this->fetchTable('HousekeepingTasks')->find()
+                        ->where([
+                            'property_id' => $propertyId,
+                            'status' => HousekeepingTasksTable::CLEANED,
+                            'inspection_waived' => false,
+                        ])->count()
+                    : null,
+                'open_work_orders' => $this->can(Permissions::ROOMS_WORKORDER_VIEW)
+                    ? $this->fetchTable('WorkOrders')->attention($propertyId)['open']
+                    : null,
+                'urgent_work_orders' => $this->can(Permissions::ROOMS_WORKORDER_VIEW)
+                    ? $this->fetchTable('WorkOrders')->attention($propertyId)['urgent']
+                    : null,
+                'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
+                'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
+                    ? $this->fetchTable('Timesheets')->find()
+                        ->where(['property_id' => $propertyId, 'status' => 'submitted'])->count()
+                    : null,
             ],
         ]);
         $this->viewBuilder()->setOption('serialize', ['operations']);
+    }
+
+    /**
+     * Who is on shift now (Time keeping T1): people with an open entry at this
+     * property, oldest first, and whether each is on a break. Display only.
+     *
+     * @return array{count: int, people: list<array<string, mixed>>}
+     */
+    private function onShift(int $propertyId): array
+    {
+        $entries = $this->fetchTable('TimeEntries')->find()
+            ->contain(['Breaks'])
+            ->where(['TimeEntries.property_id' => $propertyId, 'TimeEntries.status' => TimeEntriesTable::OPEN])
+            ->orderBy(['TimeEntries.clocked_in_at' => 'ASC', 'TimeEntries.id' => 'ASC'])
+            ->all()->toList();
+        $ids = array_values(array_unique(array_map(fn($e) => (int)$e->user_id, $entries)));
+        $names = $ids === [] ? [] : $this->fetchTable('Users')->find()->select(['id', 'name'])
+            ->where(['id IN' => $ids])->all()->combine('id', 'name')->toArray();
+
+        $people = [];
+        foreach ($entries as $entry) {
+            $onBreak = false;
+            foreach ((array)$entry->breaks as $break) {
+                if ($break->ended_at === null && $break->voided_at === null) {
+                    $onBreak = true;
+                }
+            }
+            $people[] = [
+                'user_id' => (int)$entry->user_id,
+                'name' => $names[$entry->user_id] ?? null,
+                'since' => TimeEntriesTable::iso($entry->clocked_in_at),
+                'on_break' => $onBreak,
+            ];
+        }
+
+        return ['count' => count($people), 'people' => $people];
+    }
+
+    /**
+     * Entries still open after 16 hours (K5), for the Needs attention panel.
+     */
+    private function openPastClockouts(int $propertyId): int
+    {
+        return $this->fetchTable('TimeEntries')->find()
+            ->where([
+                'TimeEntries.property_id' => $propertyId,
+                'TimeEntries.status' => TimeEntriesTable::OPEN,
+                'TimeEntries.clocked_in_at <=' => DateTime::now()
+                    ->subMinutes(TimeEntriesTable::OPEN_PAST_DAY_MINUTES)->format('Y-m-d H:i:s'),
+            ])->count();
     }
 
     /**
@@ -281,6 +385,8 @@ class OperationsController extends AppController
         $newBookings = $this->fetchTable('Reservations')->find()->where([
             'property_id' => $propertyId,
             'source !=' => 'walk_in',
+            // A Rebook replacement is the same booking again, not a new one.
+            'rebooked_from_id IS' => null,
             'created >=' => $dayStart,
             'created <' => $dayEnd,
         ])->count();
@@ -309,6 +415,10 @@ class OperationsController extends AppController
             'departures_pending' => $pending($departures, ['due', 'overdue']),
             'overdue_departures' => $overdueDepartures,
             'new_bookings' => $newBookings,
+            // Whatever the arrival date: Front Desk's `?hold=expired` lists them.
+            'holds_expired' => $this->fetchTable('Reservations')->find()
+                ->where(['Reservations.property_id' => $propertyId] + ReservationsTable::holdExpiredConditions())
+                ->count(),
         ];
 
         return [$count, $guests, $attention];
@@ -457,7 +567,7 @@ class OperationsController extends AppController
         $rows = $query
             ->select([
                 'InventoryItems.id', 'InventoryItems.name', 'InventoryItems.unit',
-                'InventoryItems.quantity', 'InventoryItems.reorder_level',
+                'InventoryItems.quantity', 'InventoryItems.reorder_level', 'InventoryItems.tracking_type',
                 'has_children' => $query->expr(
                     'EXISTS (SELECT 1 FROM inventory_items ci'
                     . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)',
@@ -481,6 +591,7 @@ class OperationsController extends AppController
                 'unit' => $row['unit'],
                 'quantity' => $qty,
                 'reorder_level' => $reorder,
+                'tracking_type' => $row['tracking_type'],
             ];
             if ($qty <= 0) {
                 $out[] = $entry;
@@ -661,6 +772,7 @@ class OperationsController extends AppController
                     ['event_table' => 'food_order_events', 'event_type IN' => ['placed', 'refunded']],
                     ['event_table' => 'invoice_events', 'event_type IN' => self::FEED_INVOICE_EVENTS],
                     ['event_table' => 'reservation_events', 'event_type IN' => self::FEED_RESERVATION_EVENTS],
+                    ['event_table' => 'deposit_events', 'event_type IN' => self::FEED_DEPOSIT_EVENTS],
                     // Configuration (step 9, C4): price changes (updates) and deletions;
                     // everything else is in Settings → Change log.
                     "event_table = 'config_changes' AND EXISTS (SELECT 1 FROM config_changes cc
@@ -674,6 +786,14 @@ class OperationsController extends AppController
                     ['event_table' => 'guest_events'],
                     // Room service changes (G4, R2): every one.
                     ['event_table' => 'room_events'],
+                    // Time keeping (T1): a Manager's changes to entries and every
+                    // timesheet step; clock-ins and breaks are never indexed.
+                    ['event_table' => 'time_entry_events', 'event_type IN' => TimeEntryEventsTable::FEED_TYPES],
+                    ['event_table' => 'timesheet_events', 'event_type IN' => TimesheetEventsTable::FEED_TYPES],
+                    // Rooms (R3): exceptions only. A failed inspection, a voided task or work
+                    // order, an urgent report, a reopening, a room taken off sale from an order.
+                    ['event_table' => 'housekeeping_events', 'event_type IN' => HousekeepingEventsTable::FEED_TYPES],
+                    ['event_table' => 'work_order_events', 'event_type IN' => WorkOrderEventsTable::FEED_TYPES],
                 ],
             ])
             ->orderBy(['occurred_at' => 'DESC'])
@@ -701,7 +821,32 @@ class OperationsController extends AppController
         $accessEventIds = [];
         $guestEventIds = [];
         $roomEventIds = [];
+        $depositEventIds = [];
+        $timeEventIds = [];
+        $sheetEventIds = [];
+        $housekeepingEventIds = [];
+        $workOrderEventIds = [];
         foreach ($rows as $row) {
+            if ($row['event_table'] === 'housekeeping_events') {
+                $housekeepingEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'work_order_events') {
+                $workOrderEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'time_entry_events') {
+                $timeEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'timesheet_events') {
+                $sheetEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'deposit_events') {
+                $depositEventIds[] = (int)$row['event_id'];
+                continue;
+            }
             if ($row['event_table'] === 'room_events') {
                 $roomEventIds[] = (int)$row['event_id'];
                 continue;
@@ -739,6 +884,11 @@ class OperationsController extends AppController
         $accessLines = $this->accessFeedLines($accessEventIds);
         $guestLines = $this->guestFeedLines($guestEventIds);
         $roomLines = $this->roomFeedLines($roomEventIds);
+        $depositLines = $this->depositFeedLines($depositEventIds);
+        $timeLines = $this->timeFeedLines('TimeEntryEvents', 'time_entry', $timeEventIds);
+        $sheetLines = $this->timeFeedLines('TimesheetEvents', 'timesheet', $sheetEventIds);
+        $housekeepingLines = $this->roomsFeedLines('HousekeepingEvents', 'housekeeping', $housekeepingEventIds);
+        $workOrderLines = $this->roomsFeedLines('WorkOrderEvents', 'work_order', $workOrderEventIds);
         $movements = $movementIds === [] ? [] : $this->fetchTable('StockMovements')->find()
             ->contain([
                 'InventoryItems' => ['fields' => ['id', 'name', 'unit']],
@@ -771,6 +921,36 @@ class OperationsController extends AppController
                         'unit' => $m->inventory_item?->unit,
                         'reason' => $m->reason,
                     ];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'housekeeping_events') {
+                if (isset($housekeepingLines[(int)$row['event_id']])) {
+                    $events[] = $housekeepingLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'work_order_events') {
+                if (isset($workOrderLines[(int)$row['event_id']])) {
+                    $events[] = $workOrderLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'time_entry_events') {
+                if (isset($timeLines[(int)$row['event_id']])) {
+                    $events[] = $timeLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'timesheet_events') {
+                if (isset($sheetLines[(int)$row['event_id']])) {
+                    $events[] = $sheetLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'deposit_events') {
+                if (isset($depositLines[(int)$row['event_id']])) {
+                    $events[] = $depositLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -887,6 +1067,43 @@ class OperationsController extends AppController
     }
 
     /**
+     * Feed lines for deposits: money taken, given back or kept, with who, the
+     * guest as the event recorded them, the method and the reason.
+     *
+     * @param list<int> $eventIds deposit_events ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function depositFeedLines(array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable('DepositEvents')->find()->where(['id IN' => $eventIds])->all()->toList();
+        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $actors = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $lines[(int)$e->id] = [
+                'type' => 'deposit',
+                'id' => 'deposit-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($actors[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'deposit_id' => (int)$e->deposit_id,
+                'reservation_id' => (int)$e->reservation_id,
+                'guest' => $e->snapshot['guest_name'] ?? null,
+                'amount' => round(abs((float)$e->amount), 2),
+                'method' => $e->method,
+                'reason' => $e->reason,
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
      * Feed lines for POS refunds (build step 7c): money returned for a
      * cancelled paid sale, as it happened: when, who, how much, how, why.
      *
@@ -960,6 +1177,12 @@ class OperationsController extends AppController
                 'changed' => $e->event_type === ReservationEventsTable::DISCOUNT_CHANGED
                     ? array_keys($changes) : null,
             ];
+            if ($e->event_type === ReservationEventsTable::REBOOKED) {
+                $lines[(int)$e->id] += [
+                    'rebooked_from' => $changes['rebooked_from'] ?? null,
+                    'rebooked_to' => $changes['rebooked_to'] ?? null,
+                ];
+            }
         }
 
         return $lines;
@@ -1128,6 +1351,96 @@ class OperationsController extends AppController
                 'after' => $e->service_after,
                 'reason' => $e->reason,
             ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Feed lines for Rooms (R3): the exceptions only. A housekeeping line is a
+     * room sent back after inspection or a cleaning task voided; a work order
+     * line is an urgent report, a void, a reopening, or a room's service
+     * status changed from the order. Each shows who did it, the room (as it
+     * was then; a common area shows its place) and why. Never a guest.
+     *
+     * @param string $table 'HousekeepingEvents' or 'WorkOrderEvents'.
+     * @param string $type Line type: 'housekeeping' or 'work_order'.
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function roomsFeedLines(string $table, string $type, array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable($table)->find()->where(['id IN' => $eventIds])->all()->toList();
+        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $line = [
+                'type' => $type,
+                'id' => $type . '-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'room' => $e->snapshot['room_number'] ?? null,
+                'reason' => $e->reason,
+            ];
+            if ($type === 'work_order') {
+                $line['title'] = $e->snapshot['title'] ?? null;
+                $line['location'] = $e->snapshot['location'] ?? null;
+                $line['priority'] = $e->snapshot['priority'] ?? null;
+                $line['work_order_id'] = (int)$e->work_order_id;
+            } else {
+                $line['task_id'] = (int)$e->task_id;
+            }
+            $lines[(int)$e->id] = $line;
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Feed lines for time keeping (T1): a Manager's added, corrected and
+     * voided entries, and timesheet submits, approvals and reopenings. Each
+     * shows who did it, whose time it concerns, when it happened and why.
+     *
+     * @param string $table 'TimeEntryEvents' or 'TimesheetEvents'.
+     * @param string $type Line type: 'time_entry' or 'timesheet'.
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function timeFeedLines(string $table, string $type, array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable($table)->find()->where(['id IN' => $eventIds])->all()->toList();
+        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $line = [
+                'type' => $type,
+                'id' => $type . '-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'person' => $e->snapshot['user_name'] ?? null,
+                'reason' => $e->reason,
+            ];
+            if ($type === 'timesheet') {
+                $line['period_start'] = is_object($e->period_start)
+                    ? $e->period_start->format('Y-m-d')
+                    : (string)$e->period_start;
+                $line['on_behalf'] = (bool)($e->changes['on_behalf'] ?? false);
+            }
+            $lines[(int)$e->id] = $line;
         }
 
         return $lines;

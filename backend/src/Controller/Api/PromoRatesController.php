@@ -29,7 +29,7 @@ class PromoRatesController extends AppController
         $promoRates = $this->fetchTable('PromoRates');
         $query = $this->scopeToProperty(
             $promoRates->find()->contain(['Rooms'])
-                ->orderBy(['PromoRates.source' => 'ASC', 'PromoRates.room_id' => 'ASC'])
+                ->orderBy(['PromoRates.source' => 'ASC', 'PromoRates.room_id' => 'ASC']),
         );
 
         $source = $this->request->getQuery('source');

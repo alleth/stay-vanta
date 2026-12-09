@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Auth\StaffHierarchy;
 use App\Model\BusinessTime;
 use App\Model\Table\GuestEventsTable;
+use App\Model\Table\ReservationsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Response;
 
@@ -87,7 +88,7 @@ class GuestsController extends AppController
             ->limit(self::EXPORT_MAX_ROWS + 1)
             ->all()->toList();
 
-        // Stays per guest (cancelled ones aren't stays): one grouped query,
+        // Stays per guest (cancellations and no-shows aren't stays): one grouped query,
         // selecting only the group column and aggregates (ONLY_FULL_GROUP_BY).
         $ids = array_map(fn($g) => (int)$g->id, $guests);
         $stays = [];
@@ -100,7 +101,7 @@ class GuestsController extends AppController
                     'first' => $query->func()->min('check_in'),
                     'last' => $query->func()->max('check_in'),
                 ])
-                ->where(['guest_id IN' => $chunk, 'status !=' => 'cancelled'])
+                ->where(['guest_id IN' => $chunk, 'status NOT IN' => ReservationsTable::NEVER_STAYED])
                 ->groupBy(['guest_id'])
                 ->disableHydration()
                 ->all();
@@ -143,7 +144,7 @@ class GuestsController extends AppController
         $guests = $this->fetchTable('Guests');
         // The hotel's midnight, not UTC's (see BusinessTime).
         $startOfToday = BusinessTime::startOf(BusinessTime::todayString());
-        $base = fn () => $this->scopeToProperty($guests->find())
+        $base = fn() => $this->scopeToProperty($guests->find())
             ->where(['Guests.created >=' => $startOfToday]);
 
         $total = $base()->count();
@@ -157,9 +158,9 @@ class GuestsController extends AppController
                 $reservations->find()->where([
                     'Reservations.status' => 'checked_in',
                     'Reservations.guest_id IS NOT' => null,
-                ])
+                ]),
             ),
-            'Reservations.guest_id'
+            'Reservations.guest_id',
         );
 
         $this->set('stats', compact('total', 'local', 'foreign', 'inHouse'));
@@ -382,6 +383,10 @@ class GuestsController extends AppController
         $this->viewBuilder()->setOption('serialize', ['events', 'page', 'has_more']);
     }
 
+    /**
+     * @param array<string, mixed> $errors Validation errors.
+     * @return void
+     */
     private function validationFailed(array $errors): void
     {
         $this->response = $this->response->withStatus(422);

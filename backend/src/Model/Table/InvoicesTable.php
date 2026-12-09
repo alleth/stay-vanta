@@ -6,6 +6,7 @@ namespace App\Model\Table;
 use App\Event\EventContext;
 use App\Model\Entity\Invoice;
 use App\Model\Entity\InvoiceLine;
+use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateRefundException;
 use Cake\Datasource\EntityInterface;
 use Cake\I18n\DateTime;
@@ -138,7 +139,8 @@ class InvoicesTable extends Table
 
     /**
      * Append a line to an open invoice and recompute its total from all its
-     * lines. Refused on a settled invoice.
+     * lines. Refused on a settled invoice, and (a negative line) when it would
+     * leave the invoice worth less than the deposits applied to it.
      */
     public function addLine(
         EventContext $context,
@@ -155,6 +157,9 @@ class InvoicesTable extends Table
 
                 $line = $this->insertLine($locked, $description, $amount, $sourceType, $sourceId);
                 $this->retotal($locked, false);
+                if ($amount < 0) {
+                    $this->assertDepositsCovered($locked);
+                }
                 $this->events()->record($context, InvoiceEventsTable::LINE_ADDED, $locked, [
                     'columns' => [
                         'amount' => $amount,
@@ -246,11 +251,13 @@ class InvoicesTable extends Table
     }
 
     /**
-     * What a settled invoice can still give back: the cash it brought in,
-     * less every refund recorded against it. For an invoice from before 7c
-     * with a downpayment refund line, `total` is already net of that line and
-     * the line was cash in and out alike, so this is `total` less the refund
-     * events in both cases. Zero for an open invoice.
+     * What a settled invoice can still give back: all that was paid on it
+     * (the balance collected at settlement and the deposits applied to it,
+     * decided 2026-12-03), less every refund recorded against it. For an
+     * invoice from before 7c with a downpayment refund line, `total` is
+     * already net of that line and the line was cash in and out alike, so this
+     * is `total` less the refund events in both cases. Zero for an open
+     * invoice.
      */
     public function refundable(Invoice $invoice): float
     {
@@ -280,17 +287,46 @@ class InvoicesTable extends Table
         string $sourceType,
         int $sourceId,
         string $type = InvoiceEventsTable::LINE_REVERSED_ON_CANCEL,
+        bool $checkDeposits = true,
     ): int {
-        return $this->getConnection()->transactional(function () use ($context, $sourceType, $sourceId, $type): int {
+        $work = function () use ($context, $sourceType, $sourceId, $type, $checkDeposits): int {
             $lines = $this->InvoiceLines->find('active')
                 ->where(['InvoiceLines.source_type' => $sourceType, 'InvoiceLines.source_id' => $sourceId])
                 ->all();
+            $invoiceIds = [];
             foreach ($lines as $line) {
-                $this->reverseLine($context, $line, $type);
+                $this->writeReversal($context, $line, $type);
+                $invoiceIds[(int)$line->invoice_id] = true;
+            }
+            if ($checkDeposits) {
+                foreach (array_keys($invoiceIds) as $invoiceId) {
+                    $this->assertDepositsCovered($this->get($invoiceId));
+                }
             }
 
             return $lines->count();
-        });
+        };
+
+        return $this->getConnection()->transactional($work);
+    }
+
+    /**
+     * The deposits applied to an invoice may never be worth more than the
+     * invoice: refuse a change (or a settlement) that would leave it so, since
+     * the balance would be negative and the excess couldn't be given back.
+     *
+     * @throws \App\Model\Finance\DepositRefusedException When they are.
+     */
+    public function assertDepositsCovered(Invoice $invoice): void
+    {
+        $applied = $this->deposits()->appliedTo($invoice);
+        if ($applied > round((float)$invoice->total, 2)) {
+            throw new DepositRefusedException(sprintf(
+                'Deposits of %s are applied to this invoice, which would then total only %s.',
+                number_format($applied, 2),
+                number_format((float)$invoice->total, 2),
+            ));
+        }
     }
 
     /**
@@ -304,7 +340,23 @@ class InvoicesTable extends Table
     public function reverseLine(EventContext $context, InvoiceLine $line, string $type): InvoiceLine
     {
         return $this->getConnection()->transactional(function () use ($context, $line, $type): InvoiceLine {
-            $invoice = $this->lock($this->get($line->invoice_id));
+            $reversal = $this->writeReversal($context, $line, $type);
+            $this->assertDepositsCovered($this->get($line->invoice_id));
+
+            return $reversal;
+        });
+    }
+
+    /**
+     * The reversal itself, without the deposit check its callers make once
+     * every line of their change is written.
+     */
+    private function writeReversal(EventContext $context, InvoiceLine $line, string $type): InvoiceLine
+    {
+        return $this->getConnection()->transactional(function () use ($context, $line, $type): InvoiceLine {
+            // Locked by id, with nothing read first: under repeatable read an
+            // earlier plain read would hide a reversal committed while we waited.
+            $invoice = $this->lockById((int)$line->invoice_id);
             $this->assertOpen($invoice);
 
             $lines = $this->InvoiceLines;
@@ -313,7 +365,13 @@ class InvoicesTable extends Table
             if ($fresh->reverses_line_id !== null) {
                 throw new RuntimeException('A reversal line can\'t itself be reversed.');
             }
-            if ($lines->exists(['reverses_line_id' => $fresh->id])) {
+            // A locking read: it sees the latest rows even when the caller's
+            // transaction had already read something (cancel reads the lines first).
+            $reversed = $lines->find()
+                ->where(['invoice_id' => $invoice->id, 'reverses_line_id' => $fresh->id])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($reversed !== null) {
                 throw new RuntimeException('This line has already been reversed.');
             }
 
@@ -356,6 +414,8 @@ class InvoicesTable extends Table
                 if ($locked->status !== 'open') {
                     throw new RuntimeException('Invoice is not open.');
                 }
+                // Before any receipt number is taken.
+                $this->assertDepositsCovered($locked);
 
                 /** @var \App\Model\Table\ReceiptSeriesTable $series */
                 $series = TableRegistry::getTableLocator()->get('ReceiptSeries');
@@ -371,7 +431,8 @@ class InvoicesTable extends Table
                 $this->events()->record($context, InvoiceEventsTable::SETTLED, $locked, [
                     'changes' => ['status' => ['open', 'settled']],
                     'columns' => [
-                        'amount' => $locked->total,
+                        // The balance paid now: the total less deposits already applied (all of it when none).
+                        'amount' => round((float)$locked->total - $this->deposits()->appliedTo($locked), 2),
                         'total_after' => $locked->total,
                         'invoice_number' => $locked->invoice_number,
                         'or_number' => $locked->or_number,
@@ -407,8 +468,16 @@ class InvoicesTable extends Table
      */
     private function lock(Invoice $invoice): Invoice
     {
+        return $this->lockById((int)$invoice->id);
+    }
+
+    /**
+     * The same lock when only the id is known: no read comes before it.
+     */
+    private function lockById(int $id): Invoice
+    {
         /** @var \App\Model\Entity\Invoice $locked */
-        $locked = $this->find()->where(['Invoices.id' => $invoice->id])->epilog('FOR UPDATE')->firstOrFail();
+        $locked = $this->find()->where(['Invoices.id' => $id])->epilog('FOR UPDATE')->firstOrFail();
 
         return $locked;
     }
@@ -454,11 +523,23 @@ class InvoicesTable extends Table
      */
     private function retotal(Invoice $invoice, bool $floorAtZero): void
     {
-        $query = $this->InvoiceLines->find()->where(['invoice_id' => $invoice->id]);
+        // A locking read too, so a line committed since our first read is counted.
+        $query = $this->InvoiceLines->find()->where(['invoice_id' => $invoice->id])->epilog('FOR UPDATE');
         $sum = $query->select(['s' => $query->func()->sum('amount')])->disableHydration()->first();
         $total = round((float)($sum['s'] ?? 0), 2);
         $invoice->set('total', $floorAtZero ? max(0, $total) : $total);
         $this->saveOrFail($invoice);
+    }
+
+    /**
+     * Deposits (Reservation Types phase 2), for what's been applied to an invoice.
+     */
+    private function deposits(): DepositsTable
+    {
+        /** @var \App\Model\Table\DepositsTable $deposits */
+        $deposits = TableRegistry::getTableLocator()->get('Deposits');
+
+        return $deposits;
     }
 
     /**

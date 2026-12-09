@@ -21,6 +21,14 @@ class RolesTable extends Table
     public const PRESETS = [
         'admin' => 'Manager',
         'receptionist' => 'Front Desk Staff',
+        // Starter roles (Phase 3): each a strict subset of the Manager, and the
+        // Property Owner a strict superset of it (Permissions::ROLE_GRANTS).
+        'property_owner' => 'Property Owner',
+        'housekeeping' => 'Housekeeping',
+        'maintenance' => 'Maintenance',
+        'cashier' => 'Cashier',
+        'storekeeper' => 'Storekeeper',
+        'accountant' => 'Accountant',
     ];
 
     /**

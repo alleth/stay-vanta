@@ -4,10 +4,13 @@ import { Button, Badge, Dropdown, Modal } from './ui'
 import AccessHistory from './AccessHistory'
 import SupportBanner from './SupportBanner'
 import SubscriptionBanner from './SubscriptionBanner'
+import Notices from './Notices'
 import { mySignIns } from '../api/account'
 import BrandMark from './BrandMark'
 import ThemeToggle from './ThemeToggle'
+import ClockChip from './time/ClockChip'
 import { useAuth } from '../context/AuthContext'
+import { P } from '../auth/permissions'
 import { NAV } from '../nav'
 import { roleLabel } from '../utils/roles'
 
@@ -26,7 +29,7 @@ function initials(name) {
 // the Hub's tiles are built from, so a crumb can't drift from the tile that
 // was clicked.
 export default function Layout() {
-  const { user, logout, role } = useAuth()
+  const { user, logout, role, can, scope } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   // Every route under this layout is flat and listed in NAV except the Hub
@@ -52,6 +55,7 @@ export default function Layout() {
             <span>Stay<span className="sv-accent">Vanta</span></span>
           </NavLink>
           <ThemeToggle className="ml-auto" />
+          <ClockChip />
           <div className="flex items-center gap-3 lg:border-l lg:border-line lg:pl-4">
             <Dropdown
               align="end"
@@ -61,10 +65,14 @@ export default function Layout() {
                   {initials(user?.name)}
                 </span>
               )}>
+              {scope === 'property' && can(P.STAFF_TIME_VIEW) && (
+                <Dropdown.Item onClick={() => navigate('/time')}>My time</Dropdown.Item>
+              )}
               <Dropdown.Item onClick={() => setShowSignIns(true)}>Your sign-ins</Dropdown.Item>
             </Dropdown>
-            <span className="hidden whitespace-nowrap text-sm sm:inline">
-              {user?.name} <Badge bg="secondary" className="ml-1">{user?.role_name ?? roleLabel(role)}</Badge>
+            <span className="whitespace-nowrap text-sm">
+              <span className="hidden sm:inline">{user?.name}</span>
+              <Badge bg="info" className="sm:ml-1">{user?.role_name ?? roleLabel(role)}</Badge>
             </span>
             <Button size="sm" variant="outline-secondary" onClick={handleLogout}>
               Logout
@@ -114,6 +122,8 @@ export default function Layout() {
         )}
         <Outlet />
       </main>
+
+      <Notices />
 
       <footer className="py-4 text-center text-sm text-muted">
         <span className="mr-2">&copy; {new Date().getFullYear()} StayVanta</span>

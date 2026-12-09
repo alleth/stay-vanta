@@ -8,6 +8,7 @@ import { P } from '../auth/permissions'
 import { createCatalogRole, getCatalogRole, listRoleCatalog } from '../api/platform'
 import { useSubmit } from '../hooks/useSubmit'
 import { describeError } from '../utils/apiError'
+import { ADMIN_NOTICES } from '../utils/adminNotices'
 
 /**
  * Roles (Permissions Phase 3b, the Platform Owner, E3b-D1): every role with
@@ -22,6 +23,8 @@ export default function PlatformRoles() {
   const [error, setError] = useState(null)
   const [openId, setOpenId] = useState(null)
   const [creating, setCreating] = useState(false)
+  // A dialog opened from the editor owns Escape and the backdrop until it closes.
+  const [dialogOpen, setDialogOpen] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -77,10 +80,10 @@ export default function PlatformRoles() {
       )}
 
       {openId !== null && (
-        <Modal show onHide={() => { setOpenId(null); load() }} size="xl">
+        <Modal show onHide={() => { if (!dialogOpen) { setOpenId(null); load() } }} size="xl">
           <Modal.Header closeButton><Modal.Title>Role</Modal.Title></Modal.Header>
           <Modal.Body className="max-h-[75vh] overflow-y-auto">
-            <RoleEditor roleId={openId} onChanged={load} />
+            <RoleEditor roleId={openId} onChanged={load} onDialogChange={setDialogOpen} />
           </Modal.Body>
         </Modal>
       )}
@@ -125,10 +128,11 @@ function NewRoleModal({ roles, onClose, onCreated }) {
       ...(blank ? { permissions: [...picked] } : { copy_from: form.copyFrom }),
     })
     onCreated(role)
-  })
+    return role
+  }, { notice: (role) => ADMIN_NOTICES.roleCreated(role?.name ?? form.name) })
 
   return (
-    <Modal show onHide={onClose} size={blank ? 'lg' : undefined} centered>
+    <Modal show onHide={onClose} size={blank ? 'lg' : undefined} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>New role</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -163,9 +167,9 @@ function NewRoleModal({ roles, onClose, onCreated }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy || (blank && picked.size === 0)}>
-            {busy ? <Spinner size="sm" /> : 'Create role'}
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" busy={busy} busyText="Saving…" disabled={blank && picked.size === 0}>
+            Create role
           </Button>
         </Modal.Footer>
       </Form>

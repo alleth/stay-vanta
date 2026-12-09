@@ -6,6 +6,7 @@ namespace App\Controller\Api;
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
 use App\Model\Finance\Collections;
+use App\Model\Table\ReservationsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ForbiddenException;
 use Cake\Http\Response;
@@ -72,20 +73,26 @@ class FinanceController extends AppController
         $day = new Date($range[0]);
         $last = new Date($range[1]);
         while ($day <= $last) {
-            $f = $money->figuresOn($day->format('Y-m-d'));
+            $ymd = $day->format('Y-m-d');
+            $f = $money->figuresOn($ymd);
+            $late = $money->lateDeposits(BusinessTime::startOf($ymd), BusinessTime::endOf($ymd));
             $cells[] = [
                 $day->format('Y-m-d'),
                 round((float)$f['collected']['invoices']['total'], 2),
                 round((float)$f['collected']['pos']['total'], 2),
+                round((float)$f['collected']['deposits']['total'], 2),
                 round((float)$f['collected']['total'], 2),
                 round((float)$f['refunded']['total'], 2),
                 round((float)$f['net'], 2),
+                round((float)array_sum(array_column($late['recorded_later'], 'amount')), 2),
+                round((float)array_sum(array_column($late['voided_later'], 'amount')), 2),
             ];
             $day = $day->addDays(1);
         }
 
         return $this->respondWithCsv('collections', $range, [
-            'Day', 'Collected (invoices)', 'Collected (POS)', 'Collected', 'Refunded', 'Net collected',
+            'Day', 'Collected (invoices)', 'Collected (POS)', 'Collected (deposits)', 'Collected', 'Refunded',
+            'Net collected', 'Deposits recorded later', 'Deposits voided later',
         ], $cells);
     }
 
@@ -156,6 +163,7 @@ class FinanceController extends AppController
         $money = $this->money($propertyId);
         $figures = $money->figures($from, $to);
         $refunds = $this->describeRefunds($money->refunds($from, $to));
+        $late = array_map([$this, 'describeLateDeposits'], $money->lateDeposits($from, $to));
 
         $this->set('collection', [
             'scope' => $scope,
@@ -163,12 +171,16 @@ class FinanceController extends AppController
             // Cash in, by part (the pre-7c-2 keys).
             'invoices' => $figures['collected']['invoices'],
             'food_orders' => $figures['collected']['pos'],
+            'deposits' => $figures['collected']['deposits'],
             // Net Collected: cash in less cash out (step 7c).
             'total' => $figures['net'],
             'collected' => $figures['collected'],
             'refunded' => $figures['refunded'] + ['by_method' => Collections::byMethod($refunds)],
             'net' => $figures['net'],
             'refunds' => $refunds,
+            // Why a past day changed after it ended (G6).
+            'recorded_later' => $this->lateSummary($late['recorded_later']),
+            'voided_later' => $this->lateSummary($late['voided_later']),
             // Not part of the window: what's still owed right now.
             'outstanding' => $money->outstanding(),
             'model' => Collections::MODEL_CASH,
@@ -197,13 +209,69 @@ class FinanceController extends AppController
             ->where(['Invoices.id IN' => $invoiceIds])->all()
             ->combine('id', fn($i) => $i->guest?->full_name)->toArray();
 
-        return array_map(function (array $r) use ($names, $guests): array {
+        $depositIds = array_values(array_unique(array_filter(array_column($refunds, 'deposit_id'))));
+        $depositors = $this->depositGuests($depositIds);
+
+        return array_map(function (array $r) use ($names, $guests, $depositors): array {
             $r['actor'] = $r['actor_id'] !== null ? ($names[$r['actor_id']] ?? null) : null;
-            $r['guest'] = $r['invoice_id'] !== null ? ($guests[$r['invoice_id']] ?? null) : null;
+            $r['guest'] = isset($r['deposit_id'])
+                ? ($depositors[$r['deposit_id']] ?? null)
+                : ($r['invoice_id'] !== null ? ($guests[$r['invoice_id']] ?? null) : null);
             unset($r['actor_id']);
 
             return $r;
         }, $refunds);
+    }
+
+    /**
+     * Late deposit entries with the guest and the name of whoever did it.
+     *
+     * @param list<array<string, mixed>> $items From Collections::lateDeposits().
+     * @return list<array<string, mixed>>
+     */
+    private function describeLateDeposits(array $items): array
+    {
+        if ($items === []) {
+            return [];
+        }
+        $actorIds = array_values(array_unique(array_filter(array_column($items, 'actor_id'))));
+        $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+        $guests = $this->depositGuests(array_column($items, 'deposit_id'));
+
+        return array_map(function (array $item) use ($names, $guests): array {
+            $item['actor'] = $item['actor_id'] !== null ? ($names[$item['actor_id']] ?? null) : null;
+            $item['guest'] = $guests[$item['deposit_id']] ?? null;
+            unset($item['actor_id']);
+
+            return $item;
+        }, $items);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $deposits Described late entries.
+     * @return array{count: int, total: float, deposits: list<array<string, mixed>>}
+     */
+    private function lateSummary(array $deposits): array
+    {
+        return [
+            'count' => count($deposits),
+            'total' => round((float)array_sum(array_column($deposits, 'amount')), 2),
+            'deposits' => $deposits,
+        ];
+    }
+
+    /**
+     * @param list<int> $depositIds Deposits of this property.
+     * @return array<int, string> Guest name per deposit id.
+     */
+    private function depositGuests(array $depositIds): array
+    {
+        return $depositIds === [] ? [] : $this->fetchTable('Deposits')->find()
+            ->select(['Deposits.id', 'Guests.full_name'])
+            ->innerJoin(['Guests' => 'guests'], ['Guests.id = Deposits.guest_id'])
+            ->where(['Deposits.id IN' => $depositIds])->disableHydration()->all()
+            ->combine('id', fn($d) => $d['Guests']['full_name'])->toArray();
     }
 
     /**
@@ -274,7 +342,7 @@ class FinanceController extends AppController
             $count = $reservations->find()
                 ->where([
                     'property_id' => $propertyId,
-                    'status !=' => 'cancelled',
+                    'status NOT IN' => ReservationsTable::NEVER_STAYED,
                     'check_in >=' => $firstDay,
                     'check_in <' => $nextFirstDay,
                 ])

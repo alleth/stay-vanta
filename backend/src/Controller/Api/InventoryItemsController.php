@@ -5,7 +5,10 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Event\ReasonRequiredException;
+use App\Model\DuplicateRequestException;
 use Cake\Http\Exception\BadRequestException;
+use Cake\Http\Exception\ConflictException;
+use Throwable;
 
 /**
  * Inventory items. Quantities are read here but only ever changed through
@@ -44,7 +47,7 @@ class InventoryItemsController extends AppController
             $items->find()
                 ->where(['InventoryItems.deleted_at IS' => null])
                 ->contain(['InventoryCategories', 'LastReceptionist' => self::USER_BRIEF])
-                ->orderBy(['InventoryItems.name' => 'ASC'])
+                ->orderBy(['InventoryItems.name' => 'ASC']),
         );
         // select() with explicit fields turns off the query's normal
         // implicit "all columns" selection, so it has to be turned back on
@@ -52,13 +55,33 @@ class InventoryItemsController extends AppController
         $query->select([
             'has_children' => $query->expr(
                 'EXISTS (SELECT 1 FROM inventory_items ci'
-                    . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)'
+                    . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)',
             ),
         ])->enableAutoFields();
 
         // Optional low-stock filter: ?low_stock=1
         if ($this->request->getQuery('low_stock')) {
             $query->where(['InventoryItems.quantity <=' => $query->identifier('InventoryItems.reorder_level')]);
+        }
+
+        // ?stock=out|low: the items Operations counts as out of stock (quantity 0 or
+        // less) or low (above 0, at or under the reorder level). Items with
+        // sub-items are left out, as there: their stock is their sub-items'.
+        $stock = $this->request->getQuery('stock');
+        if ($stock !== null && $stock !== '') {
+            if (!in_array($stock, ['low', 'out'], true)) {
+                throw new BadRequestException('stock is low or out.');
+            }
+            $query->where(['NOT EXISTS (SELECT 1 FROM inventory_items sc'
+                . ' WHERE sc.parent_id = InventoryItems.id AND sc.deleted_at IS NULL)']);
+            if ($stock === 'out') {
+                $query->where(['InventoryItems.quantity <=' => 0]);
+            } else {
+                $query->where([
+                    'InventoryItems.quantity >' => 0,
+                    'InventoryItems.quantity <=' => $query->identifier('InventoryItems.reorder_level'),
+                ]);
+            }
         }
 
         $trackingType = $this->request->getQuery('tracking_type');
@@ -86,13 +109,13 @@ class InventoryItemsController extends AppController
 
         $children = [];
         if ($topLevelOnly) {
-            $parentIds = array_map(fn ($it) => $it->id, $pageItems->toArray());
+            $parentIds = array_map(fn($it) => $it->id, $pageItems->toArray());
             if ($parentIds) {
                 $kids = $this->scopeToProperty(
                     $items->find()
                         ->where(['InventoryItems.parent_id IN' => $parentIds, 'InventoryItems.deleted_at IS' => null])
                         ->contain(['InventoryCategories', 'LastReceptionist' => self::USER_BRIEF])
-                        ->orderBy(['InventoryItems.name' => 'ASC'])
+                        ->orderBy(['InventoryItems.name' => 'ASC']),
                 )->all();
                 foreach ($kids as $kid) {
                     $children[$kid->parent_id][] = $kid;
@@ -118,7 +141,7 @@ class InventoryItemsController extends AppController
         $this->authorize(Permissions::INVENTORY_ITEM_VIEW);
         $items = $this->fetchTable('InventoryItems');
         $item = $this->scopeToProperty(
-            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null])
+            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null]),
         )
             ->contain(['InventoryCategories', 'LastReceptionist' => self::USER_BRIEF])
             ->firstOrFail();
@@ -148,6 +171,13 @@ class InventoryItemsController extends AppController
         $trackingType = $this->request->getData('tracking_type') === 'reusable' ? 'reusable' : 'consumable';
 
         $items = $this->fetchTable('InventoryItems');
+        // A repeat is answered before anything else is checked: what the first
+        // copy relied on may have changed since.
+        $requestKey = $this->requestKey();
+        $repeat = 'This item was already created.';
+        if ($requestKey !== null && $items->exists(['property_id' => $propertyId, 'request_key' => $requestKey])) {
+            throw new ConflictException($repeat);
+        }
 
         $parentId = $this->request->getData('parent_id') ? (int)$this->request->getData('parent_id') : null;
         if ($parentId !== null) {
@@ -174,11 +204,13 @@ class InventoryItemsController extends AppController
             $item->set('total_quantity', 0);
         }
 
+        $item->set('request_key', $requestKey);
+
         // The item and its opening stock are one change: an item must never
         // exist with stock its ledger doesn't show, so both commit or neither.
         $opening = (float)($this->request->getData('quantity') ?? 0);
         $context = $this->eventContext();
-        $saved = $items->getConnection()->transactional(
+        $create = fn(): bool => $items->getConnection()->transactional(
             function () use ($items, $item, $opening, $context, $trackingType): bool {
                 // Recorded as the item's creation (config_changes); the
                 // opening stock is a stock movement of the same request.
@@ -199,6 +231,15 @@ class InventoryItemsController extends AppController
                 return true;
             },
         );
+        try {
+            $saved = $create();
+        } catch (Throwable $e) {
+            // Two copies at the same instant: the unique key refuses the second.
+            if (DuplicateRequestException::isKeyClash($e)) {
+                throw new ConflictException($repeat);
+            }
+            throw $e;
+        }
         if (!$saved) {
             $this->response = $this->response->withStatus(422);
             $this->set('errors', $item->getErrors());
@@ -226,7 +267,7 @@ class InventoryItemsController extends AppController
 
         $items = $this->fetchTable('InventoryItems');
         $item = $this->scopeToProperty(
-            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null])
+            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null]),
         )->firstOrFail();
 
         $newTracking = $this->request->getData('tracking_type');

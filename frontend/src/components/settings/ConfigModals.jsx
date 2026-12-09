@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Modal, Form, Button, Alert, Spinner } from '../ui'
+import { Modal, Form, Button, Alert } from '../ui'
 import { useSubmit } from '../../hooks/useSubmit'
+import { NOTICES } from '../../utils/notices'
 import {
   createRoom, updateRoom, createRoomRate, updateRoomRate, createPromoRate, updatePromoRate,
   createExtraCharge, updateExtraCharge,
@@ -26,8 +27,8 @@ const withReason = (payload, reason) => (reason.trim() ? { ...payload, reason: r
 function Footer({ onClose, busy, editing }) {
   return (
     <Modal.Footer>
-      <Button variant="secondary" onClick={onClose}>Cancel</Button>
-      <Button type="submit" disabled={busy}>{busy ? <Spinner size="sm" /> : editing ? 'Save' : 'Create'}</Button>
+      <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+      <Button type="submit" busy={busy} busyText="Saving…">{editing ? 'Save' : 'Create'}</Button>
     </Modal.Footer>
   )
 }
@@ -41,12 +42,14 @@ export function RoomModal({ propertyId, room, canSeeHistory, onClose, onSaved })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const { run, busy, err } = useSubmit(async () => {
     // A room's status is the desk's (occupancy); Settings sends it unchanged.
-    if (editing) await updateRoom(room.id, { ...form, status: room.status })
-    else await createRoom({ ...form, status: 'available' }, propertyId)
+    const saved = editing
+      ? await updateRoom(room.id, { ...form, status: room.status })
+      : await createRoom({ ...form, status: 'available' }, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.roomSaved(saved, !editing) })
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>{editing ? `Room ${room.room_number}` : 'Add room'}</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -83,14 +86,14 @@ export function RateModal({ rooms, propertyId, rate, canSeeHistory, onClose, onS
       base_rate: form.base_rate,
       room_id: form.room_id || null,
     }, reason)
-    if (editing) await updateRoomRate(rate.id, payload)
-    else await createRoomRate(payload, propertyId)
+    const saved = editing ? await updateRoomRate(rate.id, payload) : await createRoomRate(payload, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.rateSaved(saved, !editing) })
   const needsReason = priceChanged || (editing && asksForReason(err))
   const roomName = (id) => rooms.find((r) => r.id === Number(id))?.room_number ?? `#${id}`
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton><Modal.Title>{editing ? 'Edit rate' : 'Add rate'}</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -148,14 +151,14 @@ export function PromoRateModal({ rooms, bookingSources, propertyId, promoRate, c
       multiplier: form.multiplier,
       room_id: form.room_id || null,
     }, reason)
-    if (editing) await updatePromoRate(promoRate.id, payload)
-    else await createPromoRate(payload, propertyId)
+    const saved = editing ? await updatePromoRate(promoRate.id, payload) : await createPromoRate(payload, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.promoRateSaved(saved, !editing) })
   const needsReason = priceChanged || (editing && asksForReason(err))
   const roomName = (id) => rooms.find((r) => r.id === Number(id))?.room_number ?? `#${id}`
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{editing ? 'Edit promo rate' : 'Add promo rate'}</Modal.Title>
@@ -215,14 +218,14 @@ export function ChargeModal({ charge, propertyId, canSeeHistory, onClose, onSave
       { name: form.name, amount: form.amount === '' ? 0 : form.amount, is_active: form.is_active },
       reason,
     )
-    if (editing) await updateExtraCharge(charge.id, payload)
-    else await createExtraCharge(payload, propertyId)
+    const saved = editing ? await updateExtraCharge(charge.id, payload) : await createExtraCharge(payload, propertyId)
     onSaved()
-  })
+    return saved
+  }, { notice: (saved) => NOTICES.chargeSaved(saved, !editing) })
   const needsReason = priceChanged || (editing && asksForReason(err))
 
   return (
-    <Modal show onHide={onClose} centered>
+    <Modal show onHide={onClose} centered locked={busy}>
       <Form onSubmit={run}>
         <Modal.Header closeButton>
           <Modal.Title>{editing ? `Edit ${builtIn ? 'fee' : 'charge'}` : 'Add charge'}</Modal.Title>
