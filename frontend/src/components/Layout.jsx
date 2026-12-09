@@ -8,6 +8,7 @@ import Notices from './Notices'
 import { mySignIns } from '../api/account'
 import BrandMark from './BrandMark'
 import ThemeToggle from './ThemeToggle'
+import ClockChip from './time/ClockChip'
 import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { NAV } from '../nav'
@@ -54,6 +55,7 @@ export default function Layout() {
             <span>Stay<span className="sv-accent">Vanta</span></span>
           </NavLink>
           <ThemeToggle className="ml-auto" />
+          <ClockChip />
           <div className="flex items-center gap-3 lg:border-l lg:border-line lg:pl-4">
             <Dropdown
               align="end"
