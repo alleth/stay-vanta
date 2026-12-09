@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Test\TestCase\Controller\Api;
 
 use App\Auth\Permissions;
+use App\Model\Table\RolesTable;
 use Cake\Database\Connection;
 use Cake\ORM\Locator\LocatorAwareTrait;
 use Cake\TestSuite\IntegrationTestTrait;
@@ -101,10 +102,12 @@ class StaffHierarchyApiTest extends TestCase
         $this->assertTrue($staff[$deskId]['manageable']);
         $this->assertFalse($staff[$peerId]['manageable'], 'the same permissions: a peer');
         $this->assertSame('Front Desk Staff', $staff[$deskId]['role_name']);
-        $this->assertSame(
-            [['receptionist', 'Front Desk Staff', 'system']],
-            array_map(fn($r) => [$r['code'], $r['name'], $r['kind']], $this->responseJson()['assignable_roles']),
+        // Every built-in below the Manager, never a peer or the Property Owner above.
+        $this->assertEqualsCanonicalizing(
+            ['receptionist', 'housekeeping', 'maintenance', 'cashier', 'storekeeper', 'accountant'],
+            array_column($this->responseJson()['assignable_roles'], 'code'),
         );
+        $this->assertSame(['system'], array_values(array_unique(array_column($this->responseJson()['assignable_roles'], 'kind'))));
 
         // Before Phase 3a a Manager could switch a fellow Manager off through the API.
         $this->callAs($this->adminToken, 'PATCH', "/api/users/$peerId", ['is_active' => false, 'reason' => 'x']);
@@ -127,6 +130,42 @@ class StaffHierarchyApiTest extends TestCase
         $this->assertResponseOk();
         $this->callAs($this->adminToken, 'GET', "/api/users/$adminId/access-history");
         $this->assertResponseOk();
+    }
+
+    public function testThePropertyOwnerIsAboveTheManagerAndTheStarterRolesBelow(): void
+    {
+        $roles = $this->getTableLocator()->get('Roles');
+        $owner = $this->peerToken;
+        $this->giveRole($owner, (int)$roles->idFor('property_owner'));
+        $keeper = $this->makeUser($this->propertyId, 'storekeeper', 'h-keeper-' . uniqid() . '@example.test');
+        $keeperId = $this->userIdFor($keeper);
+        $ownerId = $this->userIdFor($owner);
+        $adminId = $this->userIdFor($this->adminToken);
+
+        // A Manager manages a starter role but never the Property Owner above.
+        $staff = $this->staffAs($this->adminToken);
+        $this->assertTrue($staff[$keeperId]['manageable']);
+        $this->assertFalse($staff[$ownerId]['manageable'], 'the Property Owner holds more than the Manager');
+        $this->callAs($this->adminToken, 'PATCH', "/api/users/$ownerId", ['is_active' => false, 'reason' => 'x']);
+        $this->assertResponseCode(403);
+        $this->callAs($this->adminToken, 'POST', "/api/users/$ownerId/reset-password", ['password' => 'hijacked1']);
+        $this->assertResponseCode(403);
+        $this->callAs($this->adminToken, 'GET', '/api/users');
+        $this->assertNotContains('property_owner', array_column($this->responseJson()['assignable_roles'], 'code'));
+        $this->assertNotContains('admin', array_column($this->responseJson()['assignable_roles'], 'code'));
+
+        // A starter role manages nobody.
+        $this->callAs($keeper, 'GET', '/api/users');
+        $this->assertResponseCode(403);
+        $this->callAs($keeper, 'PATCH', "/api/users/$adminId", ['is_active' => false, 'reason' => 'x']);
+        $this->assertResponseCode(403);
+
+        // The Property Owner manages the Manager and everyone below.
+        $staff = $this->staffAs($owner);
+        $this->assertTrue($staff[$adminId]['manageable']);
+        $this->assertTrue($staff[$keeperId]['manageable']);
+        $this->assertContains('admin', array_column($this->responseJson()['assignable_roles'], 'code'));
+        $this->assertNotContains('property_owner', array_column($this->responseJson()['assignable_roles'], 'code'));
     }
 
     /**
@@ -160,7 +199,10 @@ class StaffHierarchyApiTest extends TestCase
         $peerId = $this->userIdFor($this->peerToken);
         $staff = $this->staffAs($this->ownerToken);
         $this->assertTrue($staff[$peerId]['manageable']);
-        $this->assertSame(['admin', 'receptionist'], array_column($this->responseJson()['assignable_roles'], 'code'));
+        $this->assertEqualsCanonicalizing(
+            array_keys(RolesTable::PRESETS),
+            array_column($this->responseJson()['assignable_roles'], 'code'),
+        );
 
         $this->callAs($this->ownerToken, 'PATCH', "/api/users/$peerId", ['role' => 'not-a-role', 'reason' => 'x']);
         $this->assertResponseCode(400);

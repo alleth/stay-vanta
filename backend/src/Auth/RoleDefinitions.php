@@ -53,6 +53,41 @@ final class RoleDefinitions
     public const CODE_MAX = 40;
 
     /**
+     * Codes kept for the built-in roles that are coming (the starter roles and the
+     * Property Owner): a custom role never takes one, so a later migration can
+     * create them. A custom role named like one gets the next free code.
+     */
+    public const RESERVED_CODES = [
+        'property_owner',
+        'housekeeping',
+        'maintenance',
+        'cashier',
+        'storekeeper',
+        'accountant',
+    ];
+
+    /**
+     * Display names kept for the same roles (compared without regard to case):
+     * a custom role cannot be given one.
+     */
+    public const RESERVED_NAMES = [
+        'Property Owner',
+        'Housekeeping',
+        'Maintenance',
+        'Cashier',
+        'POS Cashier',
+        'Storekeeper',
+        'Accountant',
+    ];
+
+    /**
+     * Permissions a custom role can never hold: they belong to one built-in
+     * role (the Property Owner's tier marker), so no custom role can be built
+     * above the Manager through the role editor.
+     */
+    public const RESERVED_PERMISSIONS = ['staff.manager.oversee'];
+
+    /**
      * @param \Cake\Database\Connection $connection The application database.
      */
     public function __construct(private Connection $connection)
@@ -63,18 +98,29 @@ final class RoleDefinitions
      * Grant every permission the code defines for a preset and the data lacks
      * (creating a missing preset). Idempotent.
      *
+     * A preset whose code or display name a custom role already holds is
+     * skipped, never changed and never failed on: the built-in's code is fixed,
+     * so it is not created, and the skip is returned and logged (a deploy must
+     * not stop on it; `bin/cake roles --observe` then reports the missing role).
+     *
      * @param string $reason Why: the approval this implements.
      * @param string $migration The migration making the change.
-     * @return array{roles: int, grants: int} What was added.
+     * @return array{roles: int, grants: int, skipped: list<string>} What was added, and what was skipped.
      */
     public function grant(string $reason, string $migration): array
     {
         $this->requireReason($reason);
-        $result = ['roles' => 0, 'grants' => 0];
+        $result = ['roles' => 0, 'grants' => 0, 'skipped' => []];
         $this->connection->transactional(function () use ($reason, $migration, &$result): void {
             $context = $this->context($reason, $migration);
             foreach (RolesTable::PRESETS as $code => $name) {
                 $role = $this->roles()->find()->where(['code' => $code])->epilog('FOR UPDATE')->first();
+                $clash = $this->presetClash($code, $name, $role);
+                if ($clash !== null) {
+                    $result['skipped'][] = $clash;
+                    Log::warning('[roles] ' . $clash);
+                    continue;
+                }
                 if ($role === null) {
                     $role = $this->roles()->newEntity(
                         ['code' => $code, 'name' => $name, 'scope' => 'property', 'is_preset' => true],
@@ -103,6 +149,29 @@ final class RoleDefinitions
     }
 
     /**
+     * Why a preset can't be created or granted to: a custom role (not a
+     * preset) already has its code, or a different role has its display name.
+     * Null when it is fine.
+     *
+     * @param \Cake\Datasource\EntityInterface|null $role The role with the preset's code, if any.
+     */
+    private function presetClash(string $code, string $name, ?EntityInterface $role): ?string
+    {
+        if ($role !== null) {
+            return $role->get('is_preset')
+                ? null
+                : "$code is taken by a custom role #{$role->id}; the built-in role was not created";
+        }
+        foreach ($this->roles()->find()->select(['id', 'name'])->disableHydration()->all() as $row) {
+            if (mb_strtolower((string)$row['name']) === mb_strtolower($name)) {
+                return "the name \"$name\" is taken by role #{$row['id']}; the built-in role $code was not created";
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Remove named permissions from a role, with a reason. Permissions the
      * role doesn't hold are skipped. Takes effect on the next request.
      *
@@ -118,7 +187,8 @@ final class RoleDefinitions
         $revoked = 0;
         $this->connection->transactional(function () use ($code, $permissions, $reason, $migration, &$revoked): void {
             $role = $this->roles()->find()->where(['code' => $code])->epilog('FOR UPDATE')->first();
-            if ($role === null) {
+            // Never a custom role that happens to share a preset's code.
+            if ($role === null || !$role->get('is_preset')) {
                 return;
             }
             $context = $this->context($reason, $migration);
@@ -696,6 +766,11 @@ final class RoleDefinitions
      */
     private function requireUniqueName(string $name, ?int $exceptId): void
     {
+        foreach (self::RESERVED_NAMES as $reserved) {
+            if (mb_strtolower($reserved) === mb_strtolower($name)) {
+                throw new BadRequestException("\"{$reserved}\" is the name of a built-in role: choose another name.");
+            }
+        }
         foreach ($this->roles()->find()->select(['id', 'name'])->disableHydration()->all() as $row) {
             if ((int)$row['id'] !== $exceptId && mb_strtolower((string)$row['name']) === mb_strtolower($name)) {
                 throw new BadRequestException("There is already a role called \"{$row['name']}\".");
@@ -711,7 +786,7 @@ final class RoleDefinitions
         $base = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-') ?: 'role';
         $base = rtrim(substr($base, 0, self::CODE_MAX), '-');
         $taken = $this->roles()->find()->select(['code'])->disableHydration()->all()->extract('code')->toList();
-        $taken = [...$taken, 'owner', 'admin', 'receptionist', self::PLATFORM_CODE];
+        $taken = [...$taken, 'owner', 'admin', 'receptionist', self::PLATFORM_CODE, ...self::RESERVED_CODES];
         $code = $base;
         $n = 2;
         while (in_array($code, $taken, true)) {
@@ -750,6 +825,9 @@ final class RoleDefinitions
             throw new BadRequestException('A role needs at least one permission.');
         }
         foreach ($list as $permission) {
+            if (in_array($permission, self::RESERVED_PERMISSIONS, true)) {
+                throw new BadRequestException('That permission belongs to the Property Owner role only.');
+            }
             if (!in_array($permission, Permissions::ALL, true)) {
                 throw new BadRequestException("\"$permission\" isn't a permission the platform defines.");
             }

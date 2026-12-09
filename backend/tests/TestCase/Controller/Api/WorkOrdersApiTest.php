@@ -185,20 +185,28 @@ class WorkOrdersApiTest extends TestCase
         return (string)$this->getTableLocator()->get('Rooms')->get($roomId)->service_status;
     }
 
-    public function testNoBuiltInRoleHoldsTheNewPermissionsSoEverythingIsLockedByDefault(): void
+    public function testTheBuiltInRolesHoldWhatTheCatalogGrants(): void
     {
         foreach ([$this->adminToken, $this->deskToken] as $token) {
-            foreach (['/api/work-orders', '/api/work-orders/assignees'] as $url) {
-                $this->callAs($token, 'GET', $url);
-                $this->assertResponseCode(403, $url);
-            }
-            $this->callAs($token, 'POST', '/api/work-orders', ['title' => 'x', 'location' => 'Lobby']);
-            $this->assertResponseCode(403);
+            $this->callAs($token, 'GET', '/api/work-orders');
+            $this->assertResponseOk();
         }
-        foreach (Permissions::ROLE_GRANTS as $role => $grants) {
-            foreach ($grants as $permission) {
-                $this->assertStringStartsNotWith('rooms.workorder.', $permission, "$role must not hold it yet");
-            }
+        $this->callAs($this->adminToken, 'GET', '/api/work-orders/assignees');
+        $this->assertResponseOk();
+        // Front Desk Staff reports and reads; fixing, voiding and the history are not theirs.
+        $this->callAs($this->deskToken, 'GET', '/api/work-orders/assignees');
+        $this->assertResponseCode(403);
+        $this->callAs($this->deskToken, 'POST', '/api/work-orders', ['title' => 'Light out', 'location' => 'Lobby']);
+        $this->assertResponseCode(201, (string)$this->_response->getBody());
+        $held = Permissions::ROLE_GRANTS['receptionist'];
+        foreach (
+            [
+                Permissions::ROOMS_WORKORDER_UPDATE, Permissions::ROOMS_WORKORDER_VOID,
+                Permissions::ROOMS_WORKORDER_VIEW_HISTORY,
+            ] as $permission
+        ) {
+            $this->assertNotContains($permission, $held);
+            $this->assertContains($permission, Permissions::ROLE_GRANTS['admin']);
         }
     }
 
