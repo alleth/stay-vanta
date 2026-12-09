@@ -326,7 +326,13 @@ export default function FrontDesk() {
   const [resMissingId, setResMissingId] = useState(false)
   const [bookingIdFor, setBookingIdFor] = useState(null) // reservation getting its Booking ID
   // Controlled so the summary cards can jump to the list behind a number.
-  const [tab, setTab] = useState('reservations')
+  // `?tab=housekeeping|workorders` (Operations' attention lines) opens that tab when its permission is held.
+  const [tab, setTab] = useState(() => {
+    const want = searchParams.get('tab')
+    if (want === 'housekeeping' && can(P.ROOMS_HOUSEKEEPING_VIEW)) return 'housekeeping'
+    if (want === 'workorders' && can(P.ROOMS_WORKORDER_VIEW)) return 'workorders'
+    return 'reservations'
+  })
   const [pending, setPending] = useState(null) // key of the in-flight inline action
   const [earlyConfirm, setEarlyConfirm] = useState(null) // reservation pending an early check-in
   const [checkOutOf, setCheckOutOf] = useState(null) // reservation pending check-out
