@@ -61,12 +61,12 @@ export default function ReportForm({ propertyId, rooms, onHide, onSaved }) {
           {!roomId && (
             <Form.Group className="mb-3">
               <Form.Label htmlFor="wo-where">Where</Form.Label>
-              <Form.Control id="wo-where" required maxLength={120} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Lobby restroom" />
+              <Form.Control id="wo-where" required maxLength={100} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Lobby restroom" />
             </Form.Group>
           )}
           <Form.Group className="mb-3">
             <Form.Label htmlFor="wo-issue">Issue</Form.Label>
-            <Form.Control id="wo-issue" required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Air conditioner leaking" />
+            <Form.Control id="wo-issue" required maxLength={150} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Air conditioner leaking" />
           </Form.Group>
           <Form.Group className="mb-3">
             <Form.Label htmlFor="wo-details">Details (optional)</Form.Label>
