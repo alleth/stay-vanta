@@ -61,6 +61,9 @@ export default function Operations() {
   }, [load])
 
   // A jump lands keyboard and screen reader users on the section too.
+  // Staff → Time, for people who can open Staff and see everyone's time.
+  const openTime = can(P.STAFF_TIME_VIEW_ALL) && canOpen(navItem('/staff'), { scope, can })
+    ? () => navigate('/staff?tab=time') : null
   const jumpTo = (ref) => {
     ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     ref.current?.focus({ preventScroll: true })
@@ -105,6 +108,7 @@ export default function Operations() {
 
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
+            onOpenTime={openTime}
             onPickInventory={() => jumpTo(inventoryRef)}
             onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
@@ -136,7 +140,8 @@ export default function Operations() {
               <section className="grid grid-rows-[auto_1fr]">
                 <SectionTitle>Staff</SectionTitle>
                 <div className="relative h-[28rem] lg:h-auto lg:min-h-[20rem]">
-                  <StaffMonitor staff={data.staff} activity={data.activity ?? []}
+                  <StaffMonitor staff={data.staff} activity={data.activity ?? []} onShift={data.on_shift ?? null}
+                    onOpenTime={openTime}
                     className="h-full lg:absolute lg:inset-0" />
                 </div>
               </section>

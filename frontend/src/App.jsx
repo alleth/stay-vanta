@@ -16,6 +16,8 @@ import Finance from './pages/Finance'
 import Subscribers from './pages/Subscribers'
 import PlatformRoles from './pages/PlatformRoles'
 import Staff from './pages/Staff'
+import MyTime from './pages/MyTime'
+import { P } from './auth/permissions'
 import Settings from './pages/Settings'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import TermsOfService from './pages/TermsOfService'
@@ -140,6 +142,14 @@ export default function App() {
           element={
             <ProtectedRoute module="/staff">
               <Staff />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="time"
+          element={
+            <ProtectedRoute permission={P.STAFF_TIME_VIEW}>
+              <MyTime />
             </ProtectedRoute>
           }
         />
