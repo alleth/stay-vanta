@@ -160,7 +160,7 @@ Reading it:
     paid totals, oldest first), `top_sellers` (7 days, menu items only, by quantity, max 5),
     `recent` (latest 6 orders).
   - `inventory` — `items`, `out_of_stock_count` (quantity ≤ 0), `low_stock_count` (≤
-    `reorder_level`), first 5 of each, and `most_used` (Σ `out` stock movements over 7 days, max
+    `reorder_level`), first 5 of each (each item: `id, name, unit, quantity, reorder_level, tracking_type`), and `most_used` (Σ `out` stock movements over 7 days, max
     5). A parent item with live sub-items is a container and is left out of the alerts.
   - `staff` / `activity` — **admin only, `null` for a receptionist**. `staff.members` = active
     admin/receptionist accounts with `actions_today`; `activity` = the latest 8 stock movements and
@@ -289,8 +289,10 @@ Reading it:
 - `GET|POST /api/inventory-categories` — create **owner/admin only**; a name already used by the
   property is rejected (case-insensitive, `InventoryCategoriesController::add()`).
 - `DELETE /api/inventory-categories/{id}` — **owner/admin only**; refused while items still use it.
-- `GET /api/inventory-items[?tracking_type=consumable|reusable][?q=][?top_level=1][?page=&limit=]`
+- `GET /api/inventory-items[?tracking_type=consumable|reusable][?stock=out|low][?q=][?top_level=1][?page=&limit=]`
   → `{items,children,total,page,limit}`.
+  - `stock=out|low` lists what Operations counts as out of stock (quantity ≤ 0) or low (above 0, at or
+    under `reorder_level`); an item with live sub-items is left out, as there. Anything else is 400.
   - `limit` is only clamped 5–100 when passed; omitting it (the Food & Orders stock-linking
     pickers and the item modal's parent-item dropdown do) returns a wide unpaginated window (1000).
   - `top_level=1` (the Consumables table when not searching) pages over top-level items only;
@@ -567,12 +569,51 @@ Reading it:
   its last day). A schedule change **starts with the next period** (a new row; earlier periods keep
   the old cut); a second change before it starts replaces it (same start). 422 invalid fields; 400
   no reason, nothing to send, or nothing changes (compared with the schedule that will apply); 409
-  stale `version` (send none on the first save, the current one after). Each change is a
+  stale `version` (send none on the first save, the current one after). A save that changes only the pay period
+  leaves `version` as it was (it counts break-setting changes); a schedule row is never updated or deleted. Each change is a
   `config_changes` row (`time_settings`, `pay_period`).
 - `GET /api/pay-periods[?from=YYYY-MM-DD&to=YYYY-MM-DD]` (`staff.time.view`) → `{configured, periods:
   [{start, end, schedule_effective_from}]}`: the periods the schedule cuts over the range (the
   period holding today when none is given); empty and `configured: false` until a schedule is set.
   Over 24 periods or a malformed date is 400.
+- **Clock and breaks (T1, slice 2).** Every person clocks only themself, and **every time comes from the
+  server**: a body that carries `clocked_in_at`, `clocked_out_at`, `started_at`, `ended_at`,
+  `business_date`, `time`, `at` or `occurred_at` is 422 and nothing is recorded. Each action locks the
+  person's account row first, then the entry, and records one `time_entry_events` row in the same
+  transaction. An entry belongs to the hotel day (`business_date`) of its clock-in, even when it ends
+  after midnight. Responses use the **entry shape**: `{id, user_id, user_name, business_date,
+  clocked_in_at, clocked_out_at, status (open|closed|voided), origin (clock|manager), version,
+  minutes: {elapsed, unpaid_break, worked}, open_past_day, breaks: [{id, started_at, ended_at, paid,
+  voided}], timesheet_status}`; times are UTC ISO strings (`2026-12-10T01:30:00Z`), shown by the screen
+  in the hotel's timezone. `worked` = elapsed minus unpaid breaks; an open entry counts to now.
+  `open_past_day` is true once an entry has been open 16 hours (nothing closes it automatically).
+  `timesheet_status` is `null` until timesheets arrive (slice 3).
+  - `GET /api/time/status` (`staff.time.view`) → `{status: {entry: <entry>|null, on_break, breaks_enabled,
+    breaks_paid, timezone (IANA name), now}}`: your open entry at this property.
+  - `POST /api/time/clock-in` (`staff.time.clock`) → 201 `{entry}`. 400 "You are already clocked in."
+    when you have an open entry here **or at another property** (the other is not named); 403 in a
+    read-only subscription.
+  - `POST /api/time/clock-out` (`staff.time.clock`; **allowed in a read-only subscription**) → `{entry}`.
+    400 "You are not clocked in."; 400 "End your break first." while on a break (in a read-only
+    subscription the open break ends at the same moment instead, recorded as `break_ended`); 400 "This
+    entry has been open over 24 hours. Ask a Manager to close it." after 24 hours.
+  - `POST /api/time/break-start` (`staff.time.clock`) → `{entry}`. 400 when breaks are off at this
+    property (Settings → time settings), when not clocked in, or when already on a break. The break
+    keeps the paid/unpaid setting in force when it started.
+  - `POST /api/time/break-end` (`staff.time.clock`; allowed in a read-only subscription) → `{entry}`.
+    400 when not clocked in or not on a break.
+  - `GET /api/time-entries[?user_id=&from=&to=&status=&page=&limit=]` (`staff.time.view`) →
+    `{time_entries, total, page, limit}`, newest first. No `user_id`: your own, or **everyone at the
+    property** with `staff.time.view_all`. Another person's `user_id` without `view_all` is 403; a
+    person with no membership at this property is 404. `from`/`to` are hotel days (`YYYY-MM-DD`, else
+    400); with neither (and not `status=open`) the last 14 days. `status` is `open`, `closed`,
+    `voided` or `all` (default: open and closed). `limit` 1-100 (default 25).
+  - `GET /api/time-entries/{id}` → `{time_entry}`; `GET /api/time-entries/{id}/history` → `{history:
+    [{id, event, at, actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}`,
+    newest first. Your own, or anyone's with `view_all` (403); another property's is 404.
+  - `GET /api/operations/today` gains `on_shift: {count, people: [{user_id, name, since, on_break}]}`
+    and `attention.open_past_clockouts` (entries open over 16 hours); both `null` without
+    `staff.time.view_all` (a Manager).
 - `POST /api/reservations/{id}/no-show` `{reason?}` (`front_desk.reservation.manage`) →
   `{reservation}` with `status: no_show`. Only a `booked` reservation, from its check-in date; no
   undo; the room's occupancy is not touched. Held and applied deposits are **kept in full**

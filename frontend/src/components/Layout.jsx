@@ -9,6 +9,7 @@ import { mySignIns } from '../api/account'
 import BrandMark from './BrandMark'
 import ThemeToggle from './ThemeToggle'
 import { useAuth } from '../context/AuthContext'
+import { P } from '../auth/permissions'
 import { NAV } from '../nav'
 import { roleLabel } from '../utils/roles'
 
@@ -27,7 +28,7 @@ function initials(name) {
 // the Hub's tiles are built from, so a crumb can't drift from the tile that
 // was clicked.
 export default function Layout() {
-  const { user, logout, role } = useAuth()
+  const { user, logout, role, can, scope } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   // Every route under this layout is flat and listed in NAV except the Hub
@@ -62,6 +63,9 @@ export default function Layout() {
                   {initials(user?.name)}
                 </span>
               )}>
+              {scope === 'property' && can(P.STAFF_TIME_VIEW) && (
+                <Dropdown.Item onClick={() => navigate('/time')}>My time</Dropdown.Item>
+              )}
               <Dropdown.Item onClick={() => setShowSignIns(true)}>Your sign-ins</Dropdown.Item>
             </Dropdown>
             <span className="hidden whitespace-nowrap text-sm sm:inline">

@@ -160,6 +160,11 @@ several properties.
 | `GET /time-settings` | `settings.payroll.view` | Break settings and the pay period (Time keeping T1) |
 | `PUT /time-settings` | `settings.payroll.edit` | Needs `reason`; recorded in `config_changes` (`time_settings`, `pay_period`). Not kept in read-only |
 | `GET /pay-periods` | `staff.time.view` | The periods the property's pay-period schedule cuts; nothing before a schedule is set |
+| `GET /time/status` | `staff.time.view` | Your open entry here, whether you are on a break, the break settings and the hotel timezone |
+| `POST /time/clock-in` | `staff.time.clock` | Your own, at the server's time (a time in the body is 422). One open entry across all properties. Not in read-only |
+| `POST /time/clock-out`, `POST /time/break-end` | `staff.time.clock` | Your own; **wind-down**: allowed in read-only (a clock-out then ends an open break) |
+| `POST /time/break-start` | `staff.time.clock` | Your own, only where a Manager turned breaks on. Not wind-down |
+| `GET /time-entries`, `GET /time-entries/{id}`, `GET /time-entries/{id}/history` | `staff.time.view` | Your own; anyone's at the property with `staff.time.view_all` (403 otherwise); another property's is 404 |
 | `POST /reservations/{id}/rebook` | `front_desk.reservation.manage` | Needs `reason`; only a booking holding a deposit. Not wind-down |
 | `GET /reservations/{id}/no-show`, `POST /reservations/{id}/no-show` | `front_desk.reservation.manage` | Only a booking, from its check-in date; needs `reason` when posted charges are reversed. Not wind-down |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |
@@ -218,9 +223,10 @@ allows: `report` | `grace` | `read_only` | `suspend`, B5):
 - **Read-only (30 days):** every `view` permission (`Permissions::isView()`) plus
   `Permissions::READ_ONLY_KEEPS`: settling invoices, recording refunds (invoice, POS and deposit), and
   account security (deactivate, reactivate, reset a password; creating an account is refused, B2).
-  `Permissions::WIND_DOWN` (`front_desk.reservation.manage`) is withheld but still allowed for two
-  named actions through `authorizeWindDown()`: checking a guest out, and posting the room charge of
-  a stay that has started (B1). A refusal caused by the subscription says so; one the role never
+  `Permissions::WIND_DOWN` (`front_desk.reservation.manage`, and for time keeping `staff.time.clock`
+  and `staff.time.correct`) is withheld but still allowed for named actions through
+  `authorizeWindDown()`: checking a guest out, posting the room charge of a stay that has started
+  (B1), clocking out and ending a break, and a Manager closing a forgotten open entry (K7). A refusal caused by the subscription says so; one the role never
   allowed doesn't.
 - **Suspended:** nothing; sign-in is refused (403, recorded as `sign_in_refused`).
 

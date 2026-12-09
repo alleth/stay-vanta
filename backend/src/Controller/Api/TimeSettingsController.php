@@ -271,8 +271,14 @@ class TimeSettingsController extends AppController
 
             return ['type' => $type] + $shape + ['effective_from' => $schedule['effective_from'] ?? null];
         };
-        $inForce = $shown($periods->inForce($today));
-        $pending = $shown($periods->pending($today));
+        $inForceRow = $periods->inForce($today);
+        $pendingRow = $periods->pending($today);
+        // A change back to the schedule already in force is no change to show.
+        if ($inForceRow !== null && $pendingRow !== null && PayPeriods::same($inForceRow, $pendingRow)) {
+            $pendingRow = null;
+        }
+        $inForce = $shown($inForceRow);
+        $pending = $shown($pendingRow);
 
         $this->set('time_settings', [
             'timezone' => BusinessTime::timezone(),

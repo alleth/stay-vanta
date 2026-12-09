@@ -5,6 +5,9 @@ import {
 import { SummaryGroup, SummaryRow } from '../StatCard'
 import { formatMoney } from '../../utils/format'
 import { staffActivity } from '../../api/operations'
+import { timeStatus } from '../../api/time'
+import { useProperty } from '../../context/PropertyContext'
+import { formatClock } from '../../utils/hotelTime'
 import { roleLabel, roomServiceLabel } from '../../utils/roles'
 import { SkeletonTable } from '../Skeleton'
 import { describeError } from '../../utils/apiError'
@@ -170,7 +173,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -185,6 +188,7 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'holds', group: 'today', n: a.holds_expired, sev: 'warning', text: (n) => `${plural(n, 'hold')} past ${n === 1 ? 'its' : 'their'} time`, hint: 'Front Desk', onClick: onOpenHolds },
     // Plain text for anyone who can't open POS (a custom role, for example).
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
+    { key: 'openshift', group: 'now', n: a.open_past_clockouts, sev: 'danger', text: (n) => `${plural(n, 'shift')} still open from earlier`, hint: 'Staff', onClick: onOpenTime },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
   ]
   return items.filter((i) => i.n > 0)
@@ -212,9 +216,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -889,12 +893,47 @@ function ActivityModal({ onHide }) {
 // thing (stock movements, food orders) — see API.md for why reservations
 // aren't in it.
 //
+// Who is clocked in now (T1), above the staff feed. Plain text unless the viewer can open Staff → Time.
+function OnShift({ onShift, onOpen }) {
+  const { propertyId } = useProperty()
+  const [tz, setTz] = useState(null)
+  // The hotel's time zone, for "since 8:02 AM" (Operations carries none).
+  useEffect(() => {
+    let active = true
+    timeStatus(propertyId).then((st) => { if (active) setTz(st.timezone) }).catch(() => {})
+    return () => { active = false }
+  }, [propertyId])
+  const body = (
+    <>
+      <div className="mb-1 text-xs font-medium uppercase tracking-[0.04em] text-muted">{onShift.count} on shift</div>
+      {onShift.people.length === 0 ? (
+        <p className="text-sm text-muted">Nobody is clocked in.</p>
+      ) : (
+        <ul className="space-y-1 text-sm">
+          {onShift.people.map((p) => (
+            <li key={p.user_id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              {p.on_break && <Badge bg="warning">On break</Badge>}
+              <span className="shrink-0 text-xs text-muted">{tz ? `since ${formatClock(p.since, tz)}` : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+  return onOpen ? (
+    <button type="button" onClick={onOpen} className="block w-full shrink-0 border-b border-line px-4 py-3 text-left hover:bg-subtle">{body}</button>
+  ) : (
+    <div className="shrink-0 border-b border-line px-4 py-3">{body}</div>
+  )
+}
+
 // Fixed-height by design: the card fills whatever height its grid slot gives
 // it (`h-full`, from the Operations page's grid) and scrolls inside, so a busy
 // day's feed or a long staff list never stretches the row or pushes the
 // sections below down. Activity and the staff list share one scroll area
 // behind a toggle rather than stacking.
-export function StaffMonitor({ staff, activity, className = '' }) {
+export function StaffMonitor({ staff, activity, onShift = null, onOpenTime = null, className = '' }) {
   const [view, setView] = useState('activity')
   const [showAll, setShowAll] = useState(false)
   return (
@@ -914,6 +953,8 @@ export function StaffMonitor({ staff, activity, className = '' }) {
           </Button>
         </ButtonGroup>
       </Card.Header>
+
+      {onShift && <OnShift onShift={onShift} onOpen={onOpenTime} />}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === 'activity' ? (
