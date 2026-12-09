@@ -9,12 +9,15 @@ use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
 use App\Model\Finance\Collections;
 use App\Model\Table\DepositEventsTable;
+use App\Model\Table\HousekeepingEventsTable;
+use App\Model\Table\HousekeepingTasksTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
 use App\Model\Table\ReservationsTable;
 use App\Model\Table\TimeEntriesTable;
 use App\Model\Table\TimeEntryEventsTable;
 use App\Model\Table\TimesheetEventsTable;
+use App\Model\Table\WorkOrderEventsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\I18n\DateTime;
 
@@ -155,6 +158,28 @@ class OperationsController extends AppController
                 'low_stock' => $inventory['low_stock_count'],
                 'maintenance_rooms' => $rooms['maintenance'],
                 'out_of_service_rooms' => $rooms['out_of_service'],
+                // Rooms (R3): display only. Null without the view permission, so a
+                // role that can't open the Housekeeping or Work Orders screens sees no card.
+                'rooms_to_clean' => $this->can(Permissions::ROOMS_HOUSEKEEPING_VIEW)
+                    ? $this->fetchTable('HousekeepingTasks')->find()
+                        ->where(['property_id' => $propertyId, 'status IN' => [
+                            HousekeepingTasksTable::DIRTY, HousekeepingTasksTable::IN_PROGRESS,
+                        ]])->count()
+                    : null,
+                'rooms_to_inspect' => $this->can(Permissions::ROOMS_HOUSEKEEPING_VIEW)
+                    ? $this->fetchTable('HousekeepingTasks')->find()
+                        ->where([
+                            'property_id' => $propertyId,
+                            'status' => HousekeepingTasksTable::CLEANED,
+                            'inspection_waived' => false,
+                        ])->count()
+                    : null,
+                'open_work_orders' => $this->can(Permissions::ROOMS_WORKORDER_VIEW)
+                    ? $this->fetchTable('WorkOrders')->attention($propertyId)['open']
+                    : null,
+                'urgent_work_orders' => $this->can(Permissions::ROOMS_WORKORDER_VIEW)
+                    ? $this->fetchTable('WorkOrders')->attention($propertyId)['urgent']
+                    : null,
                 'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
                 'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
                     ? $this->fetchTable('Timesheets')->find()
@@ -765,6 +790,10 @@ class OperationsController extends AppController
                     // timesheet step; clock-ins and breaks are never indexed.
                     ['event_table' => 'time_entry_events', 'event_type IN' => TimeEntryEventsTable::FEED_TYPES],
                     ['event_table' => 'timesheet_events', 'event_type IN' => TimesheetEventsTable::FEED_TYPES],
+                    // Rooms (R3): exceptions only. A failed inspection, a voided task or work
+                    // order, an urgent report, a reopening, a room taken off sale from an order.
+                    ['event_table' => 'housekeeping_events', 'event_type IN' => HousekeepingEventsTable::FEED_TYPES],
+                    ['event_table' => 'work_order_events', 'event_type IN' => WorkOrderEventsTable::FEED_TYPES],
                 ],
             ])
             ->orderBy(['occurred_at' => 'DESC'])
@@ -795,7 +824,17 @@ class OperationsController extends AppController
         $depositEventIds = [];
         $timeEventIds = [];
         $sheetEventIds = [];
+        $housekeepingEventIds = [];
+        $workOrderEventIds = [];
         foreach ($rows as $row) {
+            if ($row['event_table'] === 'housekeeping_events') {
+                $housekeepingEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'work_order_events') {
+                $workOrderEventIds[] = (int)$row['event_id'];
+                continue;
+            }
             if ($row['event_table'] === 'time_entry_events') {
                 $timeEventIds[] = (int)$row['event_id'];
                 continue;
@@ -848,6 +887,8 @@ class OperationsController extends AppController
         $depositLines = $this->depositFeedLines($depositEventIds);
         $timeLines = $this->timeFeedLines('TimeEntryEvents', 'time_entry', $timeEventIds);
         $sheetLines = $this->timeFeedLines('TimesheetEvents', 'timesheet', $sheetEventIds);
+        $housekeepingLines = $this->roomsFeedLines('HousekeepingEvents', 'housekeeping', $housekeepingEventIds);
+        $workOrderLines = $this->roomsFeedLines('WorkOrderEvents', 'work_order', $workOrderEventIds);
         $movements = $movementIds === [] ? [] : $this->fetchTable('StockMovements')->find()
             ->contain([
                 'InventoryItems' => ['fields' => ['id', 'name', 'unit']],
@@ -880,6 +921,18 @@ class OperationsController extends AppController
                         'unit' => $m->inventory_item?->unit,
                         'reason' => $m->reason,
                     ];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'housekeeping_events') {
+                if (isset($housekeepingLines[(int)$row['event_id']])) {
+                    $events[] = $housekeepingLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'work_order_events') {
+                if (isset($workOrderLines[(int)$row['event_id']])) {
+                    $events[] = $workOrderLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -1298,6 +1351,53 @@ class OperationsController extends AppController
                 'after' => $e->service_after,
                 'reason' => $e->reason,
             ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Feed lines for Rooms (R3): the exceptions only. A housekeeping line is a
+     * room sent back after inspection or a cleaning task voided; a work order
+     * line is an urgent report, a void, a reopening, or a room's service
+     * status changed from the order. Each shows who did it, the room (as it
+     * was then; a common area shows its place) and why. Never a guest.
+     *
+     * @param string $table 'HousekeepingEvents' or 'WorkOrderEvents'.
+     * @param string $type Line type: 'housekeeping' or 'work_order'.
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function roomsFeedLines(string $table, string $type, array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable($table)->find()->where(['id IN' => $eventIds])->all()->toList();
+        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $line = [
+                'type' => $type,
+                'id' => $type . '-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'room' => $e->snapshot['room_number'] ?? null,
+                'reason' => $e->reason,
+            ];
+            if ($type === 'work_order') {
+                $line['title'] = $e->snapshot['title'] ?? null;
+                $line['location'] = $e->snapshot['location'] ?? null;
+                $line['priority'] = $e->snapshot['priority'] ?? null;
+                $line['work_order_id'] = (int)$e->work_order_id;
+            } else {
+                $line['task_id'] = (int)$e->task_id;
+            }
+            $lines[(int)$e->id] = $line;
         }
 
         return $lines;

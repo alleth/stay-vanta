@@ -172,7 +172,11 @@ Reading it:
     `open_food_orders` (today's), `out_of_stock`, `low_stock`, `maintenance_rooms`,
     `holds_expired` (bookings whose hold-until has passed, any arrival date). Operational
     only: not-billed stays and open invoices belong to Finance (`/reservations?billing=not_billed`,
-    `finance/collections`' `outstanding`).
+    `finance/collections`' `outstanding`). **Rooms (R3), display only:** `rooms_to_clean` (tasks Dirty
+    or Cleaning), `rooms_to_inspect` (Cleaned and waiting for inspection; waived ones are Ready, not
+    counted), `open_work_orders` (open and in progress) and `urgent_work_orders` (the urgent ones among
+    them). Each is `null` without `rooms.housekeeping.view` / `rooms.workorder.view`, so while no role
+    holds them (until the grants migration) all four are `null`.
   - `revenue_today` `{collected, invoices, pos, refunded, net}` — the one money figure: today's
     cash movement (`collected` = cash in, `invoices`/`pos` its parts, `net` = Net Collected).
     `pos.trend` and `pos.today.paid` are paid sales net of POS refunds.
@@ -186,6 +190,11 @@ Reading it:
   Dashboard's Staff card ("View all activity"): the same merged stock-movement + food-order
   events as `operations.activity`, newest first, 25 per page → `{activity, page, has_more}`.
   `page` is 1–40 (each ledger is read to the end of the page before merging, so depth costs).
+  Rooms lines (R3), exceptions only: `{type: 'housekeeping', id, at, actor, event: 'sent_back' | 'voided',
+  room, reason, task_id}` and `{type: 'work_order', id, at, actor, event: 'reported_urgent' | 'voided' |
+  'reopened' | 'room_linked', room, location, title, priority, reason, work_order_id}`. `room` is the
+  room's number as it was then (`null` for a common area, whose place is in `location`); never a guest.
+  Routine steps (created, cleaned, inspected, ordinary reports, assignments) stay in the histories.
   Time keeping lines (T1): `{type: 'time_entry', id, at, actor, event, person, reason}` for a
   Manager's `entry_added_by_manager`, `entry_corrected` and `entry_voided`, and `{type: 'timesheet',
   …, event: submitted|approved|reopened, period_start, on_behalf}` for timesheet steps. `actor` did
