@@ -205,6 +205,8 @@ return function (RouteBuilder $routes): void {
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
 
         $builder->get('/reservations', ['controller' => 'Reservations', 'action' => 'index']);
+        $builder->get('/reservations/{id}', ['controller' => 'Reservations', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->get('/reservations/stats', ['controller' => 'Reservations', 'action' => 'stats']);
         // Data exports (step 10c, Managers): CSV, recorded as data_exported.
         $builder->get('/reservations/export', ['controller' => 'Reservations', 'action' => 'export']);

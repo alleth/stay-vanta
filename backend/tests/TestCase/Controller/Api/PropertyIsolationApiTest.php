@@ -204,6 +204,7 @@ class PropertyIsolationApiTest extends TestCase
             '/api/inventory-items/' . $this->b['item'],
             '/api/food-orders/' . $this->b['order'],
             '/api/invoices/' . $this->b['invoice'],
+            '/api/reservations/' . $this->b['reservation'],
             '/api/reservations/' . $this->b['reservation'] . '/history',
             '/api/reservations/' . $this->b['reservation'] . '/price',
         ];
