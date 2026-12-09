@@ -516,6 +516,10 @@ class UsersController extends AppController
         }
     }
 
+    /**
+     * @param array<string, mixed> $errors Validation errors.
+     * @return void
+     */
     private function validationFailed(array $errors): void
     {
         $this->response = $this->response->withStatus(422);

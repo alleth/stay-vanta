@@ -17,6 +17,10 @@ class PropertiesTable extends Table
 
     public const SUBSCRIPTION_STATUSES = ['active', 'inactive'];
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -42,6 +46,10 @@ class PropertiesTable extends Table
         // over users.property_id, which is retired.
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator

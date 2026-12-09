@@ -16,6 +16,10 @@ class FoodMenuItemsTable extends Table
 {
     public const TYPES = ['food', 'linen'];
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -43,6 +47,10 @@ class FoodMenuItemsTable extends Table
         $this->hasMany('FoodMenuItemOptionGroups', ['dependent' => true]);
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator

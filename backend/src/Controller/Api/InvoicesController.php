@@ -30,10 +30,12 @@ class InvoicesController extends AppController
             $invoices->find()->contain(['Guests', 'InvoiceLines'])->orderBy(['Invoices.created' => 'DESC']),
         );
 
-        if (($guestId = $this->request->getQuery('guest_id')) !== null) {
+        $guestId = $this->request->getQuery('guest_id');
+        if ($guestId !== null) {
             $query->where(['Invoices.guest_id' => (int)$guestId]);
         }
-        if (($status = $this->request->getQuery('status')) !== null) {
+        $status = $this->request->getQuery('status');
+        if ($status !== null) {
             $query->where(['Invoices.status' => $status]);
         }
 

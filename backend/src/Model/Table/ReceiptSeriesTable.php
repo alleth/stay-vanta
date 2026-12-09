@@ -22,6 +22,10 @@ class ReceiptSeriesTable extends Table
         'official_receipt' => 'Official Receipt',
     ];
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -43,6 +47,10 @@ class ReceiptSeriesTable extends Table
         $this->belongsTo('Properties');
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator->inList('type', self::TYPES, 'Type must be invoice or official_receipt.');
