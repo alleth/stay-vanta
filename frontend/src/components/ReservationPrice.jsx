@@ -70,6 +70,9 @@ export default function ReservationPrice({ reservationId, rooms = [], rates = []
 
   const roomName = (id) => rooms.find((r) => Number(r.id) === Number(id))?.room_number ?? `#${id}`
   const q = data?.current
+  // Estimated total = before any discount (extra charges are never discounted); discounts = what comes off.
+  const estimated = q ? Number(q.subtotal) + Number(q.extras) : 0
+  const discounts = q ? Math.max(0, estimated - Number(q.total)) : 0
 
   return (
     <section className="mt-6 border-t border-line pt-4">
@@ -86,11 +89,20 @@ export default function ReservationPrice({ reservationId, rooms = [], rates = []
           <div>
             <div className="space-y-1">
               <Row label={`${q.nights} night(s) × ${formatMoney(q.nightly_rate)}`} value={q.subtotal} />
-              {q.channel_discount > 0 && <Row label="Channel discount" value={q.channel_discount} minus />}
-              {q.statutory_discount > 0 && <Row label="Senior/PWD discount" value={q.statutory_discount} minus />}
-              {q.referral_discount > 0 && <Row label="Referral discount" value={q.referral_discount} minus />}
               {q.extras > 0 && <Row label="Extra charges" value={q.extras} />}
-              <Row label="Total" value={q.total} strong />
+              <Row label="Estimated total" value={estimated} strong />
+              {discounts > 0 && (
+                <div className="space-y-1 pt-2">
+                  {q.channel_discount > 0 && <Row label="Channel discount" value={q.channel_discount} minus />}
+                  {q.statutory_discount > 0 && <Row label="Senior/PWD discount" value={q.statutory_discount} minus />}
+                  {q.referral_discount > 0 && <Row label="Referral discount" value={q.referral_discount} minus />}
+                  <Row label="Total discounts" value={discounts} minus strong />
+                </div>
+              )}
+              <div className="mt-2 flex items-baseline justify-between gap-3 rounded-lg bg-subtle px-3 py-2">
+                <span className="font-semibold">Final amount</span>
+                <span className="sv-serif text-xl font-bold tabular-nums">{formatMoney(q.total)}</span>
+              </div>
             </div>
             <p className="mt-3 mb-0 text-xs">
               <Badge bg={data.basis === 'live' ? 'warning' : 'secondary'} className="mr-1">
