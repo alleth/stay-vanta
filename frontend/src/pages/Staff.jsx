@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Card, Table, Button, Badge, Modal, Form, Alert, Tabs, Tab,
 } from '../components/ui'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import TeamToday from '../components/time/TeamToday'
 import { useAuth } from '../context/AuthContext'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
@@ -25,6 +26,8 @@ export default function Staff() {
   const { user, can, scope } = useAuth()
   // A staff member's sign-ins and account history (step 10, Manager).
   const canSeeHistory = can(P.STAFF_ACCESS_HISTORY_VIEW)
+  const canSeeTime = can(P.STAFF_TIME_VIEW_ALL)
+  const [params, setParams] = useSearchParams()
   // Read-only access (a support session, step 10b) sees the list, not the actions.
   const canManage = can(P.STAFF_ACCOUNT_MANAGE)
   const { propertyId } = useProperty()
@@ -80,7 +83,8 @@ export default function Staff() {
 
       {error && <Alert variant="danger">{error}</Alert>}
 
-      <Tabs defaultActiveKey="people">
+      <Tabs activeKey={params.get('tab') === 'time' && canSeeTime ? 'time' : params.get('tab') === 'security' && canSeeHistory ? 'security' : 'people'}
+        onSelect={(k) => setParams(k === 'people' ? {} : { tab: k })}>
         <Tab eventKey="people" title="People">
           {loading ? (
             <SkeletonTable rows={5} />
@@ -134,6 +138,11 @@ export default function Staff() {
             </Card>
           )}
         </Tab>
+        {canSeeTime && (
+          <Tab eventKey="time" title="Time">
+            <TeamToday propertyId={propertyId} />
+          </Tab>
+        )}
         {canSeeHistory && (
           <Tab eventKey="security" title="Security">
             <SupportSessions />
