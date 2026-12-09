@@ -409,8 +409,6 @@ hotel's data:
   use `ApiScenarioTrait` (`createProperty()`, `makeUser()`, `callAs()`, `insertRow()`,
   `cleanupScenario()` in `tearDown()`). There are no fixtures, and the auth header must be
   re-applied before *every* request (`callAs()` does it; request config doesn't survive a request).
-- Still untested: stock-movement arithmetic (settlement and receipt numbering are covered by
-  `SettlementApiTest`).
 
 ### Frontend (`cd frontend`)
 - `npm run dev` (http://localhost:5173, proxies `/api` → backend) · `npm run build` ·
@@ -532,8 +530,8 @@ would make the key attacker-controlled.
   theirs, an owner's choice persists in localStorage). Helpers: `src/hooks/useSubmit.js` (submit +
   CakePHP validation-error extraction), `src/utils/format.js` (`formatMoney`, PHP peso).
 - **No persistent tab nav, on purpose.** `/hub` (`Hub.jsx`) is a role-scoped tile grid and the
-  post-login landing; `Layout.jsx`'s header holds only the brand mark (link to `/hub`), theme
-  toggle and user chip. Every module switch goes back through the Hub; pages render a
+  post-login landing; `Layout.jsx`'s header holds the brand mark (link to `/hub`), theme
+  toggle, user chip and, for people who hold `staff.time.clock`, one compact clock chip (an action, not a tab bar). Every module switch goes back through the Hub; pages render a
   `Home / <module>` breadcrumb at the top of the body, labels read from `src/nav.js` (the single
   source of truth for modules; icons are hand-rolled SVGs in `src/components/icons.jsx`). Don't
   add a tab bar back into `Layout.jsx`.
@@ -635,7 +633,7 @@ would make the key attacker-controlled.
   undo it). **Refunded = cash out** on the day it went back: `refunded` / `refunded_on_cancel`
   invoice events and `refunded` POS events (by `occurred_at`, never backdated), plus pre-7c
   `downpayment_refund` lines by when written (their amount is added back to the invoice's
-  collection day). A past day never changes once it has ended. Charge-to-room food already lives
+  collection day). A past day never changes, except a deposit entered later with its received date, within the guard rules. Charge-to-room food already lives
   inside invoices, so only `paid` orders are added. **Posting a room charge is not
   collecting it**: it puts the charge on the guest's *open* invoice (the stay reads **Billed**),
   which counts only once settled (**Settled**; Settle is where SI/OR booklet numbers are assigned —
