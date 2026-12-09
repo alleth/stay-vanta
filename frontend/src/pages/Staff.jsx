@@ -20,7 +20,8 @@ import { roleLabel } from '../utils/roles'
 import { notify } from '../utils/notify'
 import { ADMIN_NOTICES } from '../utils/adminNotices'
 
-const ROLE_VARIANT = { admin: 'primary', receptionist: 'info' }
+// A colour hint only: nothing decides anything from it (the server says who may do what).
+const ROLE_VARIANT = { admin: 'primary', property_owner: 'primary', receptionist: 'info' }
 
 export default function Staff() {
   const { user, can, scope } = useAuth()
