@@ -184,7 +184,7 @@ reference doesn't document restart policy, cron schedule, Serverless or Dockerfi
   advice holds for staging comparisons: wake MySQL and wait for "ready for connections" first.
   Production has shown no sleeping.
 
-- [ ] **Staff accounts can name a property that doesn't exist.** `POST /api/users` as the Platform
+- [x] **Staff accounts can name a property that doesn't exist.** (Done: `POST /api/users` answers 400 "That property does not exist."; `PropertyMembershipsTable` has `existsIn` rules for person, property and role. The retired `users.property_id` needs none.) `POST /api/users` as the Platform
   Owner accepts any `property_id` (found 2026-10-03: a timed-out property creation left
   `property_id` 0 in a script, and two staging accounts were created bound to it; they're
   deactivated). `UsersTable` has no `existsIn` rule for `property_id`. Add one (Platform Owner
