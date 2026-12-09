@@ -58,7 +58,7 @@ class ReservationDateFormatApiTest extends TestCase
         ];
     }
 
-    private function count(): int
+    private function stayCount(): int
     {
         return $this->getTableLocator()->get('Reservations')->find('all', withDeleted: true)
             ->where(['property_id' => $this->propertyId])->count();
@@ -81,7 +81,7 @@ class ReservationDateFormatApiTest extends TestCase
             ]));
             $this->assertResponseCode(422, (string)$this->_response->getBody());
         }
-        $this->assertSame(1, $this->count(), 'a refused spelling saves nothing');
+        $this->assertSame(1, $this->stayCount(), 'a refused spelling saves nothing');
 
         $this->callAs($this->adminToken, 'PATCH', "/api/reservations/$id", ['check_out' => "$year-3-8"]);
         $this->assertResponseCode(422, (string)$this->_response->getBody());
