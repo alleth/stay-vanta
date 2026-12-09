@@ -122,7 +122,7 @@ class PlatformRolesApiTest extends TestCase
 
         $events = $this->events($role['id']);
         $this->assertSame(RoleEventsTable::ROLE_COPIED, $events[0]->event_type);
-        $this->assertCount(59, $events, 'the copy and one grant per permission');
+        $this->assertCount(1 + count(Permissions::ROLE_GRANTS['admin']), $events, 'the copy and one grant per permission');
         $this->assertSame([$events[0]->correlation_id], array_values(array_unique(array_map(fn($e) => $e->correlation_id, $events))));
         $this->assertSame($this->userIdFor($this->ownerToken), (int)$events[0]->actor_id);
         $this->assertSame(['web', 'Ops lead'], [$events[0]->source, $events[0]->reason]);
@@ -290,7 +290,7 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $after['since_creation']['removed']);
         $this->assertSame([Permissions::FINANCE_ANALYTICS_VIEW], $this->marked($after, 'added'));
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $this->marked($after, 'removed'));
-        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 19));
+        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 1 + count(Permissions::ROLE_GRANTS['receptionist'])));
         $this->assertEqualsCanonicalizing([
             [RoleEventsTable::ROLE_DESCRIPTION_CHANGED, null, 'More reporting'],
             [RoleEventsTable::PERMISSION_GRANTED, Permissions::FINANCE_ANALYTICS_VIEW, 'More reporting'],
