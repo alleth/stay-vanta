@@ -1,16 +1,15 @@
 import { formatClock, formatDay, hotelDate } from './hotelTime'
 
 // Words for a time entry's history (time_entry_events), like accessEvents.js.
-// Corrections arrive with slice 3; unknown types read as their name.
+// Names match TimeEntryEventsTable; closing an open shift is an entry_corrected. Unknown types read as their name.
 const WORDS = {
   clocked_in: 'Clocked in',
   clocked_out: 'Clocked out',
   break_started: 'Started a break',
   break_ended: 'Ended a break',
-  entry_added: 'Shift added by a Manager',
+  entry_added_by_manager: 'Shift added by a Manager',
   entry_corrected: 'Shift corrected by a Manager',
   entry_voided: 'Shift voided by a Manager',
-  open_entry_closed: 'Open shift closed by a Manager',
 }
 
 export function timeEventLabel(event) {
