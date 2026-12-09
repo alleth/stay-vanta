@@ -55,7 +55,7 @@ class TimeSettingsApiTest extends TestCase
      * @param array<string, mixed> $body
      * @return array<string, mixed>
      */
-    private function put(string $token, array $body): array
+    private function save(string $token, array $body): array
     {
         $this->callAs($token, 'PUT', '/api/time-settings', $body);
 
@@ -102,32 +102,32 @@ class TimeSettingsApiTest extends TestCase
     {
         $this->callAs($this->deskToken, 'GET', '/api/time-settings');
         $this->assertResponseCode(403);
-        $this->put($this->deskToken, ['breaks_enabled' => true, 'reason' => 'Nope']);
+        $this->save($this->deskToken, ['breaks_enabled' => true, 'reason' => 'Nope']);
         $this->assertResponseCode(403);
         $this->assertSame([], $this->changes($this->propertyId, 'time_settings'));
     }
 
     public function testBreakSettingsChangeAtOnceWithAReasonAndAVersion(): void
     {
-        $this->put($this->adminToken, ['breaks_enabled' => true]);
+        $this->save($this->adminToken, ['breaks_enabled' => true]);
         $this->assertResponseCode(400, 'a reason is required');
 
-        $first = $this->put($this->adminToken, ['breaks_enabled' => true, 'breaks_paid' => false, 'reason' => 'Lunch hour']);
+        $first = $this->save($this->adminToken, ['breaks_enabled' => true, 'breaks_paid' => false, 'reason' => 'Lunch hour']);
         $this->assertResponseOk($this->body());
         $this->assertTrue($first['time_settings']['breaks_enabled']);
         $this->assertSame(1, $first['time_settings']['version']);
 
-        $this->put($this->adminToken, ['breaks_paid' => true, 'reason' => 'Without a version']);
+        $this->save($this->adminToken, ['breaks_paid' => true, 'reason' => 'Without a version']);
         $this->assertResponseCode(409);
-        $second = $this->put($this->adminToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Paid breaks']);
+        $second = $this->save($this->adminToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Paid breaks']);
         $this->assertResponseOk($this->body());
         $this->assertSame([true, true, 2], [
             $second['time_settings']['breaks_enabled'], $second['time_settings']['breaks_paid'],
             $second['time_settings']['version'],
         ]);
-        $this->put($this->adminToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Stale']);
+        $this->save($this->adminToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Stale']);
         $this->assertResponseCode(409);
-        $this->put($this->adminToken, ['breaks_paid' => true, 'version' => 2, 'reason' => 'Same again']);
+        $this->save($this->adminToken, ['breaks_paid' => true, 'version' => 2, 'reason' => 'Same again']);
         $this->assertResponseCode(400, 'unchanged');
 
         $rows = $this->changes($this->propertyId, 'time_settings');
@@ -137,7 +137,7 @@ class TimeSettingsApiTest extends TestCase
 
     public function testTheFirstSaveTakesNoVersion(): void
     {
-        $this->put($this->adminToken, ['breaks_enabled' => true, 'version' => 1, 'reason' => 'Guessing']);
+        $this->save($this->adminToken, ['breaks_enabled' => true, 'version' => 1, 'reason' => 'Guessing']);
         $this->assertResponseCode(409);
         $this->assertSame([], $this->changes($this->propertyId, 'time_settings'));
         $this->assertSame(0, $this->getTableLocator()->get('TimeSettings')->find()
@@ -146,17 +146,17 @@ class TimeSettingsApiTest extends TestCase
 
     public function testNothingToSendIsRefused(): void
     {
-        $this->put($this->adminToken, ['reason' => 'Nothing']);
+        $this->save($this->adminToken, ['reason' => 'Nothing']);
         $this->assertResponseCode(400);
-        $this->put($this->adminToken, ['breaks_enabled' => false, 'reason' => 'Already off']);
+        $this->save($this->adminToken, ['breaks_enabled' => false, 'reason' => 'Already off']);
         $this->assertResponseCode(400, 'off is how it already reads');
-        $this->put($this->adminToken, ['breaks_enabled' => 'maybe', 'reason' => 'Bad value']);
+        $this->save($this->adminToken, ['breaks_enabled' => 'maybe', 'reason' => 'Bad value']);
         $this->assertResponseCode(422);
     }
 
     public function testTheFirstScheduleAppliesFromTheBeginning(): void
     {
-        $result = $this->put($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'Cut-offs on the 15th and 30th']);
+        $result = $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'Cut-offs on the 15th and 30th']);
         $this->assertResponseOk($this->body());
         $period = $result['time_settings']['pay_period'];
         $this->assertSame(['semi_monthly', 15, 30, null], [
@@ -178,15 +178,15 @@ class TimeSettingsApiTest extends TestCase
         $this->assertLessThanOrEqual($today, $json['periods'][0]['start']);
         $this->assertGreaterThanOrEqual($today, $json['periods'][0]['end']);
 
-        $this->put($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'The same']);
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'The same']);
         $this->assertResponseCode(400, 'the same schedule is refused');
         $this->assertCount(1, $this->changes($this->propertyId, 'pay_period'));
     }
 
     public function testAChangeStartsWithTheNextPeriodAndAnotherReplacesIt(): void
     {
-        $this->put($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'First']);
-        $this->put($this->adminToken, [
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'First']);
+        $this->save($this->adminToken, [
             'pay_period' => ['type' => 'monthly', 'cutoff_1' => 31], 'reason' => 'Monthly instead',
         ]);
         $this->assertResponseOk($this->body());
@@ -201,12 +201,12 @@ class TimeSettingsApiTest extends TestCase
         $periods = $this->responseJson()['periods'];
         $this->assertSame($pending['effective_from'], end($periods)['start'], 'the new schedule starts a period');
 
-        $this->put($this->adminToken, [
+        $this->save($this->adminToken, [
             'pay_period' => ['type' => 'monthly', 'cutoff_1' => 31], 'reason' => 'Same as pending',
         ]);
         $this->assertResponseCode(400, 'compared with the schedule that will apply');
 
-        $this->put($this->adminToken, [
+        $this->save($this->adminToken, [
             'pay_period' => ['type' => 'weekly', 'week_start' => 1], 'reason' => 'Weekly after all',
         ]);
         $this->assertResponseOk($this->body());
@@ -228,7 +228,7 @@ class TimeSettingsApiTest extends TestCase
             'anchor not a date' => ['type' => 'biweekly', 'anchor_date' => '2027-2-30'],
         ];
         foreach ($bad as $label => $schedule) {
-            $this->put($this->adminToken, ['pay_period' => $schedule, 'reason' => 'Checking']);
+            $this->save($this->adminToken, ['pay_period' => $schedule, 'reason' => 'Checking']);
             $this->assertResponseCode(422, $label);
         }
         $this->assertSame([], $this->changes($this->propertyId, 'pay_period'));
@@ -236,7 +236,7 @@ class TimeSettingsApiTest extends TestCase
 
     public function testPayPeriodListsAreBounded(): void
     {
-        $this->put($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'First']);
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'First']);
         $this->callAs($this->deskToken, 'GET', '/api/pay-periods?from=2027-01-01&to=2029-01-01');
         $this->assertResponseCode(400);
         $this->callAs($this->deskToken, 'GET', '/api/pay-periods?from=2027-1-1');
@@ -247,7 +247,7 @@ class TimeSettingsApiTest extends TestCase
 
     public function testAnotherPropertyNeverSeesOrChangesOurs(): void
     {
-        $this->put($this->adminToken, [
+        $this->save($this->adminToken, [
             'breaks_enabled' => true, 'pay_period' => self::SEMI, 'reason' => 'Ours',
         ]);
         $this->assertResponseOk($this->body());
@@ -257,7 +257,7 @@ class TimeSettingsApiTest extends TestCase
         $this->assertNull($theirs['pay_period']);
         $this->callAs($this->otherToken, 'GET', '/api/time-settings?property_id=' . $this->propertyId);
         $this->assertFalse($this->responseJson()['time_settings']['breaks_enabled'], 'a property_id parameter widens nothing');
-        $this->put($this->otherToken, [
+        $this->save($this->otherToken, [
             'property_id' => $this->propertyId, 'breaks_paid' => true, 'reason' => 'Reaching over',
         ]);
         $this->assertResponseOk($this->body());
@@ -267,7 +267,7 @@ class TimeSettingsApiTest extends TestCase
 
     public function testAReadOnlyHotelKeepsViewingButCannotChange(): void
     {
-        $this->put($this->adminToken, ['breaks_enabled' => true, 'reason' => 'Before the lapse']);
+        $this->save($this->adminToken, ['breaks_enabled' => true, 'reason' => 'Before the lapse']);
         $this->usePhase(Subscription::MODE_READ_ONLY);
         $this->getTableLocator()->get('Properties')->updateAll(
             ['subscription_expires_at' => BusinessTime::today()->subDays(10)->format('Y-m-d')],
@@ -277,14 +277,14 @@ class TimeSettingsApiTest extends TestCase
         $this->assertTrue($this->settings()['breaks_enabled']);
         $this->callAs($this->adminToken, 'GET', '/api/pay-periods');
         $this->assertResponseOk();
-        $this->put($this->adminToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Too late']);
+        $this->save($this->adminToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Too late']);
         $this->assertResponseCode(403);
         $this->assertCount(1, $this->changes($this->propertyId, 'time_settings'));
     }
 
     public function testASupportSessionReadsButCannotChange(): void
     {
-        $this->put($this->adminToken, ['breaks_enabled' => true, 'reason' => 'Ours']);
+        $this->save($this->adminToken, ['breaks_enabled' => true, 'reason' => 'Ours']);
         $ownerToken = $this->makeUser(null, 'owner', 'time-owner-' . uniqid() . '@example.test');
         $this->callAs($ownerToken, 'POST', '/api/platform/support-sessions', [
             'property_id' => $this->propertyId, 'reason' => 'Checking the time settings',
@@ -294,7 +294,7 @@ class TimeSettingsApiTest extends TestCase
         $this->assertTrue($this->settings($ownerToken)['breaks_enabled']);
         $this->callAs($ownerToken, 'GET', '/api/pay-periods');
         $this->assertResponseOk();
-        $this->put($ownerToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Support must not']);
+        $this->save($ownerToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Support must not']);
         $this->assertResponseCode(403);
         $this->assertCount(1, $this->changes($this->propertyId, 'time_settings'));
     }
