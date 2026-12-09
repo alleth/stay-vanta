@@ -17,7 +17,6 @@ use App\Model\Table\TimeEntryEventsTable;
 use App\Model\Table\TimesheetEventsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\I18n\DateTime;
-use DateTimeInterface;
 
 /**
  * Operations: what is happening at the property right now (display only).
@@ -1336,7 +1335,7 @@ class OperationsController extends AppController
                 'reason' => $e->reason,
             ];
             if ($type === 'timesheet') {
-                $line['period_start'] = $e->period_start instanceof DateTimeInterface
+                $line['period_start'] = is_object($e->period_start)
                     ? $e->period_start->format('Y-m-d')
                     : (string)$e->period_start;
                 $line['on_behalf'] = (bool)($e->changes['on_behalf'] ?? false);
