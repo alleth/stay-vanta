@@ -295,6 +295,26 @@ return function (RouteBuilder $routes): void {
         }
         $builder->get('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'view']);
         $builder->put('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'edit']);
+        // Rooms R2: work orders (a repair or problem to fix, for a room or a common area).
+        $builder->get('/work-orders/assignees', ['controller' => 'WorkOrders', 'action' => 'assignees']);
+        $builder->get('/work-orders', ['controller' => 'WorkOrders', 'action' => 'index']);
+        $builder->post('/work-orders', ['controller' => 'WorkOrders', 'action' => 'add']);
+        $builder->get('/work-orders/{id}', ['controller' => 'WorkOrders', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->patch('/work-orders/{id}', ['controller' => 'WorkOrders', 'action' => 'edit'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/work-orders/{id}/history', ['controller' => 'WorkOrders', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $orderActions = [
+            'assign' => 'assign', 'start' => 'start', 'complete' => 'complete', 'void' => 'void',
+            'reopen' => 'reopen', 'link-service' => 'linkService',
+        ];
+        foreach ($orderActions as $path => $action) {
+            $builder->post(
+                '/work-orders/{id}/' . $path,
+                ['controller' => 'WorkOrders', 'action' => $action],
+            )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
         // Reservation Types phase 4: holds and no-shows.
         $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
         $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);

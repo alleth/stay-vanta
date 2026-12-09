@@ -5,7 +5,6 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Auth\StaffHierarchy;
-use App\Model\Table\RoomEventsTable;
 use App\Model\Table\RoomsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ForbiddenException;
@@ -209,30 +208,15 @@ class RoomsController extends AppController
 
         $room = $rooms->getConnection()->transactional(function () use ($rooms, $id, $target) {
             $room = $rooms->find()->where(['Rooms.id' => $id])->epilog('FOR UPDATE')->firstOrFail();
-            $before = (string)($room->service_status ?? RoomsTable::IN_SERVICE);
-            if ($before === $target) {
-                throw new BadRequestException(sprintf(
-                    'Room %s is already %s.',
-                    $room->room_number,
-                    RoomsTable::SERVICE_LABELS[$target],
-                ));
-            }
-            if (in_array(RoomsTable::OUT_OF_SERVICE, [$before, $target], true)) {
-                $this->authorize(
+            $rooms->changeService(
+                $this->eventContext(),
+                $room,
+                $target,
+                fn() => $this->authorize(
                     Permissions::ROOMS_ROOM_REMOVE_FROM_SERVICE,
                     'Only Managers can take a room out of service or return it.',
-                );
-            }
-            $room->set('service_status', $target);
-            // The combined status older readers use: a guest in the room stays.
-            RoomsTable::setOccupied($room, $room->status === 'occupied');
-            $rooms->saveOrFail($room, ['atomic' => false]);
-            /** @var \App\Model\Table\RoomEventsTable $events */
-            $events = $this->fetchTable('RoomEvents');
-            $events->record($this->eventContext(), RoomEventsTable::typeOf($before, $target), $room, [
-                'columns' => ['service_before' => $before, 'service_after' => $target],
-                'changes' => ['service_status' => ['before' => $before, 'after' => $target]],
-            ]);
+                ),
+            );
 
             return $room;
         });

@@ -3,8 +3,11 @@ declare(strict_types=1);
 
 namespace App\Model\Table;
 
+use App\Event\EventContext;
 use Cake\Datasource\EntityInterface;
+use Cake\Http\Exception\BadRequestException;
 use Cake\ORM\Table;
+use Cake\ORM\TableRegistry;
 use Cake\Validation\Validator;
 
 /**
@@ -96,5 +99,48 @@ class RoomsTable extends Table
     public static function setOccupied(EntityInterface $room, bool $occupied): void
     {
         $room->set('status', $occupied ? 'occupied' : 'available');
+    }
+
+    /**
+     * The one way a room's service availability changes (G4): used by
+     * `POST /rooms/{id}/service` and by a work order's link-service. The room
+     * must already be locked (`FOR UPDATE`) inside the caller's transaction.
+     * `$mayCrossOutOfService` is called when out of service is involved and
+     * throws when the person may not (Managers only).
+     *
+     * @param \App\Event\EventContext $context The request's context (its reason goes into the event).
+     * @param \Cake\Datasource\EntityInterface $room The locked room.
+     * @param string $target One of SERVICE_STATUSES.
+     * @param callable(): void $mayCrossOutOfService Throws when not allowed.
+     * @return \Cake\Datasource\EntityInterface The recorded `room_events` row.
+     */
+    public function changeService(
+        EventContext $context,
+        EntityInterface $room,
+        string $target,
+        callable $mayCrossOutOfService,
+    ): EntityInterface {
+        $before = (string)($room->get('service_status') ?? self::IN_SERVICE);
+        if ($before === $target) {
+            throw new BadRequestException(sprintf(
+                'Room %s is already %s.',
+                $room->get('room_number'),
+                self::SERVICE_LABELS[$target],
+            ));
+        }
+        if (in_array(self::OUT_OF_SERVICE, [$before, $target], true)) {
+            $mayCrossOutOfService();
+        }
+        $room->set('service_status', $target);
+        // The combined status older readers use: a guest in the room stays.
+        self::setOccupied($room, $room->get('status') === 'occupied');
+        $this->saveOrFail($room, ['atomic' => false]);
+        /** @var \App\Model\Table\RoomEventsTable $events */
+        $events = TableRegistry::getTableLocator()->get('RoomEvents');
+
+        return $events->record($context, RoomEventsTable::typeOf($before, $target), $room, [
+            'columns' => ['service_before' => $before, 'service_after' => $target],
+            'changes' => ['service_status' => ['before' => $before, 'after' => $target]],
+        ]);
     }
 }

@@ -80,6 +80,11 @@ final class Permissions
     public const ROOMS_HOUSEKEEPING_SEND_BACK = 'rooms.housekeeping.send_back';
     public const ROOMS_HOUSEKEEPING_VOID = 'rooms.housekeeping.void';
     public const ROOMS_HOUSEKEEPING_VIEW_HISTORY = 'rooms.housekeeping.view_history';
+    public const ROOMS_WORKORDER_VIEW = 'rooms.workorder.view';
+    public const ROOMS_WORKORDER_REPORT = 'rooms.workorder.report';
+    public const ROOMS_WORKORDER_UPDATE = 'rooms.workorder.update';
+    public const ROOMS_WORKORDER_VOID = 'rooms.workorder.void';
+    public const ROOMS_WORKORDER_VIEW_HISTORY = 'rooms.workorder.view_history';
 
     // Inventory
     public const INVENTORY_ITEM_VIEW = 'inventory.item.view';
@@ -162,6 +167,11 @@ final class Permissions
         self::ROOMS_HOUSEKEEPING_SEND_BACK,
         self::ROOMS_HOUSEKEEPING_VOID,
         self::ROOMS_HOUSEKEEPING_VIEW_HISTORY,
+        self::ROOMS_WORKORDER_VIEW,
+        self::ROOMS_WORKORDER_REPORT,
+        self::ROOMS_WORKORDER_UPDATE,
+        self::ROOMS_WORKORDER_VOID,
+        self::ROOMS_WORKORDER_VIEW_HISTORY,
         self::INVENTORY_ITEM_VIEW,
         self::INVENTORY_ITEM_MANAGE,
         self::INVENTORY_CATEGORY_MANAGE,
@@ -207,6 +217,7 @@ final class Permissions
         self::SETTINGS_HOUSEKEEPING_MANAGE,
         self::ROOMS_HOUSEKEEPING_SEND_BACK,
         self::ROOMS_HOUSEKEEPING_VOID,
+        self::ROOMS_WORKORDER_VOID,
         self::STAFF_TIME_CORRECT,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,

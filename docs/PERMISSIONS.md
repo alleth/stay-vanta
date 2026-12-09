@@ -110,6 +110,11 @@ several properties.
 | `rooms.housekeeping.send_back` | none | Manager | yes | Rooms |
 | `rooms.housekeeping.void` | none | Manager | yes | Rooms |
 | `rooms.housekeeping.view_history` | none | Manager, Property Owner |  | Rooms |
+| `rooms.workorder.view` | none | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
+| `rooms.workorder.report` | none | Manager, Front Desk, Housekeeping, Maintenance |  | Rooms |
+| `rooms.workorder.update` | none | Manager, Maintenance |  | Rooms |
+| `rooms.workorder.void` | none | Manager | yes | Rooms |
+| `rooms.workorder.view_history` | none | Manager, Property Owner |  | Rooms |
 | `inventory.item.view` | M, FD | Manager, Front Desk, Storekeeper, Property Owner | | Inventory |
 | `inventory.item.manage` | M | Manager, Storekeeper | | Inventory |
 | `inventory.category.manage` | M | Manager, Storekeeper | | Inventory |
@@ -136,7 +141,7 @@ several properties.
 | `staff.time.correct` | M | Manager | yes | Staff |
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 
-66 permissions: 3 platform, 63 property. The eight Rooms R1 permissions (`rooms.housekeeping.*`, `settings.housekeeping.manage`) are **held by no role** (holders `none`): their grants are a role-definition change that waits for approval, so the housekeeping endpoints are locked down by default until a later `RoleDefinitions::grant()` migration.
+71 permissions: 3 platform, 68 property. The thirteen Rooms R1 and R2 permissions (`rooms.housekeeping.*`, `rooms.workorder.*`, `settings.housekeeping.manage`) are **held by no role** (holders `none`): their grants are a role-definition change that waits for approval, so the housekeeping endpoints are locked down by default until a later `RoleDefinitions::grant()` migration.
 
 ## Endpoint map
 
@@ -199,6 +204,13 @@ several properties.
 | `POST /housekeeping/tasks/{id}/start`, `/clean` | `rooms.housekeeping.clean` | Not on a task assigned to someone else unless you hold `.assign`. Not kept in read-only |
 | `POST /housekeeping/tasks/{id}/inspect` | `rooms.housekeeping.inspect` | **Never the person who cleaned it** (403) |
 | `POST /housekeeping/tasks/{id}/send-back`, `/void` | `rooms.housekeeping.send_back`, `rooms.housekeeping.void` | Need `reason` |
+| `GET /work-orders`, `/work-orders/{id}` | `rooms.workorder.view` | Rooms R2. A repair or problem for a room or a common area; room numbers only, never a guest. **No role holds it yet** |
+| `GET /work-orders/{id}/history` | `rooms.workorder.view_history` | Managers (once granted) |
+| `POST /work-orders` | `rooms.workorder.report` | `room_id` or a `location`, `title`, `priority` (an urgent one reaches Activity) |
+| `PATCH /work-orders/{id}`, `POST /work-orders/{id}/assign`, `/start`, `/complete` | `rooms.workorder.update` | Need `version`. The assignee must hold `.update` here (400 otherwise). Completing never returns a room to service |
+| `GET /work-orders/assignees` | `rooms.workorder.update` | People at this property who hold `.update` |
+| `POST /work-orders/{id}/void`, `/reopen` | `rooms.workorder.void` | Need `reason` |
+| `POST /work-orders/{id}/link-service` | `rooms.workorder.update` and `rooms.room.update_status` | Changes the room's service status through the same code as `POST /rooms/{id}/service` (out of service also needs `rooms.room.remove_from_service`, a reason where that asks for one) and keeps a pointer to the `room_events` row |
 | `PUT /housekeeping-settings` | `settings.housekeeping.manage` | Needs `reason`; recorded in `config_changes` (`housekeeping_settings`) |
 | `PATCH/PUT /rooms/{id}` | `rooms.room.update_status` | Changing number or type needs `settings.room.manage`. Occupancy can't be set by hand since G4 (R4): a different `status` is 400; service goes through `POST /rooms/{id}/service` |
 | `POST /rooms`, `DELETE /rooms/{id}` | `settings.room.manage` | |
