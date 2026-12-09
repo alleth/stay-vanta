@@ -275,6 +275,26 @@ return function (RouteBuilder $routes): void {
                 ['controller' => 'Timesheets', 'action' => $sheetAction],
             )->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
         }
+        // Rooms R1: housekeeping tasks (cleaning after a check-out) and their one setting.
+        $builder->get('/housekeeping/board', ['controller' => 'Housekeeping', 'action' => 'board']);
+        $builder->get('/housekeeping/assignees', ['controller' => 'Housekeeping', 'action' => 'assignees']);
+        $builder->get('/housekeeping/tasks', ['controller' => 'Housekeeping', 'action' => 'index']);
+        $builder->get('/housekeeping/tasks/{id}', ['controller' => 'Housekeeping', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/housekeeping/tasks/{id}/history', ['controller' => 'Housekeeping', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $taskActions = [
+            'assign' => 'assign', 'start' => 'start', 'clean' => 'clean',
+            'inspect' => 'inspect', 'send-back' => 'sendBack', 'void' => 'void',
+        ];
+        foreach ($taskActions as $path => $action) {
+            $builder->post(
+                '/housekeeping/tasks/{id}/' . $path,
+                ['controller' => 'Housekeeping', 'action' => $action],
+            )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
+        $builder->get('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'view']);
+        $builder->put('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'edit']);
         // Reservation Types phase 4: holds and no-shows.
         $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
         $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);

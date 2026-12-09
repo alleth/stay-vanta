@@ -73,6 +73,13 @@ final class Permissions
     public const ROOMS_ROOM_UPDATE_STATUS = 'rooms.room.update_status';
     public const ROOMS_ROOM_REMOVE_FROM_SERVICE = 'rooms.room.remove_from_service';
     public const ROOMS_ROOM_VIEW_HISTORY = 'rooms.room.view_history';
+    public const ROOMS_HOUSEKEEPING_VIEW = 'rooms.housekeeping.view';
+    public const ROOMS_HOUSEKEEPING_CLEAN = 'rooms.housekeeping.clean';
+    public const ROOMS_HOUSEKEEPING_ASSIGN = 'rooms.housekeeping.assign';
+    public const ROOMS_HOUSEKEEPING_INSPECT = 'rooms.housekeeping.inspect';
+    public const ROOMS_HOUSEKEEPING_SEND_BACK = 'rooms.housekeeping.send_back';
+    public const ROOMS_HOUSEKEEPING_VOID = 'rooms.housekeeping.void';
+    public const ROOMS_HOUSEKEEPING_VIEW_HISTORY = 'rooms.housekeeping.view_history';
 
     // Inventory
     public const INVENTORY_ITEM_VIEW = 'inventory.item.view';
@@ -93,6 +100,7 @@ final class Permissions
     public const SETTINGS_RESERVATION_RULE_MANAGE = 'settings.reservation_rule.manage';
     public const SETTINGS_PAYROLL_VIEW = 'settings.payroll.view';
     public const SETTINGS_PAYROLL_EDIT = 'settings.payroll.edit';
+    public const SETTINGS_HOUSEKEEPING_MANAGE = 'settings.housekeeping.manage';
 
     // Staff
     public const STAFF_ACCOUNT_VIEW = 'staff.account.view';
@@ -147,6 +155,13 @@ final class Permissions
         self::ROOMS_ROOM_UPDATE_STATUS,
         self::ROOMS_ROOM_REMOVE_FROM_SERVICE,
         self::ROOMS_ROOM_VIEW_HISTORY,
+        self::ROOMS_HOUSEKEEPING_VIEW,
+        self::ROOMS_HOUSEKEEPING_CLEAN,
+        self::ROOMS_HOUSEKEEPING_ASSIGN,
+        self::ROOMS_HOUSEKEEPING_INSPECT,
+        self::ROOMS_HOUSEKEEPING_SEND_BACK,
+        self::ROOMS_HOUSEKEEPING_VOID,
+        self::ROOMS_HOUSEKEEPING_VIEW_HISTORY,
         self::INVENTORY_ITEM_VIEW,
         self::INVENTORY_ITEM_MANAGE,
         self::INVENTORY_CATEGORY_MANAGE,
@@ -163,6 +178,7 @@ final class Permissions
         self::SETTINGS_RESERVATION_RULE_MANAGE,
         self::SETTINGS_PAYROLL_VIEW,
         self::SETTINGS_PAYROLL_EDIT,
+        self::SETTINGS_HOUSEKEEPING_MANAGE,
         self::STAFF_ACCOUNT_VIEW,
         self::STAFF_ACCOUNT_MANAGE,
         self::STAFF_ACCESS_HISTORY_VIEW,
@@ -188,6 +204,9 @@ final class Permissions
         self::SETTINGS_DEPOSIT_RULE_MANAGE,
         self::SETTINGS_RESERVATION_RULE_MANAGE,
         self::SETTINGS_PAYROLL_EDIT,
+        self::SETTINGS_HOUSEKEEPING_MANAGE,
+        self::ROOMS_HOUSEKEEPING_SEND_BACK,
+        self::ROOMS_HOUSEKEEPING_VOID,
         self::STAFF_TIME_CORRECT,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,

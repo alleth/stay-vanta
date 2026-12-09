@@ -139,7 +139,7 @@ class PlatformRolesApiTest extends TestCase
         $ledgers = [
             'access_events', 'config_changes', 'food_order_events', 'guest_events', 'invoice_events',
             'platform_setting_events', 'reservation_events', 'role_events', 'room_events', 'stock_movements',
-            'time_entry_events', 'timesheet_events',
+            'time_entry_events', 'timesheet_events', 'housekeeping_events',
         ];
         $schema = $this->connection->getSchemaCollection();
         foreach ($ledgers as $table) {

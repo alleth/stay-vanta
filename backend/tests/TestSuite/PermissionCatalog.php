@@ -49,6 +49,10 @@ final class PermissionCatalog
             $roles = [];
             foreach (explode(',', str_replace('†', '', $m[2])) as $holder) {
                 $holder = trim($holder);
+                // `none`: defined and enforced, but granted to no role yet.
+                if ($holder === 'none') {
+                    continue;
+                }
                 if (!isset(self::HOLDERS[$holder])) {
                     throw new RuntimeException("Unknown holder '$holder' for $m[1] in docs/PERMISSIONS.md.");
                 }

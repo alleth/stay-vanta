@@ -350,6 +350,36 @@ Reading it:
   at, event, before, after, actor, actor_role, recorded, reason, request_id}], page, has_more}`.
 - Reservations (G4, R3): check-in, a walk-in and a past stay still going are refused into a room not
   in service; a booking for later dates only into one out of service. Check-out keeps maintenance.
+- **Housekeeping (Rooms R1).** A check-out opens a cleaning task for the room in its own transaction
+  (never refusing the check-out); its response carries `housekeeping_task_id`. Rooms carry
+  `cleanliness` (`null` | `dirty` | `cleaning` | `cleaned` | `ready`) for anyone who holds
+  `rooms.housekeeping.view`. **No role holds the new permissions yet**, so every endpoint below
+  answers 403 until a later migration grants them. Everything shows room numbers and dates, never a
+  guest. Another property's task is 404. A change needs the task's `version` (409 when stale).
+  - `GET /api/housekeeping/board` → `{rooms: [{room_id, room_number, room_type, occupancy,
+    service_status, cleanliness, cleanliness_since, task, arrival_today, next_arrival_date}],
+    inspection_required, counts: {dirty, cleaning, cleaned, ready, none}}`.
+  - `GET /api/housekeeping/tasks[?status=open|all|dirty|in_progress|cleaned|inspected|void&assigned_to=me|unassigned|ID&room_id=&page=]`
+    → `{tasks, counts: {dirty, in_progress, cleaned, inspected, void, waived}, total, page}`; the
+    default `open` lists arrival-today first, then the oldest. `status=cleaned` means cleaned and waiting for inspection (not waived; those are in `all`). `assigned_to` is always explicit:
+    leave it out and nobody is filtered out, even a clean-only person (the screen sends `me`). A
+    check-out of a room whose open task is Cleaned or Cleaning puts it back to Dirty
+    (`reset_by_checkout`, assignee kept, `version` +1). A task: `{id, room_id, room_number,
+    kind, status, cleanliness, assigned_to: {id, name}|null, started_at, cleaned_by, cleaned_at,
+    inspected_by, inspected_at, inspection_waived, note, arrival_today, next_arrival_date, version,
+    created, modified}`.
+  - `GET /api/housekeeping/tasks/{id}` → `{task}`; `GET …/{id}/history` → `{history: [{id, event, at,
+    actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}` (Manager).
+  - `GET /api/housekeeping/assignees` → `{assignees: [{id, name}]}` (people holding
+    `rooms.housekeeping.clean` here).
+  - `POST /api/housekeeping/tasks/{id}/assign {assigned_to, version}` · `/start {version}` ·
+    `/clean {note?, version}` · `/inspect {version}` · `/send-back {reason, version}` ·
+    `/void {reason, version}` → `{task}`. Dirty → Cleaning (optional) → Cleaned → Ready. 403 when you
+    inspect what you cleaned; 400 for a step the task isn't ready for, or a repeat.
+  - `GET|PUT /api/housekeeping-settings` → `{housekeeping_settings: {inspection_required, version}}`;
+    `PUT {inspection_required, reason, version?}` (Manager, reason required, 409 stale, 400
+    unchanged) is a `config_changes` row. With it off, cleaning a room makes it Ready at once and the
+    task is `inspection_waived` (`inspected_by` stays null).
 - `DELETE /api/rooms/{id}` — **owner/admin only**; refused if the room has reservations; removes
   room-specific rates.
 - `GET /api/room-rates[?room_id=]` · `POST /api/room-rates` · `PATCH|PUT /api/room-rates/{id}` —
