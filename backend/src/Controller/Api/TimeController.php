@@ -268,11 +268,12 @@ class TimeController extends AppController
     {
         $now = $this->eventContext()->now;
         $started = TimeEntriesTable::moment($break->get('started_at'));
-        $break->set('ended_at', $now < $started ? $started : $now);
+        $ended = $now < $started ? $started : $now;
+        $break->set('ended_at', $ended);
         $this->fetchTable('TimeBreaks')->saveOrFail($break, ['atomic' => false]);
         $this->record(TimeEntryEventsTable::BREAK_ENDED, $entry, [
             'break_id' => (int)$break->id,
-            'ended_at' => [null, TimeEntriesTable::iso($now)],
+            'ended_at' => [null, TimeEntriesTable::iso($ended)],
         ] + $extra);
     }
 

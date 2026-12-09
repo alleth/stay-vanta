@@ -220,6 +220,19 @@ class TimeClockApiTest extends TestCase
             ->where(['property_id' => $this->otherPropertyId])->count());
     }
 
+    public function testAPersonWhoseMembershipEndedCannotClockIn(): void
+    {
+        $this->getTableLocator()->get('PropertyMemberships')->updateAll(
+            ['ended_at' => DateTime::now()->subMinutes(1)->format('Y-m-d H:i:s')],
+            ['user_id' => $this->deskId, 'property_id' => $this->propertyId],
+        );
+        $before = $this->written();
+
+        $this->callAs($this->deskToken, 'POST', '/api/time/clock-in');
+        $this->assertResponseCode(403);
+        $this->assertSame($before, $this->written());
+    }
+
     public function testClockOutNeedsAnOpenEntryAndOnlyLastsA24HourWindow(): void
     {
         $this->callAs($this->deskToken, 'POST', '/api/time/clock-out');
