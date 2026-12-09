@@ -8,7 +8,7 @@
 // permission never implies where it applies.
 import {
   DashboardIcon, BuildingIcon, BoxIcon, DoorIcon, UserIcon, ReceiptIcon, UsersIcon, WalletIcon, SettingsIcon,
-  ShieldIcon,
+  ShieldIcon, ClockIcon,
 } from './components/icons'
 import { P } from './auth/permissions'
 
@@ -59,6 +59,12 @@ export const NAV = [
     to: '/pos', label: 'POS', blurb: 'Food, linens & room charges',
     scope: 'property', permission: P.POS_SALE_VIEW, group: 'guest_services', Icon: ReceiptIcon,
   },
+  // Rooms (starter roles S3): the entry for floor roles, who hold no Front Desk permission. It opens for
+  // either Rooms view permission (`permissions` is any-of).
+  {
+    to: '/rooms', label: 'Rooms', blurb: 'Cleaning & repairs',
+    scope: 'property', permissions: [P.ROOMS_HOUSEKEEPING_VIEW, P.ROOMS_WORKORDER_VIEW], group: 'property', Icon: DoorIcon,
+  },
   {
     to: '/inventory', label: 'Inventory', blurb: 'Stock & categories',
     scope: 'property', permission: P.INVENTORY_ITEM_VIEW, group: 'property', Icon: BoxIcon,
@@ -66,6 +72,11 @@ export const NAV = [
   {
     to: '/staff', label: 'Staff', blurb: 'Manage your team',
     scope: 'property', permission: P.STAFF_ACCOUNT_VIEW, group: 'team', Icon: UsersIcon,
+  },
+  // Your own clock and timesheet: every property role may clock in.
+  {
+    to: '/time', label: 'My time', blurb: 'Clock in & your timesheet',
+    scope: 'property', permission: P.STAFF_TIME_CLOCK, group: 'team', Icon: ClockIcon,
   },
   // Settings never ships without its change log (CLAUDE.md), so it opens for
   // whoever may read that log: a Manager (step 9).
@@ -75,9 +86,10 @@ export const NAV = [
   },
 ]
 
-/** Whether a NAV item opens for this person: right scope and the permission. */
+/** Whether a NAV item opens for this person: right scope and the permission (or any of `permissions`). */
 export function canOpen(item, { scope, can }) {
-  return item.scope === scope && can(item.permission)
+  if (item.scope !== scope) return false
+  return item.permissions ? item.permissions.some((p) => can(p)) : can(item.permission)
 }
 
 /** The NAV item for a path, e.g. navItem('/finance'). */

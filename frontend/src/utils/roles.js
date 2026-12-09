@@ -4,6 +4,13 @@ export const ROLE_LABELS = {
   owner: 'Platform Owner',
   admin: 'Manager',
   receptionist: 'Front Desk Staff',
+  // Starter roles (the server's `role_name` wins; these are the fallback for history lines that carry a code).
+  property_owner: 'Property Owner',
+  housekeeping: 'Housekeeping',
+  maintenance: 'Maintenance',
+  cashier: 'Cashier',
+  storekeeper: 'Storekeeper',
+  accountant: 'Accountant',
 }
 
 // A role as the API gives it: a code (older events, the Platform Owner's

@@ -17,6 +17,7 @@ import Subscribers from './pages/Subscribers'
 import PlatformRoles from './pages/PlatformRoles'
 import Staff from './pages/Staff'
 import MyTime from './pages/MyTime'
+import Rooms from './pages/Rooms'
 import { P } from './auth/permissions'
 import Settings from './pages/Settings'
 import PrivacyPolicy from './pages/PrivacyPolicy'
@@ -142,6 +143,14 @@ export default function App() {
           element={
             <ProtectedRoute module="/staff">
               <Staff />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="rooms"
+          element={
+            <ProtectedRoute module="/rooms">
+              <Rooms />
             </ProtectedRoute>
           }
         />
