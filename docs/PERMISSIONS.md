@@ -48,7 +48,11 @@ Approved 2026-10-03. They explain the catalog; follow them when you add to it.
   hierarchy are not permissions (see "Rules that stay outside permissions").
 
 Holders: **PO** = Platform Owner (`owner`), **M** = Manager (`admin`), **FD** = Front Desk Staff
-(`receptionist`). Until step 10b the Platform Owner also held 24 hotel permissions (marked †) only
+(`receptionist`), **HK** Housekeeping, **MT** Maintenance, **CA** Cashier (the catalog's "POS Cashier"),
+**SK** Storekeeper, **AC** Accountant, **OW** Property Owner (`property_owner`). **The Property Owner holds
+everything M holds plus `staff.manager.oversee`**, derived in code from the Manager's set, so a row listing
+M also means the Property Owner and only the marker row lists OW. Because it is a strict superset of the
+Manager, a Manager can never manage or assign it (`StaffHierarchy`). Until step 10b the Platform Owner also held 24 hotel permissions (marked †) only
 because those endpoints had no check, or checked `owner, admin` (F3, `BACKLOG.md`). Since 10b the
 platform flag grants only what PO holds below: the platform, the properties' records and their
 Managers (`staff.account.*`, kept: managing Managers was always theirs), and support access.
@@ -71,55 +75,55 @@ several properties.
 | `platform.role.manage` | PO | Platform Owner (platform flag) | yes | Platform |
 | `operations.today.view` | M, FD | Manager, Front Desk, Property Owner, Housekeeping, Maintenance | | Operations |
 | `operations.staff.view` | M | Manager, Property Owner | | Operations |
-| `finance.collections.view` | M, FD | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Finance |
-| `finance.collections.view_range` | M | Manager, Accountant, Property Owner | | Finance |
-| `finance.analytics.view` | M | Manager, Accountant, Property Owner | | Finance |
-| `finance.invoice.view` | M, FD | Manager, Front Desk, Accountant, Property Owner | | Finance |
-| `finance.invoice.settle` | M, FD | Manager, Front Desk, Accountant | | Finance |
-| `finance.invoice.reverse` | M | Manager, Accountant | yes | Finance |
-| `finance.invoice.refund` | M | Manager, Accountant | yes | Finance |
-| `finance.receipt_series.manage` | M | Manager, Accountant | | Finance |
-| `finance.collections.export` | M | Manager, Accountant, Property Owner | | Finance |
-| `finance.invoice.export` | M | Manager, Accountant | | Finance |
-| `finance.deposit.record` | M, FD | Manager, Front Desk, Accountant | | Finance |
-| `finance.deposit.refund` | M | Manager, Accountant | yes | Finance |
-| `finance.deposit.backdate` | M | Manager, Accountant | yes | Finance |
-| `finance.deposit.void` | M | Manager, Accountant | yes | Finance |
-| `front_desk.reservation.view` | M, FD | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Front Desk |
+| `finance.collections.view` | M, FD, CA, AC | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Finance |
+| `finance.collections.view_range` | M, AC | Manager, Accountant, Property Owner | | Finance |
+| `finance.analytics.view` | M, AC | Manager, Accountant, Property Owner | | Finance |
+| `finance.invoice.view` | M, FD, AC | Manager, Front Desk, Accountant, Property Owner | | Finance |
+| `finance.invoice.settle` | M, FD, AC | Manager, Front Desk, Accountant | | Finance |
+| `finance.invoice.reverse` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.invoice.refund` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.receipt_series.manage` | M, AC | Manager, Accountant | | Finance |
+| `finance.collections.export` | M, AC | Manager, Accountant, Property Owner | | Finance |
+| `finance.invoice.export` | M, AC | Manager, Accountant | | Finance |
+| `finance.deposit.record` | M, FD, AC | Manager, Front Desk, Accountant | | Finance |
+| `finance.deposit.refund` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.deposit.backdate` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.deposit.void` | M, AC | Manager, Accountant | yes | Finance |
+| `front_desk.reservation.view` | M, FD, CA, AC | Manager, Front Desk, Accountant, Property Owner, POS Cashier | | Front Desk |
 | `front_desk.reservation.manage` | M, FD | Manager, Front Desk | | Front Desk |
 | `front_desk.reservation.backdate` | M | Manager | yes | Front Desk |
 | `front_desk.reservation.correct` | M | Manager | yes | Front Desk |
 | `front_desk.reservation.delete` | M | Manager | yes | Front Desk |
 | `front_desk.reservation.export` | M | Manager | | Front Desk |
-| `guests.guest.view` | M, FD | Manager, Front Desk, POS Cashier, Property Owner | | Guests |
-| `guests.guest.manage` | M, FD | Manager, Front Desk, POS Cashier | | Guests |
+| `guests.guest.view` | M, FD, CA | Manager, Front Desk, POS Cashier, Property Owner | | Guests |
+| `guests.guest.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | Guests |
 | `guests.guest.export` | M | Manager | | Guests |
 | `guests.guest.view_history` | M | Manager, Property Owner | | Guests |
-| `pos.sale.view` | M, FD | Manager, Front Desk, POS Cashier, Accountant, Property Owner | | POS |
-| `pos.sale.manage` | M, FD | Manager, Front Desk, POS Cashier | | POS |
+| `pos.sale.view` | M, FD, CA, AC | Manager, Front Desk, POS Cashier, Accountant, Property Owner | | POS |
+| `pos.sale.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | POS |
 | `pos.sale.cancel_paid` | M | Manager | yes | POS |
 | `pos.menu.manage` | M | Manager | | POS |
-| `rooms.room.view` | M, FD | Manager, Front Desk, Housekeeping, Maintenance, Property Owner | | Rooms |
-| `rooms.room.update_status` | M, FD | Manager, Front Desk, Housekeeping, Maintenance | | Rooms |
+| `rooms.room.view` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance, Property Owner | | Rooms |
+| `rooms.room.update_status` | M, FD, MT | Manager, Front Desk, Housekeeping, Maintenance | | Rooms |
 | `rooms.room.remove_from_service` | M | Manager | | Rooms |
 | `rooms.room.view_history` | M | Manager, Property Owner | | Rooms |
-| `rooms.housekeeping.view` | none | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
-| `rooms.housekeeping.clean` | none | Manager, Front Desk, Housekeeping |  | Rooms |
-| `rooms.housekeeping.assign` | none | Manager |  | Rooms |
-| `rooms.housekeeping.inspect` | none | Manager |  | Rooms |
-| `rooms.housekeeping.send_back` | none | Manager | yes | Rooms |
-| `rooms.housekeeping.void` | none | Manager | yes | Rooms |
-| `rooms.housekeeping.view_history` | none | Manager, Property Owner |  | Rooms |
-| `rooms.workorder.view` | none | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
-| `rooms.workorder.report` | none | Manager, Front Desk, Housekeeping, Maintenance |  | Rooms |
-| `rooms.workorder.update` | none | Manager, Maintenance |  | Rooms |
-| `rooms.workorder.void` | none | Manager | yes | Rooms |
-| `rooms.workorder.view_history` | none | Manager, Property Owner |  | Rooms |
-| `inventory.item.view` | M, FD | Manager, Front Desk, Storekeeper, Property Owner | | Inventory |
-| `inventory.item.manage` | M | Manager, Storekeeper | | Inventory |
-| `inventory.category.manage` | M | Manager, Storekeeper | | Inventory |
-| `inventory.stock.adjust` | M | Manager, Storekeeper | | Inventory |
-| `settings.property.view` | PO, M, FD | every property role | | Settings |
+| `rooms.housekeeping.view` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
+| `rooms.housekeeping.clean` | M, FD, HK | Manager, Front Desk, Housekeeping |  | Rooms |
+| `rooms.housekeeping.assign` | M | Manager |  | Rooms |
+| `rooms.housekeeping.inspect` | M | Manager |  | Rooms |
+| `rooms.housekeeping.send_back` | M | Manager | yes | Rooms |
+| `rooms.housekeeping.void` | M | Manager | yes | Rooms |
+| `rooms.housekeeping.view_history` | M | Manager, Property Owner |  | Rooms |
+| `rooms.workorder.view` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
+| `rooms.workorder.report` | M, FD, HK, MT | Manager, Front Desk, Housekeeping, Maintenance |  | Rooms |
+| `rooms.workorder.update` | M, MT | Manager, Maintenance |  | Rooms |
+| `rooms.workorder.void` | M | Manager | yes | Rooms |
+| `rooms.workorder.view_history` | M | Manager, Property Owner |  | Rooms |
+| `inventory.item.view` | M, FD, SK | Manager, Front Desk, Storekeeper, Property Owner | | Inventory |
+| `inventory.item.manage` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.category.manage` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.stock.adjust` | M, SK | Manager, Storekeeper | | Inventory |
+| `settings.property.view` | PO, M, FD, HK, MT, CA, SK, AC | every property role | | Settings |
 | `settings.configuration.view` | M, FD | Manager, Front Desk, Property Owner | | Settings |
 | `settings.room.manage` | M | Manager | | Settings |
 | `settings.room_rate.manage` | M | Manager | | Settings |
@@ -131,17 +135,22 @@ several properties.
 | `settings.reservation_rule.manage` | M | Manager | yes | Settings |
 | `settings.payroll.view` | M | Manager, Property Owner | | Settings |
 | `settings.payroll.edit` | M | Manager | yes | Settings |
-| `settings.housekeeping.manage` | none | Manager | yes | Settings |
+| `settings.housekeeping.manage` | M | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
-| `staff.time.clock` | M, FD | every property role | | Staff |
-| `staff.time.view` | M, FD | every property role | | Staff |
+| `staff.time.clock` | M, FD, HK, MT, CA, SK, AC | every property role | | Staff |
+| `staff.time.view` | M, FD, HK, MT, CA, SK, AC | every property role | | Staff |
 | `staff.time.view_all` | M | Manager, Property Owner | | Staff |
 | `staff.time.correct` | M | Manager | yes | Staff |
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
+| `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-71 permissions: 3 platform, 68 property. The thirteen Rooms R1 and R2 permissions (`rooms.housekeeping.*`, `rooms.workorder.*`, `settings.housekeeping.manage`) are **held by no role** (holders `none`): their grants are a role-definition change that waits for approval, so the housekeeping endpoints are locked down by default until a later `RoleDefinitions::grant()` migration.
+72 permissions: 3 platform, 69 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
+migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
+`staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
+read it. It is elevated, held only by the Property Owner, and refused for custom roles (`RoleDefinitions`).
 
 ## Endpoint map
 
@@ -197,15 +206,15 @@ several properties.
 | `GET /rooms` | `rooms.room.view` | |
 | `POST /rooms/{id}/service` | `rooms.room.update_status` | Service availability (G4): `service_status` (in_service \| maintenance \| out_of_service) and `reason`. Starting maintenance and taking a room out of service need a reason; out of service, and back from it, also need `rooms.room.remove_from_service` (Managers). Recorded in `room_events` |
 | `GET /rooms/{id}/history` | `rooms.room.view_history` | A room's service history (G4, R1): before, after, who, why, request id. Managers only |
-| `GET /housekeeping/board`, `/housekeeping/tasks`, `/housekeeping/tasks/{id}`, `GET /housekeeping-settings` | `rooms.housekeeping.view` | Rooms R1. Room numbers and dates only, never a guest. **No role holds it yet** |
-| `GET /housekeeping/tasks/{id}/history` | `rooms.housekeeping.view_history` | Managers (once granted) |
+| `GET /housekeeping/board`, `/housekeeping/tasks`, `/housekeeping/tasks/{id}`, `GET /housekeeping-settings` | `rooms.housekeeping.view` | Rooms R1. Room numbers and dates only, never a guest. |
+| `GET /housekeeping/tasks/{id}/history` | `rooms.housekeeping.view_history` | Managers |
 | `GET /housekeeping/assignees` | `rooms.housekeeping.assign` (or `.clean`) | People at this property who hold `.clean` |
 | `POST /housekeeping/tasks/{id}/assign` | `rooms.housekeeping.assign` (yourself: `.clean`) | The person must hold `.clean` here (400 otherwise); needs `version` |
 | `POST /housekeeping/tasks/{id}/start`, `/clean` | `rooms.housekeeping.clean` | Not on a task assigned to someone else unless you hold `.assign`. Not kept in read-only |
 | `POST /housekeeping/tasks/{id}/inspect` | `rooms.housekeeping.inspect` | **Never the person who cleaned it** (403) |
 | `POST /housekeeping/tasks/{id}/send-back`, `/void` | `rooms.housekeeping.send_back`, `rooms.housekeeping.void` | Need `reason` |
-| `GET /work-orders`, `/work-orders/{id}` | `rooms.workorder.view` | Rooms R2. A repair or problem for a room or a common area; room numbers only, never a guest. **No role holds it yet** |
-| `GET /work-orders/{id}/history` | `rooms.workorder.view_history` | Managers (once granted) |
+| `GET /work-orders`, `/work-orders/{id}` | `rooms.workorder.view` | Rooms R2. A repair or problem for a room or a common area; room numbers only, never a guest. |
+| `GET /work-orders/{id}/history` | `rooms.workorder.view_history` | Managers |
 | `POST /work-orders` | `rooms.workorder.report` | `room_id` or a `location`, `title`, `priority` (an urgent one reaches Activity) |
 | `PATCH /work-orders/{id}`, `POST /work-orders/{id}/assign`, `/start`, `/complete` | `rooms.workorder.update` | Need `version`. The assignee must hold `.update` here (400 otherwise). Completing never returns a room to service |
 | `GET /work-orders/assignees` | `rooms.workorder.update` | People at this property who hold `.update` |

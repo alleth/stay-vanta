@@ -198,20 +198,24 @@ class HousekeepingApiTest extends TestCase
             ->where(['property_id' => $this->propertyId])->count();
     }
 
-    public function testNoBuiltInRoleHoldsTheNewPermissionsSoEverythingIsLockedByDefault(): void
+    public function testTheBuiltInRolesHoldWhatTheCatalogGrants(): void
     {
-        foreach ([$this->adminToken, $this->deskToken] as $token) {
-            foreach (['/api/housekeeping/board', '/api/housekeeping/tasks', '/api/housekeeping/assignees', '/api/housekeeping-settings'] as $url) {
+        foreach (['/api/housekeeping/board', '/api/housekeeping/tasks', '/api/housekeeping-settings'] as $url) {
+            foreach ([$this->adminToken, $this->deskToken] as $token) {
                 $this->callAs($token, 'GET', $url);
-                $this->assertResponseCode(403, $url);
+                $this->assertResponseOk($url);
             }
         }
-        foreach (Permissions::ROLE_GRANTS as $role => $grants) {
-            foreach ($grants as $permission) {
-                $this->assertStringStartsNotWith('rooms.housekeeping.', $permission, "$role must not hold it yet");
-                $this->assertNotSame(Permissions::SETTINGS_HOUSEKEEPING_MANAGE, $permission);
-            }
+        // Inspecting, sending back, voiding and the setting are the Manager's alone.
+        foreach (Permissions::ROLE_GRANTS['receptionist'] as $permission) {
+            $this->assertNotContains($permission, [
+                Permissions::ROOMS_HOUSEKEEPING_ASSIGN, Permissions::ROOMS_HOUSEKEEPING_INSPECT,
+                Permissions::ROOMS_HOUSEKEEPING_SEND_BACK, Permissions::ROOMS_HOUSEKEEPING_VOID,
+                Permissions::ROOMS_HOUSEKEEPING_VIEW_HISTORY, Permissions::SETTINGS_HOUSEKEEPING_MANAGE,
+            ]);
         }
+        $this->assertContains(Permissions::ROOMS_HOUSEKEEPING_CLEAN, Permissions::ROLE_GRANTS['receptionist']);
+        $this->assertContains(Permissions::SETTINGS_HOUSEKEEPING_MANAGE, Permissions::ROLE_GRANTS['admin']);
     }
 
     public function testACheckOutOpensOneDirtyTaskInItsOwnTransactionAndASecondOpensNone(): void
@@ -619,7 +623,8 @@ class HousekeepingApiTest extends TestCase
 
         $this->callAs($this->deskToken, 'GET', '/api/rooms');
         $this->assertResponseOk();
-        $this->assertArrayNotHasKey('cleanliness', $this->responseJson()['rooms'][0]);
+        // Front Desk Staff holds housekeeping view since the starter roles migration.
+        $this->assertArrayHasKey('cleanliness', $this->responseJson()['rooms'][0]);
     }
 
     public function testHistoryListsEveryStepWithWhoAndTheRequest(): void

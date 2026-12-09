@@ -31,7 +31,10 @@ class PermissionMatrixApiTest extends TestCase
     use IntegrationTestTrait;
     use LocatorAwareTrait;
 
-    private const ROLES = ['owner', 'admin', 'receptionist'];
+    private const ROLES = [
+        'owner', 'admin', 'receptionist',
+        'property_owner', 'housekeeping', 'maintenance', 'cashier', 'storekeeper', 'accountant',
+    ];
 
     /**
      * Routes that need no permission: signing in, and what a signed-in user
@@ -105,7 +108,8 @@ class PermissionMatrixApiTest extends TestCase
         ['GET', '/api/housekeeping/tasks', 'rooms.housekeeping.view'],
         ['GET', '/api/housekeeping/tasks/{id}', 'rooms.housekeeping.view'],
         ['GET', '/api/housekeeping/tasks/{id}/history', 'rooms.housekeeping.view_history'],
-        ['GET', '/api/housekeeping/assignees', 'rooms.housekeeping.assign'],
+        // The endpoint answers anyone who may assign or clean; the probe names the wider one.
+        ['GET', '/api/housekeeping/assignees', 'rooms.housekeeping.clean'],
         ['POST', '/api/housekeeping/tasks/{id}/assign', 'rooms.housekeeping.assign', '', ['assigned_to' => 1]],
         ['POST', '/api/housekeeping/tasks/{id}/start', 'rooms.housekeeping.clean', '', ['version' => 1]],
         ['POST', '/api/housekeeping/tasks/{id}/clean', 'rooms.housekeeping.clean', '', ['version' => 1]],

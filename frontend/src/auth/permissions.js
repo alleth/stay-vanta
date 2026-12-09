@@ -81,4 +81,5 @@ export const P = {
   STAFF_TIME_VIEW_ALL: 'staff.time.view_all',
   STAFF_TIME_CORRECT: 'staff.time.correct',
   STAFF_TIMESHEET_APPROVE: 'staff.timesheet.approve',
+  STAFF_MANAGER_OVERSEE: 'staff.manager.oversee',
 }

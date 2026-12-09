@@ -160,7 +160,12 @@ class RoomsOperationsApiTest extends TestCase
 
     public function testTheCountsAreNullWithoutTheViewPermissionAndZeroWhenNothingIsOpen(): void
     {
-        foreach ([$this->adminToken, $this->opsOnlyToken] as $token) {
+        // The Manager holds the view permissions since the starter roles migration.
+        $manager = $this->attention($this->adminToken);
+        foreach (['rooms_to_clean', 'rooms_to_inspect', 'open_work_orders', 'urgent_work_orders'] as $key) {
+            $this->assertIsInt($manager[$key], $key);
+        }
+        foreach ([$this->opsOnlyToken] as $token) {
             $a = $this->attention($token);
             foreach (['rooms_to_clean', 'rooms_to_inspect', 'open_work_orders', 'urgent_work_orders'] as $key) {
                 $this->assertArrayHasKey($key, $a);
