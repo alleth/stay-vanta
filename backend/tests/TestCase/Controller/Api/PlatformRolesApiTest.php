@@ -213,7 +213,7 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([[Permissions::FINANCE_ANALYTICS_VIEW], [Permissions::INVENTORY_ITEM_VIEW]], [$preview['added'], $preview['removed']]);
         $this->assertSame(['inventory'], $preview['modules_lost']);
         $this->assertFalse($preview['stale']);
-        $this->assertCount(17, $this->events($role['id']), 'a preview writes nothing');
+        $this->assertCount(19, $this->events($role['id']), 'a preview writes nothing');
 
         $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
             'permissions' => $wanted, 'version' => $version, 'description' => 'Runs the desk', 'reason' => 'More reporting',
@@ -224,7 +224,7 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $after['since_creation']['removed']);
         $this->assertSame([Permissions::FINANCE_ANALYTICS_VIEW], $this->marked($after, 'added'));
         $this->assertSame([Permissions::INVENTORY_ITEM_VIEW], $this->marked($after, 'removed'));
-        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 17));
+        $types = array_map(fn($e) => [$e->event_type, $e->permission, $e->reason], array_slice($this->events($role['id']), 19));
         $this->assertEqualsCanonicalizing([
             [RoleEventsTable::ROLE_DESCRIPTION_CHANGED, null, 'More reporting'],
             [RoleEventsTable::PERMISSION_GRANTED, Permissions::FINANCE_ANALYTICS_VIEW, 'More reporting'],
