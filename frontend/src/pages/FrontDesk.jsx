@@ -1902,7 +1902,14 @@ function ReservationModal({
               <Form.Label>Guest name</Form.Label>
               <div className="relative">
                 <Form.Control value={form.guest_name} autoComplete="off"
-                  onChange={(e) => { setGuestId(null); setShowSug(true); set('guest_name')(e) }}
+                  onChange={(e) => {
+                    const name = e.target.value
+                    // Dropping a picked guest to type a new name starts a new guest: type and nationality go back to the defaults.
+                    setForm((f) => (guestId
+                      ? { ...f, guest_name: name, guest_type: 'local', nationality: nationalityForType('local') }
+                      : { ...f, guest_name: name }))
+                    setGuestId(null); setShowSug(true)
+                  }}
                   onFocus={() => setShowSug(true)}
                   onBlur={() => setTimeout(() => setShowSug(false), 150)}
                   placeholder="Search a returning guest, or type a new name" />
