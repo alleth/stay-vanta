@@ -117,7 +117,7 @@ export default function TimesheetView({ userId, start, tz, propertyId, onChanged
           <EntriesTable entries={data.entries} tz={tz} onOpen={setOpen} />
         )}
       </Card>
-      {open && <EntryDialog entry={open} tz={tz} propertyId={propertyId} onHide={() => setOpen(null)} />}
+      {open && <EntryDialog entry={open} tz={tz} propertyId={propertyId} onHide={() => setOpen(null)} onChanged={() => { load(); onChanged?.() }} />}
 
       <Modal show={confirm} onHide={() => !submitS.busy && setConfirm(false)} centered locked={submitS.busy}>
         <Modal.Header closeButton><Modal.Title>Submit timesheet</Modal.Title></Modal.Header>

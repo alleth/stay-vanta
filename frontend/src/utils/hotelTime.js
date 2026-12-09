@@ -51,3 +51,29 @@ export function formatMinutes(minutes) {
 export function hotelDay(timeZone, add = 0) {
   return hotelDate(new Date(Date.now() + add * 86400000).toISOString(), timeZone)
 }
+
+// How far the hotel's clock is ahead of UTC at an instant, in ms.
+function offsetMs(ms, timeZone) {
+  const p = formatter(timeZone, {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(ms)).reduce((acc, part) => ({ ...acc, [part.type]: part.value }), {})
+  const whole = Math.floor(ms / 1000) * 1000
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - whole
+}
+
+/** A hotel date ("2026-12-09") and time ("08:30") as a UTC ISO string with Z. */
+export function hotelToIso(ymd, hm, timeZone) {
+  const [y, m, d] = ymd.split('-').map(Number)
+  const [h, mi] = hm.split(':').map(Number)
+  const naive = Date.UTC(y, m - 1, d, h, mi)
+  const t = naive - offsetMs(naive - offsetMs(naive, timeZone), timeZone)
+  return new Date(t).toISOString().replace('.000Z', 'Z')
+}
+
+/** {date: "2026-12-09", time: "08:30"} for a UTC ISO string, in the hotel's zone. */
+export function hotelParts(iso, timeZone) {
+  if (!iso) return { date: '', time: '' }
+  const p = formatter(timeZone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date(iso)).reduce((acc, part) => ({ ...acc, [part.type]: part.value }), {})
+  return { date: hotelDate(iso, timeZone), time: `${p.hour}:${p.minute}` }
+}
