@@ -13,8 +13,11 @@ use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
 use App\Model\Table\ReservationsTable;
 use App\Model\Table\TimeEntriesTable;
+use App\Model\Table\TimeEntryEventsTable;
+use App\Model\Table\TimesheetEventsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\I18n\DateTime;
+use DateTimeInterface;
 
 /**
  * Operations: what is happening at the property right now (display only).
@@ -759,6 +762,10 @@ class OperationsController extends AppController
                     ['event_table' => 'guest_events'],
                     // Room service changes (G4, R2): every one.
                     ['event_table' => 'room_events'],
+                    // Time keeping (T1): a Manager's changes to entries and every
+                    // timesheet step; clock-ins and breaks are never indexed.
+                    ['event_table' => 'time_entry_events', 'event_type IN' => TimeEntryEventsTable::FEED_TYPES],
+                    ['event_table' => 'timesheet_events', 'event_type IN' => TimesheetEventsTable::FEED_TYPES],
                 ],
             ])
             ->orderBy(['occurred_at' => 'DESC'])
@@ -787,7 +794,17 @@ class OperationsController extends AppController
         $guestEventIds = [];
         $roomEventIds = [];
         $depositEventIds = [];
+        $timeEventIds = [];
+        $sheetEventIds = [];
         foreach ($rows as $row) {
+            if ($row['event_table'] === 'time_entry_events') {
+                $timeEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'timesheet_events') {
+                $sheetEventIds[] = (int)$row['event_id'];
+                continue;
+            }
             if ($row['event_table'] === 'deposit_events') {
                 $depositEventIds[] = (int)$row['event_id'];
                 continue;
@@ -830,6 +847,8 @@ class OperationsController extends AppController
         $guestLines = $this->guestFeedLines($guestEventIds);
         $roomLines = $this->roomFeedLines($roomEventIds);
         $depositLines = $this->depositFeedLines($depositEventIds);
+        $timeLines = $this->timeFeedLines('TimeEntryEvents', 'time_entry', $timeEventIds);
+        $sheetLines = $this->timeFeedLines('TimesheetEvents', 'timesheet', $sheetEventIds);
         $movements = $movementIds === [] ? [] : $this->fetchTable('StockMovements')->find()
             ->contain([
                 'InventoryItems' => ['fields' => ['id', 'name', 'unit']],
@@ -862,6 +881,18 @@ class OperationsController extends AppController
                         'unit' => $m->inventory_item?->unit,
                         'reason' => $m->reason,
                     ];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'time_entry_events') {
+                if (isset($timeLines[(int)$row['event_id']])) {
+                    $events[] = $timeLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'timesheet_events') {
+                if (isset($sheetLines[(int)$row['event_id']])) {
+                    $events[] = $sheetLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -1268,6 +1299,49 @@ class OperationsController extends AppController
                 'after' => $e->service_after,
                 'reason' => $e->reason,
             ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Feed lines for time keeping (T1): a Manager's added, corrected and
+     * voided entries, and timesheet submits, approvals and reopenings. Each
+     * shows who did it, whose time it concerns, when it happened and why.
+     *
+     * @param string $table 'TimeEntryEvents' or 'TimesheetEvents'.
+     * @param string $type Line type: 'time_entry' or 'timesheet'.
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function timeFeedLines(string $table, string $type, array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable($table)->find()->where(['id IN' => $eventIds])->all()->toList();
+        $actorIds = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $names = $actorIds === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $actorIds])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $line = [
+                'type' => $type,
+                'id' => $type . '-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'person' => $e->snapshot['user_name'] ?? null,
+                'reason' => $e->reason,
+            ];
+            if ($type === 'timesheet') {
+                $line['period_start'] = $e->period_start instanceof DateTimeInterface
+                    ? $e->period_start->format('Y-m-d')
+                    : (string)$e->period_start;
+                $line['on_behalf'] = (bool)($e->changes['on_behalf'] ?? false);
+            }
+            $lines[(int)$e->id] = $line;
         }
 
         return $lines;
