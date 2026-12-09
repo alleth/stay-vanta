@@ -12,7 +12,7 @@ import { TIME_NOTICES } from '../../utils/timeNotices'
 // Your own clock (T1): Clock in / Clock out, and breaks when the property records them.
 // The server decides every time. Elapsed time ticks from the server's own clock, so a
 // wrong device clock does not show wrong hours. `onChange` tells the page to reload its list.
-export default function ClockCard({ propertyId, onChange, onZone }) {
+export default function ClockCard({ propertyId, onChange, onZone, embedded = false }) {
   const { can, user } = useAuth()
   const canClock = can(P.STAFF_TIME_CLOCK)
   const readOnly = ['read_only', 'suspended'].includes(user?.subscription?.enforced)
@@ -56,6 +56,7 @@ export default function ClockCard({ propertyId, onChange, onZone }) {
   const outS = useSubmit(after(clockOut), { notice: (e) => TIME_NOTICES.clockedOut(e, status?.timezone) })
   const startS = useSubmit(after(breakStart), { notice: () => TIME_NOTICES.breakStarted() })
   const endS = useSubmit(after(breakEnd), { notice: () => TIME_NOTICES.breakEnded() })
+  const cardClass = embedded ? '' : 'mb-6'
   const subs = [inS, outS, startS, endS]
   const anyBusy = subs.some((x) => x.busy)
   const actionError = subs.find((x) => x.err)?.err
@@ -63,7 +64,7 @@ export default function ClockCard({ propertyId, onChange, onZone }) {
   if (!canClock && !can(P.STAFF_TIME_VIEW)) return null
   if (error) {
     return (
-      <Card className="mb-6"><Card.Body>
+      <Card className={cardClass}><Card.Body>
         <Alert variant="danger">{error}</Alert>
         <Button variant="outline-secondary" onClick={load}>Try again</Button>
       </Card.Body></Card>
@@ -80,7 +81,7 @@ export default function ClockCard({ propertyId, onChange, onZone }) {
   const onBreak = !!status.on_break
 
   return (
-    <Card className="mb-6">
+    <Card className={cardClass}>
       <Card.Body>
         <div role="status" className="mb-1 text-lg font-semibold">
           {!entry && 'Not clocked in'}
