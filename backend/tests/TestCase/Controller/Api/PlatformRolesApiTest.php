@@ -115,8 +115,8 @@ class PlatformRolesApiTest extends TestCase
         $role = $this->create(['name' => 'Operations Manager', 'copy_from' => $this->adminRoleId, 'reason' => 'Ops lead']);
         $this->assertSame('custom', $role['kind']);
         $this->assertSame('Manager', $role['template']['source']['name']);
-        $this->assertCount(58, $role['template']['permissions']);
-        $this->assertCount(58, $this->marked($role, 'template'), 'every held permission came from the template');
+        $this->assertCount(count(Permissions::ROLE_GRANTS['admin']), $role['template']['permissions']);
+        $this->assertCount(count(Permissions::ROLE_GRANTS['admin']), $this->marked($role, 'template'), 'every held permission came from the template');
         $this->assertSame(['added' => [], 'removed' => []], $role['since_creation']);
         $this->assertSame(['total' => 0, 'properties' => []], $role['memberships']);
 
@@ -275,7 +275,11 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame([[Permissions::FINANCE_ANALYTICS_VIEW], [Permissions::INVENTORY_ITEM_VIEW]], [$preview['added'], $preview['removed']]);
         $this->assertSame(['inventory'], $preview['modules_lost']);
         $this->assertFalse($preview['stale']);
-        $this->assertCount(19, $this->events($role['id']), 'a preview writes nothing');
+        $this->assertCount(
+            1 + count(Permissions::ROLE_GRANTS['receptionist']),
+            $this->events($role['id']),
+            'a preview writes nothing',
+        );
 
         $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
             'permissions' => $wanted, 'version' => $version, 'description' => 'Runs the desk', 'reason' => 'More reporting',
@@ -403,7 +407,7 @@ class PlatformRolesApiTest extends TestCase
         $roles = array_column($this->responseJson()['roles'], null, 'name');
         $this->assertSame('system', $roles['Manager']['kind']);
         $this->assertGreaterThanOrEqual(1, $roles['Manager']['memberships']['total']);
-        $this->assertSame(['custom', 'Manager', 58], [
+        $this->assertSame(['custom', 'Manager', count(Permissions::ROLE_GRANTS['admin'])], [
             $roles['Listed Role']['kind'], $roles['Listed Role']['copied_from']['name'], $roles['Listed Role']['permission_count'],
         ]);
         $this->assertArrayNotHasKey('Platform Owner', $roles, 'the history-only platform entry is not a property role');

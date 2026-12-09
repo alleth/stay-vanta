@@ -210,23 +210,6 @@ class WorkOrdersApiTest extends TestCase
         }
     }
 
-    public function testNoBuiltInRoleHoldsTheNewPermissionsSoEverythingIsLockedByDefault(): void
-    {
-        foreach ([$this->adminToken, $this->deskToken] as $token) {
-            foreach (['/api/work-orders', '/api/work-orders/assignees'] as $url) {
-                $this->callAs($token, 'GET', $url);
-                $this->assertResponseCode(403, $url);
-            }
-            $this->callAs($token, 'POST', '/api/work-orders', ['title' => 'x', 'location' => 'Lobby']);
-            $this->assertResponseCode(403);
-        }
-        foreach (Permissions::ROLE_GRANTS as $role => $grants) {
-            foreach ($grants as $permission) {
-                $this->assertStringStartsNotWith('rooms.workorder.', $permission, "$role must not hold it yet");
-            }
-        }
-    }
-
     public function testReportingForARoomOrACommonAreaAndWhatItRecords(): void
     {
         $order = $this->report(['description' => 'Drips all night']);

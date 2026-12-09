@@ -218,22 +218,6 @@ class HousekeepingApiTest extends TestCase
         $this->assertContains(Permissions::SETTINGS_HOUSEKEEPING_MANAGE, Permissions::ROLE_GRANTS['admin']);
     }
 
-    public function testNoBuiltInRoleHoldsTheNewPermissionsSoEverythingIsLockedByDefault(): void
-    {
-        foreach ([$this->adminToken, $this->deskToken] as $token) {
-            foreach (['/api/housekeeping/board', '/api/housekeeping/tasks', '/api/housekeeping/assignees', '/api/housekeeping-settings'] as $url) {
-                $this->callAs($token, 'GET', $url);
-                $this->assertResponseCode(403, $url);
-            }
-        }
-        foreach (Permissions::ROLE_GRANTS as $role => $grants) {
-            foreach ($grants as $permission) {
-                $this->assertStringStartsNotWith('rooms.housekeeping.', $permission, "$role must not hold it yet");
-                $this->assertNotSame(Permissions::SETTINGS_HOUSEKEEPING_MANAGE, $permission);
-            }
-        }
-    }
-
     public function testACheckOutOpensOneDirtyTaskInItsOwnTransactionAndASecondOpensNone(): void
     {
         $out = $this->stay($this->roomA);

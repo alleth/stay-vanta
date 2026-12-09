@@ -156,10 +156,10 @@ class RoleDefinitionsApiTest extends TestCase
             $this->connection->delete('roles', ['id' => $id]);
         }
         $this->connection->insert('roles', [
-            'code' => 'cashier', 'name' => 'Till Operator', 'scope' => 'property', 'kind' => 'custom', 'is_preset' => false,
+            'code' => 'cashier', 'name' => 'Till Operator', 'scope' => 'property', 'kind' => 'custom', 'is_preset' => 0,
         ]);
         $this->connection->insert('roles', [
-            'code' => 'keeper-' . uniqid(), 'name' => 'storekeeper', 'scope' => 'property', 'kind' => 'custom', 'is_preset' => false,
+            'code' => 'keeper-' . uniqid(), 'name' => 'storekeeper', 'scope' => 'property', 'kind' => 'custom', 'is_preset' => 0,
         ]);
 
         $result = $this->definitions->grant('Starter roles test', 'SkipTest');
@@ -179,8 +179,8 @@ class RoleDefinitionsApiTest extends TestCase
 
         // Clean up so the built-ins come back (tearDown grants again).
         $this->connection->delete('role_permissions', ['role_id' => $custom->id]);
-        $this->connection->delete('roles', ['code' => 'cashier', 'is_preset' => false]);
-        $this->connection->delete('roles', ['name' => 'storekeeper', 'is_preset' => false]);
+        $this->connection->delete('roles', ['code' => 'cashier', 'is_preset' => 0]);
+        $this->connection->delete('roles', ['name' => 'storekeeper', 'is_preset' => 0]);
         $this->assertSame([], $this->definitions->grant('Restored', 'SkipTest')['skipped']);
     }
 
