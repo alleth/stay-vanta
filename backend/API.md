@@ -358,6 +358,8 @@ Reading it:
   taken (downpayment or posted charges), deleting. Deleted reservations are hidden from every
   endpoint (404).
 - `POST /api/reservations`
+  - `check_in` and `check_out` are written `YYYY-MM-DD`, here and on `PATCH`; any other spelling
+    (such as `2027-1-5`) is 422.
   - `walk_in` source → saved straight to `checked_in`, `check_in` forced to today, room flipped
     to `occupied`.
   - Any other source may carry `booking_reference` (optional: blank means "add it later"; a value
