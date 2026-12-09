@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
 import { formatMoney } from '../utils/format'
 import { matchGuests, listGuests } from '../api/guests'
+import ExportButton from '../components/ExportButton'
 import { SkeletonTable, SkeletonCards } from '../components/Skeleton'
 import { SummaryGroup, SummaryRow } from '../components/StatCard'
 import { InvoicesPanel } from '../components/finance/InvoicesPanel'
@@ -597,9 +598,14 @@ export default function FrontDesk() {
                   </Button>
                 )}
               </div>
-              <Button onClick={() => openReservation()} disabled={availableRooms.length === 0}>
-                New reservation
-              </Button>
+              <div className="flex items-center gap-2">
+                {can(P.FRONT_DESK_RESERVATION_EXPORT) && (
+                  <ExportButton what="reservations" dateLabel="check-in date" path="/reservations/export" dataset="reservations" />
+                )}
+                <Button onClick={() => openReservation()} disabled={availableRooms.length === 0}>
+                  New reservation
+                </Button>
+              </div>
             </div>
             <Card>
               <Table hover>
