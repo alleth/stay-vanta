@@ -22,3 +22,25 @@ export const timeEntries = (propertyId, params = {}) =>
 
 export const timeEntryHistory = (id, propertyId) =>
   client.get(`/time-entries/${id}/history`, { params: withProp({}, propertyId) }).then((r) => r.data.history)
+
+// Timesheets (T1 slice 3). One row per person per pay period; `period_start` is the
+// first day of a period (YYYY-MM-DD). Several 400s carry words to show as they are.
+// → {total, counts: {open, submitted, approved, reopened}, timesheets}
+export const timesheets = (propertyId, params = {}) =>
+  client.get('/timesheets', { params: withProp(params, propertyId) }).then((r) => r.data)
+
+// → {timesheet, entries}
+export const timesheetOf = (userId, periodStart, propertyId) =>
+  client.get(`/timesheets/${userId}/${periodStart}`, { params: withProp({}, propertyId) }).then((r) => r.data)
+
+export const timesheetHistory = (userId, periodStart, propertyId) =>
+  client.get(`/timesheets/${userId}/${periodStart}/history`, { params: withProp({}, propertyId) })
+    .then((r) => r.data.history)
+
+const sheetPost = (action) => (userId, periodStart, body = {}) =>
+  client.post(`/timesheets/${userId}/${periodStart}/${action}`, body).then((r) => r.data.timesheet)
+
+export const submitTimesheet = sheetPost('submit')
+export const approveTimesheet = (userId, periodStart, version) => sheetPost('approve')(userId, periodStart, { version })
+export const reopenTimesheet = (userId, periodStart, version, reason) =>
+  sheetPost('reopen')(userId, periodStart, { version, reason })

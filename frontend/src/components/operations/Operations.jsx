@@ -173,7 +173,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -188,6 +188,7 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'holds', group: 'today', n: a.holds_expired, sev: 'warning', text: (n) => `${plural(n, 'hold')} past ${n === 1 ? 'its' : 'their'} time`, hint: 'Front Desk', onClick: onOpenHolds },
     // Plain text for anyone who can't open POS (a custom role, for example).
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
+    { key: 'sheets', group: 'today', n: a.timesheets_to_approve, sev: 'warning', text: (n) => `${plural(n, 'timesheet')} waiting for approval`, hint: 'Staff', onClick: onOpenApprovals },
     { key: 'openshift', group: 'now', n: a.open_past_clockouts, sev: 'danger', text: (n) => `${plural(n, 'shift')} still open from earlier`, hint: 'Staff', onClick: onOpenTime },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
   ]
@@ -216,9 +217,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
