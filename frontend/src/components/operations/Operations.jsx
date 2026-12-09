@@ -71,8 +71,14 @@ export function SectionTitle({ children, aside }) {
 
 // A quiet line for a list with nothing in it — a card that disappears reads
 // as "didn't load", so an empty list says so.
-function Empty({ children }) {
-  return <p className="px-4 py-6 text-center text-sm text-muted">{children}</p>
+// `good` marks an empty list that is good news ("No arrivals due today"): a green tick, not grey.
+function Empty({ children, good = false }) {
+  return (
+    <p className={`px-4 py-6 text-center text-sm ${good ? '' : 'text-muted'}`}>
+      {good && <span aria-hidden className="mr-1.5 text-emerald-700 dark:text-emerald-400">✓</span>}
+      {children}
+    </p>
+  )
 }
 
 /* ------------------------------------------------------------ KPI row */
@@ -410,8 +416,8 @@ const GUEST_STATE = {
   departed: { bg: 'secondary', label: 'checked out' },
 }
 
-function GuestRows({ list, empty, dateCol }) {
-  if (list.rows.length === 0) return <Empty>{empty}</Empty>
+function GuestRows({ list, empty, dateCol, good = false }) {
+  if (list.rows.length === 0) return <Empty good={good}>{empty}</Empty>
   return (
     <>
       <Table hover>
@@ -457,10 +463,10 @@ export function GuestMonitor({ guests, tab, onTab, className = '' }) {
     <Card className={className}>
       <Tabs activeKey={tab} onSelect={onTab} className="px-2 pt-1">
         <Tab eventKey="arrivals" title={title('Arrivals', guests.arrivals)}>
-          <GuestRows list={guests.arrivals} dateCol="in" empty="No arrivals due today." />
+          <GuestRows list={guests.arrivals} dateCol="in" empty="No arrivals due today." good />
         </Tab>
         <Tab eventKey="departures" title={title('Departures', guests.departures)}>
-          <GuestRows list={guests.departures} dateCol="out" empty="No check-outs due today." />
+          <GuestRows list={guests.departures} dateCol="out" empty="No check-outs due today." good />
         </Tab>
         <Tab eventKey="in_house" title={title('In-house', guests.in_house)}>
           <GuestRows list={guests.in_house} dateCol="in" empty="No guests are checked in." />
@@ -570,7 +576,7 @@ function StockList({ title, rows, total, tone, emptyText, onOpen = null }) {
         <span className={`text-sm font-semibold tabular-nums ${total > 0 ? tone : 'text-muted'}`}>{total}</span>
       </div>
       {rows.length === 0 ? (
-        <p className="text-sm text-muted">{emptyText}</p>
+        <p className="text-sm"><span aria-hidden className="mr-1.5 text-emerald-700 dark:text-emerald-400">✓</span>{emptyText}</p>
       ) : (
         <ul className="space-y-1.5">
           {rows.map((it) => {
