@@ -7,7 +7,7 @@ import { canOpen, navItem } from '../nav'
 import { operationsToday } from '../api/operations'
 import { SkeletonCards, SkeletonTable } from '../components/Skeleton'
 import {
-  SectionTitle, TopRow, AttentionPanel, GuestMonitor, PosOverview, InventoryMonitor, StaffMonitor,
+  SectionTitle, TopRow, AttentionPanel, GuestMonitor, PosOverview, InventoryMonitor, StaffMonitor, RecentActivity,
 } from '../components/operations/Operations'
 import { describeError } from '../utils/apiError'
 
@@ -141,6 +141,8 @@ export default function Operations() {
             onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
               ? () => navigate('/front-desk?hold=expired') : null} />
+
+          {seesStaff && data.staff && <RecentActivity activity={data.activity ?? []} />}
 
           {/* Rooms overview beside Today + POS sales. */}
           <TopRow data={data} onPickGuests={pickGuests} roomFilter={roomFilter} onRoomFilter={setRoomFilter}
