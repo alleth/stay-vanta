@@ -44,3 +44,16 @@ export const submitTimesheet = sheetPost('submit')
 export const approveTimesheet = (userId, periodStart, version) => sheetPost('approve')(userId, periodStart, { version })
 export const reopenTimesheet = (userId, periodStart, version, reason) =>
   sheetPost('reopen')(userId, periodStart, { version, reason })
+
+// Corrections (staff.time.correct; every call needs `reason`, edits and voids need `version`).
+export const timeEntry = (id, propertyId) =>
+  client.get(`/time-entries/${id}`, { params: withProp({}, propertyId) }).then((r) => r.data.time_entry)
+
+export const addTimeEntry = (body, propertyId) =>
+  client.post('/time-entries', withProp(body, propertyId)).then((r) => r.data.time_entry)
+
+export const correctTimeEntry = (id, body) =>
+  client.patch(`/time-entries/${id}`, body).then((r) => r.data.time_entry)
+
+export const voidTimeEntry = (id, version, reason) =>
+  client.post(`/time-entries/${id}/void`, { version, reason }).then((r) => r.data.time_entry)

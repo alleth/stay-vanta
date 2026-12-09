@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Alert, Badge, Button, Modal, Table } from '../ui'
 import { Skeleton } from '../Skeleton'
-import { timeEntryHistory } from '../../api/time'
+import ReasonModal from '../ReasonModal'
+import { ShiftFormModal, CloseShiftModal } from './EntryForms'
+import { useAuth } from '../../context/AuthContext'
+import { P } from '../../auth/permissions'
+import { notify } from '../../utils/notify'
+import { TIME_NOTICES } from '../../utils/timeNotices'
+import { timeEntryHistory, voidTimeEntry } from '../../api/time'
 import { describeError } from '../../utils/apiError'
 import { formatClock, formatDay, formatMinutes } from '../../utils/hotelTime'
 import { eventAt, timeEventLabel } from '../../utils/timeEvents'
@@ -50,7 +56,9 @@ export function EntriesTable({ entries, tz, showPerson = false, onOpen }) {
 }
 
 // One shift, read only: times, each break, the minutes arithmetic and its history.
-export function EntryDialog({ entry, tz, propertyId, onHide }) {
+export function EntryDialog({ entry, tz, propertyId, onHide, onChanged }) {
+  const { user, can } = useAuth()
+  const [mode, setMode] = useState(null)
   const [history, setHistory] = useState(null)
   const [error, setError] = useState(null)
 
@@ -63,6 +71,13 @@ export function EntryDialog({ entry, tz, propertyId, onHide }) {
   }, [entry.id, propertyId])
 
   const m = entry.minutes ?? {}
+  const readOnly = ['read_only', 'suspended'].includes(user?.subscription?.enforced)
+  const canCorrect = !!onChanged && can(P.STAFF_TIME_CORRECT) && entry.status !== 'voided'
+  const own = entry.user_id === user?.id
+  const frozen = ['submitted', 'approved'].includes(entry.timesheet_status)
+  const done = () => { onChanged(); onHide() }
+  if (mode === 'edit') return <ShiftFormModal entry={entry} tz={tz} propertyId={propertyId} onHide={() => setMode(null)} onDone={done} />
+  if (mode === 'close') return <CloseShiftModal entry={entry} tz={tz} propertyId={propertyId} onHide={() => setMode(null)} onDone={done} />
   return (
     <Modal show onHide={onHide} centered>
       <Modal.Header closeButton><Modal.Title>{entry.user_name} · {formatDay(entry.business_date)}</Modal.Title></Modal.Header>
@@ -105,7 +120,31 @@ export function EntryDialog({ entry, tz, propertyId, onHide }) {
           </ul>
         )}
       </Modal.Body>
-      <Modal.Footer><Button variant="secondary" onClick={onHide}>Close</Button></Modal.Footer>
+      <Modal.Footer className="flex-wrap">
+        {canCorrect && own && <span className="mr-auto text-sm text-muted">Your own shifts are corrected by another Manager.</span>}
+        {canCorrect && !own && frozen && (
+          <span className="mr-auto text-sm text-muted">This pay period is {entry.timesheet_status}. Reopen the timesheet to change it.</span>
+        )}
+        {canCorrect && !own && !frozen && (
+          <div className="mr-auto flex flex-wrap gap-2">
+            {entry.status === 'open' && <Button variant="outline-secondary" onClick={() => setMode('close')}>Close open shift</Button>}
+            <Button variant="outline-secondary" disabled={readOnly} onClick={() => setMode('edit')}>Correct</Button>
+            <Button variant="outline-danger" disabled={readOnly} onClick={() => setMode('void')}>Void</Button>
+            {readOnly && <span className="basis-full text-xs text-muted">Your subscription is read-only.</span>}
+          </div>
+        )}
+        <Button variant="secondary" onClick={onHide}>Close</Button>
+      </Modal.Footer>
+      {onChanged && (
+        <ReasonModal show={mode === 'void'} title="Void shift" confirmLabel="Void shift"
+          description="The shift stays on record but is left out of totals."
+          onHide={() => setMode(null)}
+          onConfirm={async (reason) => {
+            const v = await voidTimeEntry(entry.id, entry.version, reason)
+            notify(TIME_NOTICES.shiftVoided({ ...entry, ...v }))
+            done()
+          }} />
+      )}
     </Modal>
   )
 }

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Card, Form } from '../ui'
+import { Alert, Button, Card, Form } from '../ui'
+import { ShiftFormModal } from './EntryForms'
+import { useAuth } from '../../context/AuthContext'
+import { P } from '../../auth/permissions'
 import { SkeletonTable } from '../Skeleton'
 import { EntriesTable, EntryDialog } from './EntryParts'
 import { timeStatus, timeEntries } from '../../api/time'
@@ -13,6 +16,9 @@ export default function TeamToday({ propertyId }) {
   const [error, setError] = useState(null)
   const [person, setPerson] = useState('')
   const [open, setOpen] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const { user, can } = useAuth()
+  const readOnly = ['read_only', 'suspended'].includes(user?.subscription?.enforced)
 
   const load = useCallback(() => timeStatus(propertyId)
     .then((status) => {
@@ -44,6 +50,10 @@ export default function TeamToday({ propertyId }) {
           <option value="">Everyone</option>
           {people.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </Form.Select>
+        {can(P.STAFF_TIME_CORRECT) && (
+          <Button className="ml-auto" disabled={readOnly} onClick={() => setAdding(true)}>Add missed shift</Button>
+        )}
+        {can(P.STAFF_TIME_CORRECT) && readOnly && <span className="basis-full text-xs text-muted">Your subscription is read-only.</span>}
       </div>
       <Card>
         {shown.length === 0 ? (
@@ -52,7 +62,8 @@ export default function TeamToday({ propertyId }) {
           <EntriesTable entries={shown} tz={state.tz} showPerson onOpen={setOpen} />
         )}
       </Card>
-      {open && <EntryDialog entry={open} tz={state.tz} propertyId={propertyId} onHide={() => setOpen(null)} />}
+      {open && <EntryDialog entry={open} tz={state.tz} propertyId={propertyId} onHide={() => setOpen(null)} onChanged={load} />}
+      {adding && <ShiftFormModal tz={state.tz} propertyId={propertyId} onHide={() => setAdding(false)} onDone={load} />}
     </div>
   )
 }
