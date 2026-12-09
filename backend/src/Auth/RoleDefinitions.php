@@ -53,6 +53,41 @@ final class RoleDefinitions
     public const CODE_MAX = 40;
 
     /**
+     * Codes kept for the built-in roles that are coming (the starter roles and the
+     * Property Owner): a custom role never takes one, so a later migration can
+     * create them. A custom role named like one gets the next free code.
+     */
+    public const RESERVED_CODES = [
+        'property_owner',
+        'housekeeping',
+        'maintenance',
+        'cashier',
+        'storekeeper',
+        'accountant',
+    ];
+
+    /**
+     * Display names kept for the same roles (compared without regard to case):
+     * a custom role cannot be given one.
+     */
+    public const RESERVED_NAMES = [
+        'Property Owner',
+        'Housekeeping',
+        'Maintenance',
+        'Cashier',
+        'POS Cashier',
+        'Storekeeper',
+        'Accountant',
+    ];
+
+    /**
+     * Permissions a custom role can never hold: they belong to one built-in
+     * role (the Property Owner's tier marker), so no custom role can be built
+     * above the Manager through the role editor.
+     */
+    public const RESERVED_PERMISSIONS = ['staff.manager.oversee'];
+
+    /**
      * @param \Cake\Database\Connection $connection The application database.
      */
     public function __construct(private Connection $connection)
@@ -696,6 +731,11 @@ final class RoleDefinitions
      */
     private function requireUniqueName(string $name, ?int $exceptId): void
     {
+        foreach (self::RESERVED_NAMES as $reserved) {
+            if (mb_strtolower($reserved) === mb_strtolower($name)) {
+                throw new BadRequestException("\"{$reserved}\" is the name of a built-in role: choose another name.");
+            }
+        }
         foreach ($this->roles()->find()->select(['id', 'name'])->disableHydration()->all() as $row) {
             if ((int)$row['id'] !== $exceptId && mb_strtolower((string)$row['name']) === mb_strtolower($name)) {
                 throw new BadRequestException("There is already a role called \"{$row['name']}\".");
@@ -711,7 +751,7 @@ final class RoleDefinitions
         $base = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-') ?: 'role';
         $base = rtrim(substr($base, 0, self::CODE_MAX), '-');
         $taken = $this->roles()->find()->select(['code'])->disableHydration()->all()->extract('code')->toList();
-        $taken = [...$taken, 'owner', 'admin', 'receptionist', self::PLATFORM_CODE];
+        $taken = [...$taken, 'owner', 'admin', 'receptionist', self::PLATFORM_CODE, ...self::RESERVED_CODES];
         $code = $base;
         $n = 2;
         while (in_array($code, $taken, true)) {
@@ -750,6 +790,9 @@ final class RoleDefinitions
             throw new BadRequestException('A role needs at least one permission.');
         }
         foreach ($list as $permission) {
+            if (in_array($permission, self::RESERVED_PERMISSIONS, true)) {
+                throw new BadRequestException('That permission belongs to the Property Owner role only.');
+            }
             if (!in_array($permission, Permissions::ALL, true)) {
                 throw new BadRequestException("\"$permission\" isn't a permission the platform defines.");
             }

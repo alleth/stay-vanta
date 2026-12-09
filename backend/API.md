@@ -285,7 +285,10 @@ Reading it:
     copied_at}|null, since_creation: {added, removed}, review: [{permission, granted_to, at}]}}`.
   - `POST /api/platform/roles` `{name, description?, copy_from?, permissions?, reason}` (201): blank
     with `permissions`, or a copy of role `copy_from` with its permissions then. Property permissions
-    only (`platform.*` refused), at least one; names unique.
+    only (`platform.*` refused), at least one; names unique. The names Property Owner, Housekeeping,
+    Maintenance, Cashier (and POS Cashier), Storekeeper and Accountant are kept for built-in roles (400, any case);
+    their codes are never given to a custom role (a name that slugs to one gets the next free code); and
+    `staff.manager.oversee` can never be given to a custom role, by creating, copying or editing (400).
   - `POST /api/platform/roles/{id}/preview` `{permissions, version}` → `{preview: {added, removed,
     modules_lost, modules_gained, elevated_added, memberships, version, stale}}`; writes nothing.
   - `PATCH /api/platform/roles/{id}` `{version, name?, description?, permissions?, reason}`: custom
