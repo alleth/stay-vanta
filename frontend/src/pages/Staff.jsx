@@ -43,6 +43,16 @@ export default function Staff() {
   // The account being switched off or on: it asks why (step 10).
   const [switching, setSwitching] = useState(null)
 
+  // `?new=1` (Operations' quick action) opens Add staff once the roles you may give are in.
+  const wantsNew = params.get('new') === '1'
+  const canAdd = canManage && assignable.length > 0
+  useEffect(() => {
+    if (!wantsNew || !canAdd) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setModal('add')
+    setParams({}, { replace: true })
+  }, [wantsNew, canAdd, setParams])
+
   const refresh = useCallback(async () => {
     if (!propertyId) return
     try {
