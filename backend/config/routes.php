@@ -238,6 +238,10 @@ return function (RouteBuilder $routes): void {
         $builder->get('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'dateRules']);
         $builder->patch('/deposit-date-rules', ['controller' => 'Deposits', 'action' => 'updateDateRules']);
         $builder->get('/deposit-date-check', ['controller' => 'Deposits', 'action' => 'dateCheck']);
+        // Time keeping T1 (slice 1): break settings and the pay period.
+        $builder->get('/time-settings', ['controller' => 'TimeSettings', 'action' => 'view']);
+        $builder->put('/time-settings', ['controller' => 'TimeSettings', 'action' => 'edit']);
+        $builder->get('/pay-periods', ['controller' => 'TimeSettings', 'action' => 'periods']);
         // Reservation Types phase 4: holds and no-shows.
         $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
         $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);

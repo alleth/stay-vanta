@@ -117,11 +117,18 @@ several properties.
 | `settings.role.view` | M | Manager, Property Owner | | Settings |
 | `settings.deposit_rule.manage` | M | Manager | yes | Settings |
 | `settings.reservation_rule.manage` | M | Manager | yes | Settings |
+| `settings.payroll.view` | M | Manager, Property Owner | | Settings |
+| `settings.payroll.edit` | M | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
+| `staff.time.clock` | M, FD | every property role | | Staff |
+| `staff.time.view` | M, FD | every property role | | Staff |
+| `staff.time.view_all` | M | Manager, Property Owner | | Staff |
+| `staff.time.correct` | M | Manager | yes | Staff |
+| `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 
-51 permissions: 3 platform, 48 property.
+58 permissions: 3 platform, 55 property.
 
 ## Endpoint map
 
@@ -150,6 +157,9 @@ several properties.
 | `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
 | `GET /reservation-rules` | `front_desk.reservation.view` | How long a booking may be held; no names of who changed it |
 | `PATCH /reservation-rules` | `settings.reservation_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
+| `GET /time-settings` | `settings.payroll.view` | Break settings and the pay period (Time keeping T1) |
+| `PUT /time-settings` | `settings.payroll.edit` | Needs `reason`; recorded in `config_changes` (`time_settings`, `pay_period`). Not kept in read-only |
+| `GET /pay-periods` | `staff.time.view` | The periods the property's pay-period schedule cuts; nothing before a schedule is set |
 | `POST /reservations/{id}/rebook` | `front_desk.reservation.manage` | Needs `reason`; only a booking holding a deposit. Not wind-down |
 | `GET /reservations/{id}/no-show`, `POST /reservations/{id}/no-show` | `front_desk.reservation.manage` | Only a booking, from its check-in date; needs `reason` when posted charges are reversed. Not wind-down |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |

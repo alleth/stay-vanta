@@ -79,7 +79,7 @@ trait ApiScenarioTrait
         'FoodOrders', 'Invoices', 'Reservations', 'Guests', 'FoodMenuItems',
         'InventoryItems', 'InventoryCategories', 'ReceiptSeries', 'ExtraCharges', 'PromoRates',
         'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions', 'Deposits',
-        'DepositDateRules', 'ReservationRules',
+        'DepositDateRules', 'ReservationRules', 'TimeSettings', 'PayPeriodSchedules',
     ];
 
     /**
