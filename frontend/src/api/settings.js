@@ -35,3 +35,17 @@ export const depositDateRules = (propertyId) =>
 
 export const saveDepositDateRules = (data, propertyId) =>
   client.patch('/deposit-date-rules', withProp(data, propertyId)).then((r) => r.data.deposit_date_rules)
+
+// Time keeping settings (T1, Manager): the hotel's time zone, breaks on/off and paid,
+// the pay period in force and one that starts later → {timezone, breaks_enabled,
+// breaks_paid, version, pay_period, pending_pay_period}. Saving needs a reason.
+export const timeSettings = (propertyId) =>
+  client.get('/time-settings', { params: withProp({}, propertyId) }).then((r) => r.data.time_settings)
+
+export const saveTimeSettings = (data, propertyId) =>
+  client.put('/time-settings', withProp(data, propertyId)).then((r) => r.data.time_settings)
+
+// The pay periods a schedule cuts between two dates (YYYY-MM-DD), at most 24 →
+// {configured, periods: [{start, end, schedule_effective_from}]}.
+export const payPeriods = (propertyId, params = {}) =>
+  client.get('/pay-periods', { params: withProp(params, propertyId) }).then((r) => r.data)
