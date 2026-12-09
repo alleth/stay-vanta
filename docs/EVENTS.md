@@ -576,13 +576,14 @@ for Operations → Activity (`sent_back`, `voided`); the routine steps are in th
 
 | Event type | Requires reason | Reason grace | Recorded when |
 |---|---|---|---|
-| `task_created` | | | A check-out opened a Dirty task (an existing open task for the room is kept and records nothing) |
+| `task_created` | | | A check-out opened a Dirty task (an existing Dirty task for the room is kept and records nothing) |
 | `assigned` | | | The task was given to someone, or taken (`changes.assigned_to`) |
 | `started` | | | Dirty → Cleaning (optional; fills `assigned_to` when empty) |
 | `marked_clean` | | | Dirty or Cleaning → Cleaned; with inspection switched off the room is Ready at once (`changes.inspection_waived`) |
 | `inspected` | | | Cleaned → Ready (a pass); never by the person who cleaned (403) |
 | `sent_back` | yes | | A failed inspection: Cleaned → Dirty, the assignee kept; the reason says what was missed |
 | `voided` | yes | | The task no longer applies |
+| `reset_by_checkout` | | | A guest checked out of a room whose open task was Cleaned or Cleaning: back to Dirty, assignee kept (not a feed type) |
 
 Rules: a repeated action is refused (409 on a stale version, 400 on a task already past that step) and
 records nothing. One open task per room. The setting `inspection_required` (default yes) is a

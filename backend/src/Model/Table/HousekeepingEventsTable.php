@@ -33,6 +33,9 @@ class HousekeepingEventsTable extends Table
     /** The task no longer applies. */
     public const VOIDED = 'voided';
 
+    /** A guest stayed and checked out again: a Cleaned or In progress task is Dirty again. */
+    public const RESET_BY_CHECKOUT = 'reset_by_checkout';
+
     public const TYPES = [
         self::TASK_CREATED,
         self::ASSIGNED,
@@ -41,6 +44,7 @@ class HousekeepingEventsTable extends Table
         self::INSPECTED,
         self::SENT_BACK,
         self::VOIDED,
+        self::RESET_BY_CHECKOUT,
     ];
 
     public const REQUIRES_REASON = [self::SENT_BACK, self::VOIDED];

@@ -94,6 +94,25 @@ class HousekeepingTasksTable extends Table
         }
         $open = $this->openTaskOf($roomId, true);
         if ($open !== null) {
+            // A room that was cleaned or being cleaned and then hosted a guest is
+            // dirty again; the task goes back to Dirty, assignee kept (H3).
+            if (in_array($open->get('status'), [self::IN_PROGRESS, self::CLEANED], true)) {
+                $before = $open->get('status');
+                foreach (['started_at', 'cleaned_by', 'cleaned_at'] as $field) {
+                    $open->set($field, null, ['guard' => false]);
+                }
+                $open->set('status', self::DIRTY, ['guard' => false]);
+                $open->set('inspection_waived', false, ['guard' => false]);
+                $open->set('version', (int)$open->get('version') + 1, ['guard' => false]);
+                $this->saveOrFail($open, ['atomic' => false]);
+                /** @var \App\Model\Table\HousekeepingEventsTable $events */
+                $events = TableRegistry::getTableLocator()->get('HousekeepingEvents');
+                $events->record($context, HousekeepingEventsTable::RESET_BY_CHECKOUT, $open, [
+                    'columns' => ['room_id' => $roomId],
+                    'changes' => ['status' => [$before, self::DIRTY], 'reservation_id' => $reservationId],
+                ]);
+            }
+
             return (int)$open->get('id');
         }
         $task = $this->newEmptyEntity();
