@@ -65,10 +65,12 @@ class TimeEntryEventsTable extends Table
      */
     public function snapshotOf(EntityInterface $entry): array
     {
+        $day = $entry->get('business_date');
+
         return [
             'time_entry_id' => (int)$entry->get('id'),
             'staff_id' => (int)$entry->get('user_id'),
-            'business_date' => $entry->get('business_date')?->format('Y-m-d'),
+            'business_date' => $day instanceof \DateTimeInterface ? $day->format('Y-m-d') : $day,
         ];
     }
 }

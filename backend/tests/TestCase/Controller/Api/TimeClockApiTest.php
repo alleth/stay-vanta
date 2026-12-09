@@ -248,7 +248,7 @@ class TimeClockApiTest extends TestCase
         $before = $this->written();
         $this->callAs($this->deskToken, 'POST', '/api/time/break-start');
         $this->assertResponseCode(400);
-        $this->assertStringContainsString("aren't turned on", $this->body());
+        $this->assertStringContainsString('turned on at this property', $this->body());
         $this->assertSame($before, $this->written());
     }
 
