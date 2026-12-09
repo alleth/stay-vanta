@@ -244,7 +244,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -561,6 +561,34 @@ Rules: an approval or reopening of your own timesheet is refused (403); so is ap
 prepared. A repeated submit or approval is refused and records nothing. At a property with a single
 Manager the Manager's own timesheet stays `submitted` (they can't approve it, nor can a Manager who
 submitted it for them), until a second approver exists.
+
+### housekeeping_events (`HousekeepingEvents`)
+
+Rooms R1 (contract `specs/rooms-housekeeping-contract.md`, approved 2026-12-10). Subject `task_id`
+(a cleaning task); `room_id` is a real column. A check-out opens a **Dirty** task inside its own
+transaction (the actor is whoever checked the guest out; `changes.reservation_id`). The room's
+cleanliness is derived from its tasks and never stored on the room: Dirty, Cleaning (optional),
+Cleaned awaiting inspection, Ready; a room that never had a task shows none. Written by
+`HousekeepingController` and the check-out, under a lock on the room row and then the task row
+(lock order: reservation, room, task). Snapshot: `{task_id, room_id, room_number}`; `changes` holds
+`status` before/after (and `assigned_to`, `inspection_waived`). **Only the exceptions are indexed**
+for Operations → Activity (`sent_back`, `voided`); the routine steps are in the task's history.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `task_created` | | | A check-out opened a Dirty task (an existing open task for the room is kept and records nothing) |
+| `assigned` | | | The task was given to someone, or taken (`changes.assigned_to`) |
+| `started` | | | Dirty → Cleaning (optional; fills `assigned_to` when empty) |
+| `marked_clean` | | | Dirty or Cleaning → Cleaned; with inspection switched off the room is Ready at once (`changes.inspection_waived`) |
+| `inspected` | | | Cleaned → Ready (a pass); never by the person who cleaned (403) |
+| `sent_back` | yes | | A failed inspection: Cleaned → Dirty, the assignee kept; the reason says what was missed |
+| `voided` | yes | | The task no longer applies |
+
+Rules: a repeated action is refused (409 on a stale version, 400 on a task already past that step) and
+records nothing. One open task per room. The setting `inspection_required` (default yes) is a
+`config_changes` row (entity `housekeeping_settings`, reason required); with it off a cleaned task
+is marked `inspection_waived`, `inspected_by` stays empty and the room reads Ready. No grants exist
+yet: until a role holds `rooms.housekeeping.*` nobody can use the endpoints.
 
 ## Retention (final review G5)
 

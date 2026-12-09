@@ -1251,6 +1251,7 @@ class ReservationsController extends AppController
         }
         // An invoice change the ledger refuses (e.g. a line on a settled
         // invoice) rolls the whole transition back and answers 400.
+        $housekeepingTaskId = null;
         try {
             $reservations->getConnection()->transactional(function () use (
                 $reservations,
@@ -1262,6 +1263,7 @@ class ReservationsController extends AppController
                 $refundReference,
                 $hasDeposits,
                 $moneyTaken,
+                &$housekeepingTaskId,
             ) {
                 // Lock, then check (build step 8): the second of two identical
                 // requests waits here, then finds the status already moved on,
@@ -1279,6 +1281,17 @@ class ReservationsController extends AppController
                 }
                 $invoices = $this->fetchTable('Invoices');
                 $chargePostedBefore = $invoices->invoiceForLine('reservation', (int)$reservation->id) !== null;
+                // Rooms R1 (H6): what the room reads as when a guest checks in, so a
+                // check-in into a room not Ready is on the record (a warning, never a block).
+                $cleanlinessAtCheckIn = null;
+                if ($transition === 'check-in' && $reservation->room_id) {
+                    /** @var \App\Model\Table\HousekeepingTasksTable $housekeeping */
+                    $housekeeping = $this->fetchTable('HousekeepingTasks');
+                    $cleanlinessAtCheckIn = $housekeeping->cleanlinessOf(
+                        (int)$reservation->property_id,
+                        [(int)$reservation->room_id],
+                    )[(int)$reservation->room_id]['cleanliness'] ?? null;
+                }
 
                 $reservation->set('status', $rule['to']);
                 // Log when the check-in/out *event* actually happened (distinct from
@@ -1299,6 +1312,22 @@ class ReservationsController extends AppController
                     $room = $rooms->get($reservation->room_id);
                     RoomsTable::setOccupied($room, $rule['room'] === 'occupied');
                     $rooms->saveOrFail($room);
+                }
+
+                // Rooms R1 (H2): a real check-out opens the room's cleaning task,
+                // inside this transaction (the task and its event commit or roll
+                // back with the check-out). It never refuses one: a room that
+                // already has an open task keeps it.
+                if ($transition === 'check-out' && $reservation->room_id) {
+                    /** @var \App\Model\Table\HousekeepingTasksTable $housekeeping */
+                    $housekeeping = $this->fetchTable('HousekeepingTasks');
+                    $reservations->lockRoom((int)$reservation->room_id, (int)$reservation->property_id);
+                    $housekeepingTaskId = $housekeeping->openForCheckout(
+                        $this->eventContext(),
+                        (int)$reservation->property_id,
+                        (int)$reservation->room_id,
+                        (int)$reservation->id,
+                    );
                 }
 
                 // The room charge is usually already posted from Mark paid
@@ -1396,6 +1425,9 @@ class ReservationsController extends AppController
                 if ($transition === 'check-in') {
                     $changes['early_check_in'] = (bool)$this->request->getData('early_check_in')
                         && $invoices->invoiceForLine('early_check_in', (int)$reservation->id) !== null;
+                    if ($cleanlinessAtCheckIn !== null) {
+                        $changes['room_cleanliness'] = $cleanlinessAtCheckIn;
+                    }
                 } elseif ($transition === 'check-out') {
                     $changes['room_charge_posted'] = !$chargePostedBefore
                         && $invoices->invoiceForLine('reservation', (int)$reservation->id) !== null;
@@ -1423,7 +1455,11 @@ class ReservationsController extends AppController
             throw new BadRequestException($e->getMessage());
         }
 
-        $this->respondWithReservation($reservation, 200);
+        $this->respondWithReservation(
+            $reservation,
+            200,
+            $transition === 'check-out' ? ['housekeeping_task_id' => $housekeepingTaskId] : [],
+        );
     }
 
     /**
@@ -3451,11 +3487,17 @@ class ReservationsController extends AppController
 
     /**
      * Answer with the reservation as the screens read it.
+     *
+     * @param array<string, mixed> $extra Fields to add to the answer (not stored), e.g. the check-out's task.
      */
-    private function respondWithReservation(Reservation $reservation, int $status): void
+    private function respondWithReservation(Reservation $reservation, int $status, array $extra = []): void
     {
         $this->response = $this->response->withStatus($status);
-        $this->set('reservation', $this->presented((int)$reservation->id));
+        $presented = $this->presented((int)$reservation->id);
+        foreach ($extra as $field => $value) {
+            $presented->set($field, $value);
+        }
+        $this->set('reservation', $presented);
         $this->viewBuilder()->setOption('serialize', ['reservation']);
     }
 

@@ -33,5 +33,7 @@ final class EventLedgers
         'TimeEntryEvents' => 'time_entry',
         // Timesheets: submit, approve, reopen (T1, slice 3).
         'TimesheetEvents' => 'timesheet',
+        // Rooms: cleaning tasks (R1).
+        'HousekeepingEvents' => 'housekeeping_task',
     ];
 }

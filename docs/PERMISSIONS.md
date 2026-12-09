@@ -103,6 +103,13 @@ several properties.
 | `rooms.room.update_status` | M, FD | Manager, Front Desk, Housekeeping, Maintenance | | Rooms |
 | `rooms.room.remove_from_service` | M | Manager | | Rooms |
 | `rooms.room.view_history` | M | Manager, Property Owner | | Rooms |
+| `rooms.housekeeping.view` | none | Manager, Front Desk, Housekeeping, Maintenance, Property Owner |  | Rooms |
+| `rooms.housekeeping.clean` | none | Manager, Front Desk, Housekeeping |  | Rooms |
+| `rooms.housekeeping.assign` | none | Manager |  | Rooms |
+| `rooms.housekeeping.inspect` | none | Manager |  | Rooms |
+| `rooms.housekeeping.send_back` | none | Manager | yes | Rooms |
+| `rooms.housekeeping.void` | none | Manager | yes | Rooms |
+| `rooms.housekeeping.view_history` | none | Manager, Property Owner |  | Rooms |
 | `inventory.item.view` | M, FD | Manager, Front Desk, Storekeeper, Property Owner | | Inventory |
 | `inventory.item.manage` | M | Manager, Storekeeper | | Inventory |
 | `inventory.category.manage` | M | Manager, Storekeeper | | Inventory |
@@ -119,6 +126,7 @@ several properties.
 | `settings.reservation_rule.manage` | M | Manager | yes | Settings |
 | `settings.payroll.view` | M | Manager, Property Owner | | Settings |
 | `settings.payroll.edit` | M | Manager | yes | Settings |
+| `settings.housekeeping.manage` | none | Manager | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
@@ -128,7 +136,7 @@ several properties.
 | `staff.time.correct` | M | Manager | yes | Staff |
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 
-58 permissions: 3 platform, 55 property.
+66 permissions: 3 platform, 63 property. The eight Rooms R1 permissions (`rooms.housekeeping.*`, `settings.housekeeping.manage`) are **held by no role** (holders `none`): their grants are a role-definition change that waits for approval, so the housekeeping endpoints are locked down by default until a later `RoleDefinitions::grant()` migration.
 
 ## Endpoint map
 
@@ -184,6 +192,14 @@ several properties.
 | `GET /rooms` | `rooms.room.view` | |
 | `POST /rooms/{id}/service` | `rooms.room.update_status` | Service availability (G4): `service_status` (in_service \| maintenance \| out_of_service) and `reason`. Starting maintenance and taking a room out of service need a reason; out of service, and back from it, also need `rooms.room.remove_from_service` (Managers). Recorded in `room_events` |
 | `GET /rooms/{id}/history` | `rooms.room.view_history` | A room's service history (G4, R1): before, after, who, why, request id. Managers only |
+| `GET /housekeeping/board`, `/housekeeping/tasks`, `/housekeeping/tasks/{id}`, `GET /housekeeping-settings` | `rooms.housekeeping.view` | Rooms R1. Room numbers and dates only, never a guest. **No role holds it yet** |
+| `GET /housekeeping/tasks/{id}/history` | `rooms.housekeeping.view_history` | Managers (once granted) |
+| `GET /housekeeping/assignees` | `rooms.housekeeping.assign` (or `.clean`) | People at this property who hold `.clean` |
+| `POST /housekeeping/tasks/{id}/assign` | `rooms.housekeeping.assign` (yourself: `.clean`) | The person must hold `.clean` here (400 otherwise); needs `version` |
+| `POST /housekeeping/tasks/{id}/start`, `/clean` | `rooms.housekeeping.clean` | Not on a task assigned to someone else unless you hold `.assign`. Not kept in read-only |
+| `POST /housekeeping/tasks/{id}/inspect` | `rooms.housekeeping.inspect` | **Never the person who cleaned it** (403) |
+| `POST /housekeeping/tasks/{id}/send-back`, `/void` | `rooms.housekeeping.send_back`, `rooms.housekeeping.void` | Need `reason` |
+| `PUT /housekeeping-settings` | `settings.housekeeping.manage` | Needs `reason`; recorded in `config_changes` (`housekeeping_settings`) |
 | `PATCH/PUT /rooms/{id}` | `rooms.room.update_status` | Changing number or type needs `settings.room.manage`. Occupancy can't be set by hand since G4 (R4): a different `status` is 400; service goes through `POST /rooms/{id}/service` |
 | `POST /rooms`, `DELETE /rooms/{id}` | `settings.room.manage` | |
 | `GET /inventory-items`, `/inventory-items/{id}`, `/inventory-categories`, `/stock-movements` | `inventory.item.view` | |

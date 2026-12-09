@@ -47,7 +47,26 @@ class RoomsController extends AppController
             $query->where(['Rooms.service_status' => $service]);
         }
 
-        $this->set('rooms', $query->all());
+        $list = $query->all()->toList();
+        // Rooms R1: what each room reads as (null: never had a cleaning task), only
+        // for someone who may see housekeeping, so everyone else's answer is unchanged.
+        if ($this->can(Permissions::ROOMS_HOUSEKEEPING_VIEW)) {
+            /** @var \App\Model\Table\HousekeepingTasksTable $tasks */
+            $tasks = $this->fetchTable('HousekeepingTasks');
+            $state = [];
+            $byProperty = [];
+            foreach ($list as $room) {
+                $byProperty[(int)$room->property_id][] = (int)$room->id;
+            }
+            foreach ($byProperty as $propertyId => $ids) {
+                $state += $tasks->cleanlinessOf($propertyId, $ids);
+            }
+            foreach ($list as $room) {
+                $room->set('cleanliness', $state[(int)$room->id]['cleanliness'] ?? null);
+            }
+        }
+
+        $this->set('rooms', $list);
         $this->viewBuilder()->setOption('serialize', ['rooms']);
     }
 
