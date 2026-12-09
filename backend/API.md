@@ -160,7 +160,7 @@ Reading it:
     paid totals, oldest first), `top_sellers` (7 days, menu items only, by quantity, max 5),
     `recent` (latest 6 orders).
   - `inventory` — `items`, `out_of_stock_count` (quantity ≤ 0), `low_stock_count` (≤
-    `reorder_level`), first 5 of each, and `most_used` (Σ `out` stock movements over 7 days, max
+    `reorder_level`), first 5 of each (each item: `id, name, unit, quantity, reorder_level, tracking_type`), and `most_used` (Σ `out` stock movements over 7 days, max
     5). A parent item with live sub-items is a container and is left out of the alerts.
   - `staff` / `activity` — **admin only, `null` for a receptionist**. `staff.members` = active
     admin/receptionist accounts with `actions_today`; `activity` = the latest 8 stock movements and
@@ -289,8 +289,10 @@ Reading it:
 - `GET|POST /api/inventory-categories` — create **owner/admin only**; a name already used by the
   property is rejected (case-insensitive, `InventoryCategoriesController::add()`).
 - `DELETE /api/inventory-categories/{id}` — **owner/admin only**; refused while items still use it.
-- `GET /api/inventory-items[?tracking_type=consumable|reusable][?q=][?top_level=1][?page=&limit=]`
+- `GET /api/inventory-items[?tracking_type=consumable|reusable][?stock=out|low][?q=][?top_level=1][?page=&limit=]`
   → `{items,children,total,page,limit}`.
+  - `stock=out|low` lists what Operations counts as out of stock (quantity ≤ 0) or low (above 0, at or
+    under `reorder_level`); an item with live sub-items is left out, as there. Anything else is 400.
   - `limit` is only clamped 5–100 when passed; omitting it (the Food & Orders stock-linking
     pickers and the item modal's parent-item dropdown do) returns a wide unpaginated window (1000).
   - `top_level=1` (the Consumables table when not searching) pages over top-level items only;
