@@ -255,6 +255,26 @@ return function (RouteBuilder $routes): void {
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->get('/time-entries/{id}/history', ['controller' => 'TimeEntries', 'action' => 'history'])
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Time keeping T1 (slice 3): a Manager's additions and corrections, and timesheets.
+        $builder->post('/time-entries', ['controller' => 'TimeCorrections', 'action' => 'add']);
+        $builder->patch('/time-entries/{id}', ['controller' => 'TimeCorrections', 'action' => 'edit'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/time-entries/{id}/void', ['controller' => 'TimeCorrections', 'action' => 'void'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/timesheets', ['controller' => 'Timesheets', 'action' => 'index']);
+        $sheetPatterns = ['user_id' => '\d+', 'period_start' => '\d{4}-\d{2}-\d{2}'];
+        $builder->get('/timesheets/{user_id}/{period_start}', ['controller' => 'Timesheets', 'action' => 'view'])
+            ->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
+        $builder->get(
+            '/timesheets/{user_id}/{period_start}/history',
+            ['controller' => 'Timesheets', 'action' => 'history'],
+        )->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
+        foreach (['submit', 'approve', 'reopen'] as $sheetAction) {
+            $builder->post(
+                '/timesheets/{user_id}/{period_start}/' . $sheetAction,
+                ['controller' => 'Timesheets', 'action' => $sheetAction],
+            )->setPatterns($sheetPatterns)->setPass(['user_id', 'period_start']);
+        }
         // Reservation Types phase 4: holds and no-shows.
         $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
         $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);

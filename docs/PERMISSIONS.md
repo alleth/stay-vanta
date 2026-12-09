@@ -165,6 +165,10 @@ several properties.
 | `POST /time/clock-out`, `POST /time/break-end` | `staff.time.clock` | Your own; **wind-down**: allowed in read-only (a clock-out then ends an open break) |
 | `POST /time/break-start` | `staff.time.clock` | Your own, only where a Manager turned breaks on. Not wind-down |
 | `GET /time-entries`, `GET /time-entries/{id}`, `GET /time-entries/{id}/history` | `staff.time.view` | Your own; anyone's at the property with `staff.time.view_all` (403 otherwise); another property's is 404 |
+| `POST /time-entries`, `PATCH /time-entries/{id}`, `POST /time-entries/{id}/void` | `staff.time.correct` | Needs `reason`; **never your own entry** (K1); a submitted or approved period refuses them. **Wind-down**: only a `PATCH` of `clocked_out_at` alone on an open entry works in read-only |
+| `GET /timesheets`, `GET /timesheets/{user_id}/{period_start}`, `…/history` | `staff.time.view` | Your own; anyone's with `staff.time.view_all` (403 otherwise); a leaver stays visible for the periods they belonged |
+| `POST /timesheets/{user_id}/{period_start}/submit` | `staff.time.clock` (yourself) or `staff.timesheet.approve` (someone else) | A finished period only; records both people when on someone's behalf. Not in read-only |
+| `POST …/approve`, `POST …/reopen` | `staff.timesheet.approve` | **Never your own** (K1); approve is refused for whoever prepared the submit; reopen needs `reason` |
 | `POST /reservations/{id}/rebook` | `front_desk.reservation.manage` | Needs `reason`; only a booking holding a deposit. Not wind-down |
 | `GET /reservations/{id}/no-show`, `POST /reservations/{id}/no-show` | `front_desk.reservation.manage` | Only a booking, from its check-in date; needs `reason` when posted charges are reversed. Not wind-down |
 | `POST /reservations`, `PATCH/PUT /reservations/{id}` (a booking), `POST /reservations/{id}/{transition}`, `POST /reservations/{id}/post-room-charge`, `POST /reservations/{id}/booking-reference` | `front_desk.reservation.manage` | |

@@ -90,10 +90,15 @@ class TimeEntriesTable extends Table
      * @param \Cake\Datasource\EntityInterface $entry A time entry with `breaks`.
      * @param string|null $userName The person's name.
      * @param \Cake\I18n\DateTime $now The moment open stretches are counted to.
+     * @param string|null $timesheetStatus The status of the timesheet holding its day (null: none).
      * @return array<string, mixed>
      */
-    public static function present(EntityInterface $entry, ?string $userName, DateTime $now): array
-    {
+    public static function present(
+        EntityInterface $entry,
+        ?string $userName,
+        DateTime $now,
+        ?string $timesheetStatus = null,
+    ): array {
         $in = self::moment($entry->get('clocked_in_at')) ?? $now;
         $out = self::moment($entry->get('clocked_out_at'));
         $end = $out ?? $now;
@@ -130,8 +135,7 @@ class TimeEntriesTable extends Table
             'minutes' => ['elapsed' => $elapsed, 'unpaid_break' => $unpaid, 'worked' => max(0, $elapsed - $unpaid)],
             'open_past_day' => $status === self::OPEN && $elapsed >= self::OPEN_PAST_DAY_MINUTES,
             'breaks' => $breaks,
-            // Timesheets arrive with slice 3.
-            'timesheet_status' => null,
+            'timesheet_status' => $timesheetStatus,
         ];
     }
 }

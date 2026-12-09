@@ -154,6 +154,10 @@ class OperationsController extends AppController
                 'maintenance_rooms' => $rooms['maintenance'],
                 'out_of_service_rooms' => $rooms['out_of_service'],
                 'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
+                'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
+                    ? $this->fetchTable('Timesheets')->find()
+                        ->where(['property_id' => $propertyId, 'status' => 'submitted'])->count()
+                    : null,
             ],
         ]);
         $this->viewBuilder()->setOption('serialize', ['operations']);
