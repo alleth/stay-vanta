@@ -244,6 +244,17 @@ return function (RouteBuilder $routes): void {
         $builder->get('/time-settings', ['controller' => 'TimeSettings', 'action' => 'view']);
         $builder->put('/time-settings', ['controller' => 'TimeSettings', 'action' => 'edit']);
         $builder->get('/pay-periods', ['controller' => 'TimeSettings', 'action' => 'periods']);
+        // Time keeping T1 (slice 2): clock in and out, breaks, and the entries they make.
+        $builder->get('/time/status', ['controller' => 'Time', 'action' => 'status']);
+        $builder->post('/time/clock-in', ['controller' => 'Time', 'action' => 'clockIn']);
+        $builder->post('/time/clock-out', ['controller' => 'Time', 'action' => 'clockOut']);
+        $builder->post('/time/break-start', ['controller' => 'Time', 'action' => 'breakStart']);
+        $builder->post('/time/break-end', ['controller' => 'Time', 'action' => 'breakEnd']);
+        $builder->get('/time-entries', ['controller' => 'TimeEntries', 'action' => 'index']);
+        $builder->get('/time-entries/{id}', ['controller' => 'TimeEntries', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/time-entries/{id}/history', ['controller' => 'TimeEntries', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         // Reservation Types phase 4: holds and no-shows.
         $builder->get('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'view']);
         $builder->patch('/reservation-rules', ['controller' => 'ReservationRules', 'action' => 'edit']);

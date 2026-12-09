@@ -330,10 +330,14 @@ final class Permissions
      * Permissions a read-only property may still use for named wind-down
      * actions only, never in general (AppController::authorizeWindDown()):
      * checking a guest out and posting the room charge of a stay that has
-     * started. New bookings, check-ins and edits stay refused.
+     * started. New bookings, check-ins and edits stay refused. Time keeping
+     * (T1, K7): clocking out and ending a break, and a Manager closing a
+     * forgotten open entry (`clocked_out_at` only); nothing else about time.
      */
     public const WIND_DOWN = [
         self::FRONT_DESK_RESERVATION_MANAGE,
+        self::STAFF_TIME_CLOCK,
+        self::STAFF_TIME_CORRECT,
     ];
 
     /**

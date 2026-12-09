@@ -12,7 +12,9 @@ use App\Model\Table\DepositEventsTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
 use App\Model\Table\ReservationsTable;
+use App\Model\Table\TimeEntriesTable;
 use Cake\Http\Exception\BadRequestException;
+use Cake\I18n\DateTime;
 
 /**
  * Operations: what is happening at the property right now (display only).
@@ -104,6 +106,7 @@ class OperationsController extends AppController
         $this->authorize(Permissions::OPERATIONS_TODAY_VIEW, 'Only Managers and Front Desk Staff can view Operations.');
         $propertyId = (int)$this->effectivePropertyId();
         $seesStaff = $this->can(Permissions::OPERATIONS_STAFF_VIEW);
+        $seesTime = $this->can(Permissions::STAFF_TIME_VIEW_ALL);
         $today = BusinessTime::todayString();
         $dayStart = BusinessTime::startOf($today);
         $dayEnd = BusinessTime::endOf($today);
@@ -137,6 +140,8 @@ class OperationsController extends AppController
             'inventory' => $inventory,
             'staff' => $seesStaff ? $this->staffSummary($propertyId, $dayStart, $dayEnd) : null,
             'activity' => $seesStaff ? $this->recentActivity($propertyId) : null,
+            // Time keeping (T1): who is on shift now; display only, for those who may see everyone's time.
+            'on_shift' => $seesTime ? $this->onShift($propertyId) : null,
             // Operational only — unpaid stays and open invoices are the
             // Revenue page's "To collect".
             'attention' => $reservationAttention + [
@@ -148,9 +153,60 @@ class OperationsController extends AppController
                 'low_stock' => $inventory['low_stock_count'],
                 'maintenance_rooms' => $rooms['maintenance'],
                 'out_of_service_rooms' => $rooms['out_of_service'],
+                'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
             ],
         ]);
         $this->viewBuilder()->setOption('serialize', ['operations']);
+    }
+
+    /**
+     * Who is on shift now (Time keeping T1): people with an open entry at this
+     * property, oldest first, and whether each is on a break. Display only.
+     *
+     * @return array{count: int, people: list<array<string, mixed>>}
+     */
+    private function onShift(int $propertyId): array
+    {
+        $entries = $this->fetchTable('TimeEntries')->find()
+            ->contain(['Breaks'])
+            ->where(['TimeEntries.property_id' => $propertyId, 'TimeEntries.status' => TimeEntriesTable::OPEN])
+            ->orderBy(['TimeEntries.clocked_in_at' => 'ASC', 'TimeEntries.id' => 'ASC'])
+            ->all()->toList();
+        $ids = array_values(array_unique(array_map(fn($e) => (int)$e->user_id, $entries)));
+        $names = $ids === [] ? [] : $this->fetchTable('Users')->find()->select(['id', 'name'])
+            ->where(['id IN' => $ids])->all()->combine('id', 'name')->toArray();
+
+        $people = [];
+        foreach ($entries as $entry) {
+            $onBreak = false;
+            foreach ((array)$entry->breaks as $break) {
+                if ($break->ended_at === null && $break->voided_at === null) {
+                    $onBreak = true;
+                }
+            }
+            $people[] = [
+                'user_id' => (int)$entry->user_id,
+                'name' => $names[$entry->user_id] ?? null,
+                'since' => TimeEntriesTable::iso($entry->clocked_in_at),
+                'on_break' => $onBreak,
+            ];
+        }
+
+        return ['count' => count($people), 'people' => $people];
+    }
+
+    /**
+     * Entries still open after 16 hours (K5), for the Needs attention panel.
+     */
+    private function openPastClockouts(int $propertyId): int
+    {
+        return $this->fetchTable('TimeEntries')->find()
+            ->where([
+                'TimeEntries.property_id' => $propertyId,
+                'TimeEntries.status' => TimeEntriesTable::OPEN,
+                'TimeEntries.clocked_in_at <=' => DateTime::now()
+                    ->subMinutes(TimeEntriesTable::OPEN_PAST_DAY_MINUTES)->format('Y-m-d H:i:s'),
+            ])->count();
     }
 
     /**

@@ -512,6 +512,27 @@ A `received` event for an earlier day, and a `voided` event, carry `changes.expo
 (`[{exported_at, exported_by, from, to}]`) when a collections export covering that day had already
 been made (G7); the key is absent otherwise.
 
+### time_entry_events (`TimeEntryEvents`)
+
+Time keeping (Time keeping T1, slice 2; contract `specs/timekeeping-t1-contract.md`). Subject
+`time_entry_id`; `staff_id` (a real column) is the person the entry is about. Written by
+`TimeController` in the same transaction as the change, **lock order: the person's `users` row first,
+then the entry**; one open entry per person across all properties. Every time comes from the server
+(a body that carries one is refused, 422, nothing recorded). Snapshot: `{time_entry_id, staff_id,
+business_date, user_name}`; `changes` holds before/after times and the `break_id`. **Clock events stay
+out of the Activity feed** (the Time screens show them); the manager types arrive with slice 3, with
+their reasons.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `clocked_in` | | | A person starts an entry at the server's time, on the hotel day of that moment |
+| `break_started` | | | A break begins (`changes.break_id`, `changes.paid` = the policy then) |
+| `break_ended` | | | A break ends; also when a clock-out in a read-only subscription ends an open break (`changes.closed_by_clock_out`) |
+| `clocked_out` | | | The open entry closes at the server's time |
+
+Rules: a repeated action is refused (400) and records nothing. An open entry can be closed by its
+person for 24 hours; after that only a Manager can (slice 3).
+
 ## Retention (final review G5)
 
 Approved 2026-10-09 as P1–P6. `App\Privacy\RetentionRoutine` (`bin/cake retention [--dry-run]

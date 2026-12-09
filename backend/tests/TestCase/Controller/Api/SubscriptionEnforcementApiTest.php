@@ -149,7 +149,11 @@ class SubscriptionEnforcementApiTest extends TestCase
         $this->assertContains('finance.invoice.settle', $me['permissions']);
         $this->assertContains('finance.invoice.refund', $me['permissions']);
         $this->assertNotContains('front_desk.reservation.manage', $me['permissions']);
-        $this->assertSame(['front_desk.reservation.manage'], $me['subscription']['wind_down']);
+        // Time keeping (T1): clocking out, ending a break and a Manager's close are wind-down too.
+        $this->assertSame(
+            ['front_desk.reservation.manage', 'staff.time.clock', 'staff.time.correct'],
+            $me['subscription']['wind_down'],
+        );
     }
 
     public function testARefusalNamesTheSubscriptionOnlyWhenItWithheldThePermission(): void
