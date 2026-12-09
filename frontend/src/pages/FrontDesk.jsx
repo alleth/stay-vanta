@@ -37,6 +37,8 @@ import RefundMethodSelect from '../components/RefundMethodSelect'
 import { newRefundKey } from '../utils/refunds'
 import ReservationHistory from '../components/ReservationHistory'
 import ReservationPrice from '../components/ReservationPrice'
+import HousekeepingTab from '../components/housekeeping/HousekeepingTab'
+import CleanlinessChip from '../components/housekeeping/Chip'
 import { DIRECT, WALK_IN, isChannelSource, sourceLabel } from '../utils/bookingLabels'
 import DepositFields from '../components/DepositFields'
 import { DepositList, RecordDepositModal, RefundDepositModal, VoidDepositModal } from '../components/ReservationDeposits'
@@ -851,6 +853,7 @@ export default function FrontDesk() {
                         ) : room.status !== 'occupied' && (
                           <Badge bg={ROOM_VARIANT.available}>{roomStatusLabel('available')}</Badge>
                         )}
+                        <CleanlinessChip value={room.cleanliness} short />
                       </div>
                     </div>
                     <div className="mb-2 text-sm text-muted">{room.room_type ?? 'Room'}</div>
@@ -931,6 +934,12 @@ export default function FrontDesk() {
             </div>
           </Tab>
 
+          {/* ---- Housekeeping (Rooms R1): only with its permission ---- */}
+          {can(P.ROOMS_HOUSEKEEPING_VIEW) && (
+            <Tab eventKey="housekeeping" title="Housekeeping">
+              <HousekeepingTab propertyId={propertyId} />
+            </Tab>
+          )}
         </Tabs>
         </>
       )}
