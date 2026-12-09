@@ -134,7 +134,8 @@ export default function Operations() {
               The Staff card never sizes the row: on desktop it's taken out of
               flow (absolute) and fills what POS/Inventory set, elsewhere it
               gets a fixed height; either way its feed scrolls inside. */}
-          <div className={`mb-8 grid grid-cols-1 gap-6 ${seesStaff && data.staff ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+          {/* Cards fill the row by width (a card wants about 19rem), so a wide screen shows three and a tablet two, whatever is shown (UI-013). */}
+          <div className="mb-8 grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-6">
             <section className="grid grid-rows-[auto_1fr]">
               <SectionTitle>POS overview</SectionTitle>
               <PosOverview pos={data.pos} />
