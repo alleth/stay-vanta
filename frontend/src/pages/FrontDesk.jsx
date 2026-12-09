@@ -10,6 +10,8 @@ import { formatMoney } from '../utils/format'
 import { matchGuests, listGuests } from '../api/guests'
 import ExportButton from '../components/ExportButton'
 import { SkeletonTable, SkeletonCards } from '../components/Skeleton'
+import NationalityField from '../components/NationalityField'
+import { nationalityForType, LOCAL_NATIONALITY } from '../utils/nationalities'
 import { SummaryGroup, SummaryRow } from '../components/StatCard'
 import { InvoicesPanel } from '../components/finance/InvoicesPanel'
 import { BILLING_STATE, roomStatusLabel, roomServiceLabel } from '../utils/roles'
@@ -1227,7 +1229,7 @@ function ReservationModal({
     channel_discount_value: reservation?.channel_discount_value ?? '',
     referral: Boolean(reservation?.discount_amount),
     discount_amount: reservation?.discount_amount ?? '',
-    guest_name: '', guest_type: 'local', nationality: '',
+    guest_name: '', guest_type: 'local', nationality: nationalityForType('local'),
     contact_number: '', email: '', address: '',
     // Optional: how long the booking is held (phase 4), the hotel's time.
     hold_until: holdInput(reservation?.hold_until),
@@ -1449,6 +1451,9 @@ function ReservationModal({
     total: estTotal,
   }
   const [guestId, setGuestId] = useState(null) // set when reusing an existing guest
+  // The picked guest's saved nationality: an existing guest keeps it, and it is
+  // sent only when the person changed it.
+  const [pickedNationality, setPickedNationality] = useState('')
   const [duplicates, setDuplicates] = useState(null)
   // Booking with a new guest despite look-alikes needs a reason (G3, GU3).
   const [newGuestReason, setNewGuestReason] = useState('')
@@ -1480,6 +1485,7 @@ function ReservationModal({
   // field the user then fills that was empty on file completes the record on save.
   function pickGuest(g) {
     setGuestId(g.id)
+    setPickedNationality(g.nationality ?? '')
     setDuplicates(null)
     setShowSug(false)
     setSuggestions([])
@@ -1506,7 +1512,7 @@ function ReservationModal({
       ...f,
       guest_name: '',
       guest_type: 'local',
-      nationality: '',
+      nationality: nationalityForType('local'),
       contact_number: '',
       email: '',
       address: '',
@@ -1545,7 +1551,11 @@ function ReservationModal({
     }))
     // Always sent too, so unticking the last one clears them.
     payload.extra_charges = pickedExtras.map((x) => ({ extra_charge_id: x.id, quantity: x.quantity }))
-    if (guestId) { payload.guest_id = guestId; delete payload.guest_name }
+    if (guestId) {
+      payload.guest_id = guestId
+      delete payload.guest_name
+      if ((payload.nationality ?? '') === pickedNationality) delete payload.nationality
+    }
     if (offersDeposit) {
       const amount = depositAmount(deposit, estTotal, suggestedPercent)
       if (amount > 0) payload.deposit = depositBody(deposit, amount, depositKey)
@@ -1926,14 +1936,16 @@ function ReservationModal({
             </Form.Group>
             <Form.Group className="mb-4 md:col-span-3">
               <Form.Label>Guest type</Form.Label>
-              <Form.Select value={form.guest_type} onChange={set('guest_type')}>
+              <Form.Select value={form.guest_type}
+                onChange={(e) => { const t = e.target.value; setForm((f) => ({ ...f, guest_type: t, nationality: guestId ? f.nationality : nationalityForType(t, f.nationality) })) }}>
                 <option value="local">Local</option>
                 <option value="foreign">Foreign</option>
               </Form.Select>
             </Form.Group>
             <Form.Group className="mb-4 md:col-span-4">
               <Form.Label>Nationality</Form.Label>
-              <Form.Control value={form.nationality} onChange={set('nationality')} placeholder="Optional" />
+              <NationalityField value={form.nationality} locked={form.guest_type === 'local' && (!guestId || form.nationality === LOCAL_NATIONALITY)}
+                onChange={(v) => setForm((f) => ({ ...f, nationality: v }))} />
             </Form.Group>
           </div>
           <div className="grid grid-cols-1 gap-x-6 md:grid-cols-12">

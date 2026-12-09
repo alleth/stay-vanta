@@ -10,6 +10,8 @@ import { describeError } from '../utils/apiError'
 import ExportButton from '../components/ExportButton'
 import GuestRecordHistory from '../components/GuestRecordHistory'
 import { useAuth } from '../context/AuthContext'
+import NationalityField from '../components/NationalityField'
+import { nationalityForType, LOCAL_NATIONALITY } from '../utils/nationalities'
 import { P } from '../auth/permissions'
 import { useSubmit } from '../hooks/useSubmit'
 import { ADMIN_NOTICES } from '../utils/adminNotices'
@@ -197,7 +199,7 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
   const [form, setForm] = useState({
     full_name: guest?.full_name ?? '',
     guest_type: guest?.guest_type ?? 'local',
-    nationality: guest?.nationality ?? '',
+    nationality: guest ? (guest.nationality ?? '') : nationalityForType('local'),
     address: guest?.address ?? '',
     contact_number: guest?.contact_number ?? '',
     email: guest?.email ?? '',
@@ -215,7 +217,10 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
     const force = forced.current
     let saved
     if (editing) {
-      saved = await updateGuest(guest.id, renaming ? { ...form, reason } : form)
+      // The saved nationality is sent only when the person changed it.
+      const { nationality, ...rest } = form
+      const changes = nationality === (guest.nationality ?? '') ? rest : form
+      saved = await updateGuest(guest.id, renaming ? { ...changes, reason } : changes)
     } else {
       if (!force) {
         // Warn before creating a look-alike guest (same name + email/contact).
@@ -279,14 +284,16 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
           <div className="grid grid-cols-2 gap-x-6">
             <Form.Group className="mb-4">
               <Form.Label>Type</Form.Label>
-              <Form.Select value={form.guest_type} onChange={set('guest_type')}>
+              <Form.Select value={form.guest_type}
+                onChange={(e) => { const t = e.target.value; setForm((f) => ({ ...f, guest_type: t, nationality: editing ? f.nationality : nationalityForType(t, f.nationality) })) }}>
                 <option value="local">Local</option>
                 <option value="foreign">Foreign</option>
               </Form.Select>
             </Form.Group>
             <Form.Group className="mb-4">
               <Form.Label>Nationality</Form.Label>
-              <Form.Control value={form.nationality} onChange={set('nationality')} placeholder="Optional" />
+              <NationalityField value={form.nationality} locked={form.guest_type === 'local' && (!editing || form.nationality === LOCAL_NATIONALITY)}
+                onChange={(v) => setForm((f) => ({ ...f, nationality: v }))} />
             </Form.Group>
           </div>
           <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
