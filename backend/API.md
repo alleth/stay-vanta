@@ -380,6 +380,33 @@ Reading it:
     `PUT {inspection_required, reason, version?}` (Manager, reason required, 409 stale, 400
     unchanged) is a `config_changes` row. With it off, cleaning a room makes it Ready at once and the
     task is `inspection_waived` (`inspected_by` stays null).
+- **Work orders (Rooms R2).** A repair or problem to fix, for a room or a common area (`location`
+  when `room_id` is null). **No role holds the new `rooms.workorder.*` permissions yet**, so every
+  endpoint below answers 403 until a later migration grants them. Another property's work order or
+  room is 404. A change needs the work order's `version` (409 when stale; a repeat is 400).
+  Statuses: `open` → `in_progress` → `done`; `void`; a done or void one can be reopened.
+  - `GET /api/work-orders[?status=active|all|open|in_progress|done|void&assigned_to=me|unassigned|ID&room_id=&priority=low|normal|urgent&page=]`
+    → `{work_orders, counts: {open, in_progress, done, void}, total, page}`; the default `active` is
+    open and in progress, urgent first, then the oldest. A work order: `{id, room_id, room_number,
+    location, title, description, priority, status, reported_by: {id, name}, assigned_to,
+    started_at, completed_by, completed_at, room_event_id, version, created, modified}`.
+  - `POST /api/work-orders {room_id | location, title, description?, priority?}` → 201
+    `{work_order}` (`rooms.workorder.report`; priority `normal` by default; an urgent one is recorded as
+    `reported_urgent` and reaches Activity). 400 without a room or a place.
+  - `GET /api/work-orders/{id}` → `{work_order}`; `GET …/{id}/history` → `{history: [{id, event, at,
+    actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}` (Manager).
+  - `GET /api/work-orders/assignees` → `{assignees: [{id, name}]}` (people holding
+    `rooms.workorder.update` here).
+  - `PATCH /api/work-orders/{id} {title?, description?, priority?, location?, version}` ·
+    `POST …/assign {assigned_to, version}` · `…/start {version}` · `…/complete {version}`
+    (`rooms.workorder.update`) → `{work_order}`. Completing never returns the room to service.
+  - `POST …/void {reason, version}` · `…/reopen {reason, version}` (`rooms.workorder.void`, Manager,
+    reason required) → `{work_order}`.
+  - `POST …/link-service {service_status, reason?, version}` (`rooms.workorder.update` plus
+    `rooms.room.update_status`; out of service also `rooms.room.remove_from_service`) →
+    `{work_order}`. Changes the room's service status through the same code as
+    `POST /rooms/{id}/service` (same reasons, one `room_events` row) and keeps its id in
+    `room_event_id`. 400 for a work order with no room or a void one.
 - `DELETE /api/rooms/{id}` — **owner/admin only**; refused if the room has reservations; removes
   room-specific rates.
 - `GET /api/room-rates[?room_id=]` · `POST /api/room-rates` · `PATCH|PUT /api/room-rates/{id}` —

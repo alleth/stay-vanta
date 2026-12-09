@@ -35,5 +35,7 @@ final class EventLedgers
         'TimesheetEvents' => 'timesheet',
         // Rooms: cleaning tasks (R1).
         'HousekeepingEvents' => 'housekeeping_task',
+        // Rooms: work orders (R2).
+        'WorkOrderEvents' => 'work_order',
     ];
 }

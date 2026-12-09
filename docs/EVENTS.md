@@ -591,6 +591,33 @@ records nothing. One open task per room. The setting `inspection_required` (defa
 is marked `inspection_waived`, `inspected_by` stays empty and the room reads Ready. No grants exist
 yet: until a role holds `rooms.housekeeping.*` nobody can use the endpoints.
 
+### work_order_events (`WorkOrderEvents`)
+
+Rooms R2 (contract `specs/rooms-housekeeping-contract.md`). Subject `work_order_id` (a repair or
+problem to fix); `room_id` is a real column, empty for a common area (then the order has a
+`location`). It is the why and who of a repair; it never changes a room's service status by itself.
+Written by `WorkOrdersController`, under a lock on the room row (if any) and then the work order row
+(lock order: reservation, room, work order). Snapshot: `{work_order_id, room_id, room_number, location,
+title, priority}`; `changes` holds before/after. **Only the exceptions are indexed** for Operations →
+Activity (`reported_urgent`, `voided`, `reopened`, `room_linked`); the routine steps are in the
+work order's history. An urgent report is recorded as `reported_urgent` instead of `reported`.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `reported` | | | A problem was reported (low or normal priority) |
+| `reported_urgent` | | | An urgent problem was reported (feed) |
+| `assigned` | | | The work order was given to someone holding `rooms.workorder.update` (`changes.assigned_to`) |
+| `started` | | | Open → In progress (fills `assigned_to` when empty) |
+| `updated` | | | Title, priority, description or place changed (`changes` before/after) |
+| `completed` | | | Open or In progress → Done; never returns the room to service |
+| `voided` | yes | | The work order no longer applies (feed) |
+| `reopened` | yes | | A done or void work order is open again (feed) |
+| `room_linked` | | | The room's service status was changed from the work order (`changes.room_event_id`, `changes.service_status`); the `room_events` row has its own reason (feed) |
+
+Rules: a repeated action is refused (409 on a stale version, 400 on a work order already past that
+step) and records nothing. No grants exist yet: until a role holds `rooms.workorder.*` nobody can
+use the endpoints.
+
 ## Retention (final review G5)
 
 Approved 2026-10-09 as P1–P6. `App\Privacy\RetentionRoutine` (`bin/cake retention [--dry-run]
