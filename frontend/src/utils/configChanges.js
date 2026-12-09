@@ -18,6 +18,8 @@ export const ENTITY_LABELS = {
   property: 'Property',
   deposit_date_rule: 'Deposit date limits',
   reservation_rule: 'Hold rules',
+  time_settings: 'Breaks',
+  pay_period: 'Pay period',
 }
 
 export const EVENT_LABELS = {
@@ -73,6 +75,14 @@ const FIELD_LABELS = {
   previous_month_until_day: 'Previous month open until day',
   hold_latest_days_before: 'Latest hold, days before check-in',
   hold_latest_time: 'Latest hold time',
+  breaks_enabled: 'Staff can record breaks',
+  breaks_paid: 'Breaks are paid',
+  period_type: 'Period type',
+  cutoff_1: 'First cut-off day',
+  cutoff_2: 'Second cut-off day',
+  week_start: 'Week starts on',
+  anchor_date: 'First day of a period',
+  effective_from: 'Starts',
 }
 
 const MONEY = new Set(['base_rate', 'amount', 'price', 'subscription_fee'])

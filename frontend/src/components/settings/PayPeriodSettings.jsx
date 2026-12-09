@@ -157,8 +157,9 @@ function SettingsForm({ settings, propertyId, canEdit, onSaved, onStale }) {
     if (breaksChanged) {
       body.breaks_enabled = breaksOn
       body.breaks_paid = breaksOn && breaksPaid
-      if (settings.version != null) body.version = settings.version
     }
+    // The server wants the current version on every save once a settings row exists.
+    if (settings.version != null) body.version = settings.version
     const next = await saveTimeSettings(body, propertyId)
     onSaved(next)
     return next
