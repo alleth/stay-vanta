@@ -11,15 +11,14 @@ one fixed before release, so the pattern stays visible.
 | | |
 | --- | --- |
 | **Status** | Fixed on main 2026-12-04 (`7346aba`, merged in #57); in production 2026-12-10 (`b63fd39`, #93) |
-| **Severity** | Low: a signed-in person with booking rights could record or move a stay to a date already past without holding the past-stay permission or giving the reason it needs; the person was still recorded as the actor; no cross-property access, no financial figure changed by the entry itself |
+| **Severity** | Low to medium: a signed-in person with booking rights could record or move a stay to a date already past without holding the past-stay permission or giving the reason it needs; the person was still recorded as the actor; no cross-property access |
 | **Found** | 2026-12-04, in the review of the Rebook change (#54) |
 | **Fixed** | Main 2026-12-04, `7346aba` (#57); production 2026-12-10, `b63fd39` (#93, deployed once its CI run was green) |
 | **Exploited** | Not yet determined: a read-only audit query is being run against production; this entry is updated with its result |
 
 **What was wrong.** The date rule on a reservation's `check_in` and `check_out` accepted spellings
 other than `YYYY-MM-DD`, while the check that decides whether a stay starts in the past read only
-that exact form. A date written another way was therefore saved but not recognised as past, so the
-permission and reason that a past stay needs were not asked for. The entry was still an ordinary
+that exact form. The permission and reason that a past stay needs were therefore not asked for. The entry was still an ordinary
 booking or edit in `reservation_events`, with its actor.
 
 **Fix.** `check_in` and `check_out` are accepted only as `YYYY-MM-DD` (a validator on
