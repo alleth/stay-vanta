@@ -7,4 +7,7 @@ export const TIME_NOTICES = {
   clockedOut: (entry, tz) => ({ kind: 'success', text: `Clocked out at ${formatClock(entry?.clocked_out_at, tz)}` }),
   breakStarted: () => ({ kind: 'success', text: 'Break started' }),
   breakEnded: () => ({ kind: 'success', text: 'Break ended' }),
+  timesheetSubmitted: () => ({ kind: 'success', text: 'Timesheet submitted' }),
+  timesheetApproved: (sheet) => ({ kind: 'success', text: `Timesheet approved${sheet?.user_name ? `: ${sheet.user_name}` : ''}` }),
+  timesheetReopened: (sheet) => ({ kind: 'success', text: `Timesheet reopened${sheet?.user_name ? `: ${sheet.user_name}` : ''}` }),
 }

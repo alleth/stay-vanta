@@ -46,3 +46,8 @@ export function formatMinutes(minutes) {
   if (h === 0) return `${m} min`
   return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`
 }
+
+/** The hotel's today (YYYY-MM-DD) plus `add` days. */
+export function hotelDay(timeZone, add = 0) {
+  return hotelDate(new Date(Date.now() + add * 86400000).toISOString(), timeZone)
+}

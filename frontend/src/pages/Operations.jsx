@@ -69,6 +69,8 @@ export default function Operations() {
   // Staff → Time, for people who can open Staff and see everyone's time.
   const openTime = can(P.STAFF_TIME_VIEW_ALL) && canOpen(navItem('/staff'), { scope, can })
     ? () => navigate('/staff?tab=time') : null
+  const openApprovals = can(P.STAFF_TIMESHEET_APPROVE) && canOpen(navItem('/staff'), { scope, can })
+    ? () => navigate('/staff?tab=time&view=timesheets&status=submitted') : null
   const jumpTo = (ref) => {
     ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     ref.current?.focus({ preventScroll: true })
@@ -113,7 +115,7 @@ export default function Operations() {
 
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
-            onOpenTime={openTime}
+            onOpenTime={openTime} onOpenApprovals={openApprovals}
             onPickInventory={() => jumpTo(inventoryRef)}
             onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })

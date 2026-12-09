@@ -3,7 +3,7 @@ import {
   Card, Table, Button, Badge, Modal, Form, Alert, Tabs, Tab,
 } from '../components/ui'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import TeamToday from '../components/time/TeamToday'
+import TeamTime from '../components/time/TeamTime'
 import { useAuth } from '../context/AuthContext'
 import { useProperty } from '../context/PropertyContext'
 import { useSubmit } from '../hooks/useSubmit'
@@ -140,7 +140,7 @@ export default function Staff() {
         </Tab>
         {canSeeTime && (
           <Tab eventKey="time" title="Time">
-            <TeamToday propertyId={propertyId} />
+            <TeamTime propertyId={propertyId} />
           </Tab>
         )}
         {canSeeHistory && (
