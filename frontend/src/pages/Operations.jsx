@@ -30,6 +30,25 @@ const REFRESH_MS = 5 * 60 * 1000
 // Manager + Front Desk Staff: today at the property —
 // rooms, arrivals/departures, collected today, what needs attention — then the
 // module summaries. Front Desk Staff get the same page minus Staff.
+// Quick actions (UI-008): each starts a process another module owns and shows only
+// to someone who may do it at their property (permission and scope, like the Hub).
+function QuickActions({ navigate }) {
+  const { can, scope } = useAuth()
+  const items = [
+    { label: 'New reservation', to: '/front-desk?new=1', ok: scope === 'property' && can(P.FRONT_DESK_RESERVATION_MANAGE) },
+    { label: 'Add staff', to: '/staff?new=1', ok: scope === 'property' && can(P.STAFF_ACCOUNT_MANAGE) },
+    { label: 'Open Finance', to: '/finance', ok: canOpen(navItem('/finance'), { scope, can }) },
+  ].filter((i) => i.ok)
+  if (items.length === 0) return null
+  return (
+    <div className="mb-6 flex flex-wrap gap-2" aria-label="Quick actions">
+      {items.map((i) => (
+        <Button key={i.to} size="sm" variant="outline-secondary" onClick={() => navigate(i.to)}>{i.label}</Button>
+      ))}
+    </div>
+  )
+}
+
 export default function Operations() {
   const { user, can, scope } = useAuth()
   const navigate = useNavigate()
@@ -103,6 +122,8 @@ export default function Operations() {
           </Button>
         </div>
       </div>
+
+      <QuickActions navigate={navigate} />
 
       {error && !data && <Alert variant="danger">{error}</Alert>}
       {!error && !data && <Loading />}
