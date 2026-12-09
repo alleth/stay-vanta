@@ -91,6 +91,12 @@ final class Permissions
     public const INVENTORY_ITEM_MANAGE = 'inventory.item.manage';
     public const INVENTORY_CATEGORY_MANAGE = 'inventory.category.manage';
     public const INVENTORY_STOCK_ADJUST = 'inventory.stock.adjust';
+    public const INVENTORY_COUNT_VIEW = 'inventory.count.view';
+    public const INVENTORY_COUNT_START = 'inventory.count.start';
+    public const INVENTORY_COUNT_SUBMIT = 'inventory.count.submit';
+    public const INVENTORY_COUNT_APPROVE = 'inventory.count.approve';
+    public const INVENTORY_COUNT_VIEW_HISTORY = 'inventory.count.view_history';
+    public const INVENTORY_COUNT_CONFIGURE = 'inventory.count.configure';
 
     // Settings
     public const SETTINGS_PROPERTY_VIEW = 'settings.property.view';
@@ -177,6 +183,12 @@ final class Permissions
         self::INVENTORY_ITEM_MANAGE,
         self::INVENTORY_CATEGORY_MANAGE,
         self::INVENTORY_STOCK_ADJUST,
+        self::INVENTORY_COUNT_VIEW,
+        self::INVENTORY_COUNT_START,
+        self::INVENTORY_COUNT_SUBMIT,
+        self::INVENTORY_COUNT_APPROVE,
+        self::INVENTORY_COUNT_VIEW_HISTORY,
+        self::INVENTORY_COUNT_CONFIGURE,
         self::SETTINGS_PROPERTY_VIEW,
         self::SETTINGS_CONFIGURATION_VIEW,
         self::SETTINGS_ROOM_MANAGE,
@@ -220,6 +232,7 @@ final class Permissions
         self::ROOMS_HOUSEKEEPING_SEND_BACK,
         self::ROOMS_HOUSEKEEPING_VOID,
         self::ROOMS_WORKORDER_VOID,
+        self::INVENTORY_COUNT_CONFIGURE,
         self::STAFF_TIME_CORRECT,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,
@@ -336,6 +349,14 @@ final class Permissions
         self::ROOMS_WORKORDER_UPDATE,
         self::ROOMS_WORKORDER_VOID,
         self::ROOMS_WORKORDER_VIEW_HISTORY,
+        // Stock counts (Inventory, approved 2026-12-10): the Manager approves, never
+        // their own count unless the small-hotel switch is on (4a).
+        self::INVENTORY_COUNT_VIEW,
+        self::INVENTORY_COUNT_START,
+        self::INVENTORY_COUNT_SUBMIT,
+        self::INVENTORY_COUNT_APPROVE,
+        self::INVENTORY_COUNT_VIEW_HISTORY,
+        self::INVENTORY_COUNT_CONFIGURE,
     ];
 
     /**
@@ -402,6 +423,9 @@ final class Permissions
             self::INVENTORY_ITEM_MANAGE,
             self::INVENTORY_CATEGORY_MANAGE,
             self::INVENTORY_STOCK_ADJUST,
+            self::INVENTORY_COUNT_VIEW,
+            self::INVENTORY_COUNT_START,
+            self::INVENTORY_COUNT_SUBMIT,
             ...self::EVERY_ROLE,
         ],
         'accountant' => [

@@ -37,5 +37,7 @@ final class EventLedgers
         'HousekeepingEvents' => 'housekeeping_task',
         // Rooms: work orders (R2).
         'WorkOrderEvents' => 'work_order',
+        // Inventory: stock counts (checking the shelf against the system).
+        'StockCountEvents' => 'stock_count',
     ];
 }
