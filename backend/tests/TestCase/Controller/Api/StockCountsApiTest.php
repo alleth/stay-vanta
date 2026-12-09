@@ -127,7 +127,7 @@ class StockCountsApiTest extends TestCase
     /**
      * @param array<string, mixed> $extra
      */
-    private function put(?string $token, int $countId, int $itemId, float|string $quantity, array $extra = []): void
+    private function putLine(?string $token, int $countId, int $itemId, float|string $quantity, array $extra = []): void
     {
         $this->callAs(
             $token ?? $this->storeToken,
@@ -147,7 +147,7 @@ class StockCountsApiTest extends TestCase
         $lines = $this->getTableLocator()->get('StockCountLines')->find()->where(['count_id' => $countId])->all();
         foreach ($lines as $line) {
             $item = (int)$line->inventory_item_id;
-            $this->put($token, $countId, $item, $quantities[$item] ?? $this->quantity($item));
+            $this->putLine($token, $countId, $item, $quantities[$item] ?? $this->quantity($item));
             $this->assertResponseOk((string)$this->_response->getBody());
         }
     }
@@ -288,7 +288,7 @@ class StockCountsApiTest extends TestCase
             }
         }
 
-        $this->put(null, $id, $this->rice, 8);
+        $this->putLine(null, $id, $this->rice, 8);
         $this->assertResponseOk();
         $answer = $this->responseJson();
         foreach ($blindLine as $key) {
@@ -365,7 +365,7 @@ class StockCountsApiTest extends TestCase
         $id = (int)$this->start(null, ['scope_category_id' => $this->foodCategory])['count']['id'];
         $this->countAll($id, [$this->rice => 8]);
         // A second Manager corrects one line (they hold the start permission too), then the Storekeeper submits.
-        $this->put($this->admin2Token, $id, $this->soda, 19);
+        $this->putLine($this->admin2Token, $id, $this->soda, 19);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->submit($id);
         $this->approve($id, [
@@ -522,7 +522,7 @@ class StockCountsApiTest extends TestCase
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->assertSame('open', $this->responseJson()['count']['status']);
         $this->assertSame(2, $this->responseJson()['count']['lines_counted'], 'the lines keep their entries');
-        $this->put(null, $id, $this->rice, 9);
+        $this->putLine(null, $id, $this->rice, 9);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->submit($id);
         $this->assertResponseOk((string)$this->_response->getBody());
@@ -533,7 +533,7 @@ class StockCountsApiTest extends TestCase
     public function testACountIsSubmittedOnlyWhenEveryLineIsCounted(): void
     {
         $id = (int)$this->start(null, ['scope_category_id' => $this->foodCategory])['count']['id'];
-        $this->put(null, $id, $this->rice, 10);
+        $this->putLine(null, $id, $this->rice, 10);
         $this->submit($id);
         $this->assertResponseCode(400);
         $this->assertStringContainsString('1 item is not counted', (string)$this->_response->getBody());
@@ -543,11 +543,11 @@ class StockCountsApiTest extends TestCase
     public function testLinesNeedAValidQuantityAndTheCurrentVersion(): void
     {
         $id = (int)$this->start(null, ['scope_category_id' => $this->foodCategory])['count']['id'];
-        $this->put(null, $id, $this->rice, -1);
+        $this->putLine(null, $id, $this->rice, -1);
         $this->assertResponseCode(400);
-        $this->put(null, $id, $this->rice, 'many');
+        $this->putLine(null, $id, $this->rice, 'many');
         $this->assertResponseCode(400);
-        $this->put(null, $id, $this->rice, 8, ['note' => str_repeat('x', 501)]);
+        $this->putLine(null, $id, $this->rice, 8, ['note' => str_repeat('x', 501)]);
         $this->assertResponseCode(400);
         $this->callAs($this->storeToken, 'PUT', "/api/stock-counts/$id/lines/{$this->rice}", ['counted_quantity' => 8]);
         $this->assertResponseCode(400, 'version is required');
@@ -559,13 +559,13 @@ class StockCountsApiTest extends TestCase
             'counted_quantity' => 5, 'version' => 1,
         ]);
         $this->assertResponseCode(404, 'an item outside the count');
-        $this->put(null, $id, $this->rice, 8, ['note' => 'Two bags torn']);
+        $this->putLine(null, $id, $this->rice, 8, ['note' => 'Two bags torn']);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->assertSame('Two bags torn', $this->responseJson()['line']['note']);
         $this->assertSame(2, $this->responseJson()['line']['version']);
         $this->assertSame($this->storeId, $this->responseJson()['line']['counted_by']['id']);
         // The same counter may change it, and the first entry stays in the history.
-        $this->put(null, $id, $this->rice, 9);
+        $this->putLine(null, $id, $this->rice, 9);
         $this->assertSame(9.0, $this->responseJson()['line']['counted_quantity']);
         $changes = array_map(fn($e) => $e->changes['counted'], $this->events($id, 'line_counted'));
         $this->assertEquals([[null, 8.0], [8.0, 9.0]], $changes);
@@ -634,7 +634,7 @@ class StockCountsApiTest extends TestCase
     public function testAReusableCountMovesTheShelfNeverTheOwnedTotal(): void
     {
         $id = (int)$this->start(null, ['scope_category_id' => $this->linenCategory])['count']['id'];
-        $this->put(null, $id, $this->hanger, 7);
+        $this->putLine(null, $id, $this->hanger, 7);
         $this->assertResponseCode(400, 'more on the shelf than owned');
         $this->countAll($id, [$this->hanger => 3]);
         $this->submit($id);
@@ -789,7 +789,7 @@ class StockCountsApiTest extends TestCase
         $this->assertResponseOk();
         $this->approve($id, [['item_id' => $this->rice, 'category' => 'lost']]);
         $this->assertResponseCode(403);
-        $this->put(null, $id, $this->rice, 9);
+        $this->putLine(null, $id, $this->rice, 9);
         $this->assertResponseCode(403);
         $this->assertSame([], $this->movementsFor($this->rice));
     }

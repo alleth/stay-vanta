@@ -156,7 +156,7 @@ class StockCountsController extends AppController
                     }
                     $now = new DateTime();
                     $count = $counts->newEmptyEntity();
-                    $count->set([
+                    $count->patch([
                         'property_id' => $propertyId,
                         'scope_category_id' => $scope,
                         'status' => Counts::OPEN,
@@ -255,7 +255,7 @@ class StockCountsController extends AppController
                 }
                 $before = $line->counted_quantity !== null ? (float)$line->counted_quantity : null;
                 $expected = (float)$item->quantity;
-                $line->set([
+                $line->patch([
                     'expected_quantity' => $expected,
                     'counted_quantity' => $quantity,
                     'counted_by' => $me,
@@ -306,7 +306,7 @@ class StockCountsController extends AppController
                     . ' not counted yet. Count an item that is not there as 0.',
                 );
             }
-            $count->set([
+            $count->patch([
                 'status' => Counts::SUBMITTED,
                 'submitted_by' => (int)$this->currentUser->id,
                 'submitted_at' => new DateTime(),
@@ -330,7 +330,7 @@ class StockCountsController extends AppController
             if ($count->get('status') !== Counts::SUBMITTED) {
                 throw new BadRequestException('Only a submitted count can be sent back.');
             }
-            $count->set([
+            $count->patch([
                 'status' => Counts::OPEN,
                 'submitted_by' => null,
                 'submitted_at' => null,
@@ -355,7 +355,7 @@ class StockCountsController extends AppController
             if (!in_array($from, Counts::IN_PROGRESS, true)) {
                 throw new BadRequestException('Only a count still in progress can be voided.');
             }
-            $count->set([
+            $count->patch([
                 'status' => Counts::VOID,
                 'open_property_id' => null,
                 'decided_by' => (int)$this->currentUser->id,
@@ -567,7 +567,7 @@ class StockCountsController extends AppController
                     . '). Send the count back to be recounted.',
                 );
             }
-            $line->set([
+            $line->patch([
                 'reason_category' => $reason['category'],
                 'reason_text' => $reason['text'],
                 'movement_id' => (int)$movement->id,
@@ -586,7 +586,7 @@ class StockCountsController extends AppController
             ];
         }
 
-        $count->set([
+        $count->patch([
             'status' => Counts::APPROVED,
             'open_property_id' => null,
             'decided_by' => $me,
@@ -932,7 +932,7 @@ class StockCountsController extends AppController
             'count_id',
             'total' => $query->func()->count('*'),
             'counted' => $query->func()->count('counted_quantity'),
-            'differences' => $query->newExpr('SUM(counted_quantity <> expected_quantity)'),
+            'differences' => $query->expr('SUM(counted_quantity <> expected_quantity)'),
         ])->where(['count_id IN' => $countIds])->groupBy(['count_id'])->disableHydration()->all();
         $out = [];
         foreach ($rows as $r) {
