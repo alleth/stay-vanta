@@ -113,40 +113,28 @@ export const noShowPreview = (id) =>
 export const markNoShow = (id, reason) =>
   client.post(`/reservations/${id}/no-show`, reason ? { reason } : {}).then((r) => r.data.reservation)
 
-// One reservation read again, or null. The API has no single-reservation read,
-// so it is found in the list: the bookings on its check-in day, else the
-// cancelled ones and the no-shows (the day's list leaves both out).
-export async function findReservation(reservation, propertyId) {
-  const ended = [{ status: 'cancelled' }, { status: 'no_show' }]
-  const filters = ended.some((f) => f.status === reservation.status)
-    ? [{ status: reservation.status }]
-    : [{ on_date: String(reservation.check_in).slice(0, 10) }, ...ended]
-  for (const filter of filters) {
-    for (let page = 1; ; page += 1) {
-      const result = await pageReservations(propertyId, { ...filter, page, limit: 100 })
-      const found = result.reservations.find((r) => r.id === reservation.id)
-      if (found) return found
-      if (result.reservations.length === 0 || page * result.limit >= result.total) break
-    }
+// One reservation by id (GET /reservations/{id}), or null when it is not there:
+// another property's, or deleted (404).
+export async function getReservation(id, propertyId) {
+  try {
+    const r = await client.get(`/reservations/${id}`, { params: withProp({}, propertyId) })
+    return r.data.reservation
+  } catch (ex) {
+    if (ex?.response?.status === 404) return null
+    throw ex
   }
-  return null
 }
+
+// A reservation read again, or null.
+export const findReservation = (reservation, propertyId) => getReservation(reservation.id, propertyId)
 
 // Rebook: closes a booking that holds a deposit and makes a new one in one
 // step; the guest is kept and the deposits move. → {reservation, previous}
 export const rebookReservation = (id, data, propertyId) =>
   client.post(`/reservations/${id}/rebook`, withProp(data, propertyId)).then((r) => r.data)
 
-// The other side of a Rebook, by id, or null. No single-reservation read and no
-// date to narrow by, so the list is paged through.
-export async function findReservationById(id, propertyId, filter = {}) {
-  for (let page = 1; ; page += 1) {
-    const result = await pageReservations(propertyId, { ...filter, page, limit: 100 })
-    const found = result.reservations.find((r) => r.id === id)
-    if (found) return found
-    if (result.reservations.length === 0 || page * result.limit >= result.total) return null
-  }
-}
+// The other side of a Rebook, by id, or null.
+export const findReservationById = (id, propertyId) => getReservation(id, propertyId)
 
 // Deposits: money taken for a reservation. Recording returns the reservation
 // with its deposits; a Manager's refund returns the deposit.
