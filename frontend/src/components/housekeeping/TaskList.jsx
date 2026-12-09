@@ -14,8 +14,6 @@ import { notify } from '../../utils/notify'
 import { HK_NOTICES, ageText } from '../../utils/housekeeping'
 import { formatDay } from '../../utils/hotelTime'
 
-const stateOf = (t) => (t.status === 'in_progress' ? 'cleaning' : t.status === 'cleaned' ? 'cleaned' : t.status === 'inspected' ? 'ready' : t.status === 'void' ? 'void' : 'dirty')
-
 // One task as a card: room number large, one primary button for the next step.
 // `mode` 'clean' is the housekeeper's list; 'inspect' the Manager's queue of cleaned rooms.
 function TaskCard({ task, mode, busyId, readOnly, onAct, onAssign, onFail, onVoid, nowMs }) {
@@ -34,7 +32,7 @@ function TaskCard({ task, mode, busyId, readOnly, onAct, onAssign, onFail, onVoi
           </div>
           <div className="flex flex-wrap justify-end gap-1">
             {task.arrival_today && <Badge bg="danger">Arriving today</Badge>}
-            <CleanlinessChip value={stateOf(task)} short />
+            {task.status === 'void' ? <Badge bg="secondary">Void</Badge> : <CleanlinessChip value={task.cleanliness} short />}
           </div>
         </div>
         <div className="mt-2 text-sm text-muted">
@@ -135,6 +133,8 @@ export default function TaskList({ propertyId, mode }) {
   if (error && !data) return <Alert variant="danger">{error}</Alert>
   if (!data) return <SkeletonCards count={3} />
   const c = data.counts
+  // A waived task (inspection off) is already Ready: it never waits in the inspection queue.
+  const shown = mode === 'inspect' ? data.tasks.filter((t) => !t.inspection_waived) : data.tasks
   return (
     <div>
       {mode === 'clean' && (
@@ -150,12 +150,12 @@ export default function TaskList({ propertyId, mode }) {
       </p>
       {readOnly && <p className="mb-3 text-sm text-muted">Your subscription is read-only.</p>}
       {error && <Alert variant="danger">{error}</Alert>}
-      {data.tasks.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="py-6 text-center text-sm"><span aria-hidden className="mr-1.5 text-emerald-700 dark:text-emerald-400">✓</span>
           {mode === 'inspect' ? 'No rooms are waiting for inspection.' : 'Nothing to clean right now.'}</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {data.tasks.map((t) => (
+          {shown.map((t) => (
             <TaskCard key={t.id} task={t} mode={mode} busyId={busyId} readOnly={readOnly} nowMs={nowMs}
               onAct={act} onAssign={setAssigning} onFail={setFailing} onVoid={setVoiding} />
           ))}
