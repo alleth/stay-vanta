@@ -448,7 +448,10 @@ class HousekeepingController extends AppController
                 $tasks->saveOrFail($task, ['atomic' => false]);
                 /** @var \App\Model\Table\HousekeepingEventsTable $events */
                 $events = $this->fetchTable('HousekeepingEvents');
-                $events->record($context, $type, $task, ['changes' => $changes]);
+                $events->record($context, $type, $task, [
+                    'columns' => ['room_id' => (int)$task->get('room_id')],
+                    'changes' => $changes,
+                ]);
             },
         );
         $this->respondWithTask($id);

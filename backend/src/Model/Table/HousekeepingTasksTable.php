@@ -111,6 +111,7 @@ class HousekeepingTasksTable extends Table
         /** @var \App\Model\Table\HousekeepingEventsTable $events */
         $events = TableRegistry::getTableLocator()->get('HousekeepingEvents');
         $events->record($context, HousekeepingEventsTable::TASK_CREATED, $task, [
+            'columns' => ['room_id' => $roomId],
             'changes' => ['reservation_id' => $reservationId, 'status' => [null, self::DIRTY]],
         ]);
 
