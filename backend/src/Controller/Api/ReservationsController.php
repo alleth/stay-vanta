@@ -3433,6 +3433,23 @@ class ReservationsController extends AppController
     }
 
     /**
+     * GET /api/reservations/{id} — one reservation, shaped like a row of the list (quote,
+     * deposits, billing state, who booked it). Another property's, or a deleted one, is 404.
+     */
+    public function view(int $id): void
+    {
+        $this->request->allowMethod('get');
+        $this->authorize(Permissions::FRONT_DESK_RESERVATION_VIEW);
+        $reservations = $this->fetchTable('Reservations');
+        $found = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))->firstOrFail();
+        $reservation = $this->presented((int)$found->id);
+        $reservation->set('booked_by', $this->bookedBy([(int)$found->id])[(int)$found->id] ?? null);
+
+        $this->set('reservation', $reservation);
+        $this->viewBuilder()->setOption('serialize', ['reservation']);
+    }
+
+    /**
      * Answer with the reservation as the screens read it.
      */
     private function respondWithReservation(Reservation $reservation, int $status): void

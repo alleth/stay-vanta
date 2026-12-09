@@ -81,6 +81,7 @@ class PermissionMatrixApiTest extends TestCase
         // Front Desk
         ['GET', '/api/reservations', 'front_desk.reservation.view'],
         ['GET', '/api/reservations/stats', 'front_desk.reservation.view'],
+        ['GET', '/api/reservations/{id}', 'front_desk.reservation.view'],
         ['POST', '/api/reservations', 'front_desk.reservation.manage'],
         ['GET', '/api/reservations/{id}/history', 'front_desk.reservation.view'],
         ['GET', '/api/reservations/{id}/price', 'front_desk.reservation.view'],

@@ -147,7 +147,7 @@ several properties.
 | `GET /deposit-date-check` | `finance.deposit.record` | Whether a received date is allowed; covering exports (any day) shown to those who may backdate. `for=void` needs `finance.deposit.void` instead |
 | `GET /deposit-date-rules` | `settings.configuration.view` | |
 | `PATCH /deposit-date-rules` | `settings.deposit_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
-| `GET /reservations`, `GET /reservations/stats` | `front_desk.reservation.view` | |
+| `GET /reservations`, `GET /reservations/stats`, `GET /reservations/{id}` | `front_desk.reservation.view` | |
 | `GET /reservation-rules` | `front_desk.reservation.view` | How long a booking may be held; no names of who changed it |
 | `PATCH /reservation-rules` | `settings.reservation_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
 | `POST /reservations/{id}/rebook` | `front_desk.reservation.manage` | Needs `reason`; only a booking holding a deposit. Not wind-down |

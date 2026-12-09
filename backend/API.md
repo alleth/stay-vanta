@@ -377,6 +377,9 @@ Reading it:
   window (booked/checked-in always; checked-out/cancelled/no-show only if that happened on/after it);
   `on_date` = stays touching the date, cancellations and no-shows left out (Calendar tab). `limit` is clamped 5–100 only
   when passed; omitted, it's the old wide window (200) — Food & Orders' checked-in picker relies on it.
+- `GET /api/reservations/{id}` (`front_desk.reservation.view`) → `{reservation}`: the same shape as a
+  row of the list above (`quote`, deposits, `room_charge_invoice`, `billing_state`, `booked_by`).
+  Another property's reservation and a deleted one are 404.
 - `GET /api/reservations/stats` → `{booked, checked_out_today, cancelled_today, no_shows_today,
   not_billed, open_invoices}` (Front Desk summary cards, counted in the database; `not_billed` = the
   `billing=not_billed` set above; `open_invoices` = the property's invoices not yet settled, of any
