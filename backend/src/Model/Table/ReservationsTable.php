@@ -72,6 +72,22 @@ class ReservationsTable extends Table
     }
 
     /**
+     * A stay date is written YYYY-MM-DD (the date rule alone also takes
+     * "2026-1-5").
+     *
+     * @return array<string, mixed>
+     */
+    private static function dateFormat(): array
+    {
+        return [
+            'rule' => fn(mixed $value): bool => $value instanceof Date
+                || (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $value) === 1),
+            'message' => 'Write the date as YYYY-MM-DD.',
+            'last' => true,
+        ];
+    }
+
+    /**
      * Field validation for a reservation.
      */
     public function validationDefault(Validator $validator): Validator
@@ -105,11 +121,13 @@ class ReservationsTable extends Table
 
         $validator
             ->date('check_in')
+            ->add('check_in', 'format', self::dateFormat())
             ->requirePresence('check_in', 'create')
             ->notEmptyDate('check_in');
 
         $validator
             ->date('check_out')
+            ->add('check_out', 'format', self::dateFormat())
             ->requirePresence('check_out', 'create')
             ->notEmptyDate('check_out')
             ->add('check_out', 'after', [
