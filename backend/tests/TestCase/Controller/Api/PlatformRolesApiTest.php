@@ -199,6 +199,56 @@ class PlatformRolesApiTest extends TestCase
         $this->assertSame(1, $this->getTableLocator()->get('Roles')->find()->where(['kind' => 'custom'])->count());
     }
 
+    public function testNamesAndCodesOfComingBuiltInRolesAreReserved(): void
+    {
+        // A built-in's display name is refused at creation, whatever its case or spacing.
+        foreach (['Housekeeping', 'cashier', '  Property   Owner ', 'POS Cashier', 'STOREKEEPER'] as $name) {
+            $this->callAs($this->ownerToken, 'POST', '/api/platform/roles', [
+                'name' => $name, 'permissions' => [Permissions::FINANCE_INVOICE_VIEW], 'reason' => 'x',
+            ]);
+            $this->assertResponseCode(400, $name);
+        }
+        $this->assertSame(0, $this->getTableLocator()->get('Roles')->find()->where(['kind' => 'custom'])->count());
+
+        // A name that merely slugs to a reserved code is allowed but never takes the code.
+        $codes = [];
+        foreach (['Housekeeping!', 'Accountant?', 'Property_Owner', 'Maintenance.'] as $name) {
+            $codes[] = $this->create(['name' => $name, 'permissions' => [Permissions::FINANCE_INVOICE_VIEW]])['code'];
+        }
+        $this->assertSame(['housekeeping-2', 'accountant-2', 'property-owner', 'maintenance-2'], $codes);
+        foreach ($codes as $code) {
+            $this->assertNotContains($code, RoleDefinitions::RESERVED_CODES);
+        }
+
+        // Renaming one to a reserved name is refused too.
+        $role = $this->detail((int)$this->getTableLocator()->get('Roles')->find()->where(['code' => 'housekeeping-2'])->firstOrFail()->id);
+        $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
+            'name' => 'Cashier', 'version' => $role['version'], 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+    }
+
+    public function testTheTierMarkerPermissionCannotBeGivenToACustomRole(): void
+    {
+        $marker = 'staff.manager.oversee';
+        $this->callAs($this->ownerToken, 'POST', '/api/platform/roles', [
+            'name' => 'Above Manager', 'permissions' => [Permissions::FINANCE_INVOICE_VIEW, $marker], 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('Property Owner role only', (string)$this->_response->getBody());
+
+        $role = $this->create(['name' => 'Plain', 'permissions' => [Permissions::FINANCE_INVOICE_VIEW]]);
+        $this->callAs($this->ownerToken, 'PATCH', "/api/platform/roles/{$role['id']}", [
+            'permissions' => [Permissions::FINANCE_INVOICE_VIEW, $marker], 'version' => $role['version'], 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('Property Owner role only', (string)$this->_response->getBody());
+        $this->assertSame([Permissions::FINANCE_INVOICE_VIEW], array_column(array_filter(
+            $this->detail($role['id'])['permissions'],
+            fn($p) => $p['held'],
+        ), 'permission'));
+    }
+
     public function testAnEditIsPreviewedRecordedAndRefusedWhenStale(): void
     {
         $role = $this->create(['name' => 'Desk Lead', 'copy_from' => $this->deskRoleId]);
