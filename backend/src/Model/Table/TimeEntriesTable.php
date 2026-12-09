@@ -42,7 +42,7 @@ class TimeEntriesTable extends Table
         $this->hasMany('Breaks', [
             'className' => 'TimeBreaks',
             'foreignKey' => 'time_entry_id',
-            'sort' => ['TimeBreaks.started_at' => 'ASC', 'TimeBreaks.id' => 'ASC'],
+            'sort' => ['Breaks.started_at' => 'ASC', 'Breaks.id' => 'ASC'],
         ]);
     }
 
