@@ -1581,11 +1581,11 @@ function ReservationModal({
   // The other side of a Rebook.
   const [opening, setOpening] = useState(null)
   const [openError, setOpenError] = useState(null)
-  async function openLinked(id, filter) {
+  async function openLinked(id) {
     setOpening(id)
     setOpenError(null)
     try {
-      const found = await findReservationById(id, propertyId, filter)
+      const found = await findReservationById(id, propertyId)
       if (found) onOpen(found)
       else setOpenError(`Reservation #${id} is not in the list.`)
     } catch (ex) {
@@ -2195,13 +2195,13 @@ function ReservationModal({
               {rebooked && (
                 <div className="mt-4 space-y-2 border-t border-line pt-4 text-sm">
                   {[
-                    [reservation.rebooked_from_id, 'Replaces reservation', { status: 'cancelled' }],
-                    [reservation.rebooked_to_id, 'Rebooked as reservation', {}],
-                  ].map(([id, label, filter]) => id && (
+                    [reservation.rebooked_from_id, 'Replaces reservation'],
+                    [reservation.rebooked_to_id, 'Rebooked as reservation'],
+                  ].map(([id, label]) => id && (
                     <div key={label} className="flex flex-wrap items-center gap-2">
                       <span>{label} #{id}</span>
                       <Button size="sm" variant="outline-secondary" busy={opening === id} busyText="Opening…"
-                        disabled={opening !== null || busy} onClick={() => openLinked(id, filter)}>
+                        disabled={opening !== null || busy} onClick={() => openLinked(id)}>
                         Open #{id}
                       </Button>
                     </div>
