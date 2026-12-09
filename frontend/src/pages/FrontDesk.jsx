@@ -9,6 +9,8 @@ import { P } from '../auth/permissions'
 import { formatMoney } from '../utils/format'
 import { matchGuests, listGuests } from '../api/guests'
 import { SkeletonTable, SkeletonCards } from '../components/Skeleton'
+import NationalityField from '../components/NationalityField'
+import { nationalityForType } from '../utils/nationalities'
 import { SummaryGroup, SummaryRow } from '../components/StatCard'
 import { InvoicesPanel } from '../components/finance/InvoicesPanel'
 import { BILLING_STATE, roomStatusLabel, roomServiceLabel } from '../utils/roles'
@@ -1221,7 +1223,7 @@ function ReservationModal({
     channel_discount_value: reservation?.channel_discount_value ?? '',
     referral: Boolean(reservation?.discount_amount),
     discount_amount: reservation?.discount_amount ?? '',
-    guest_name: '', guest_type: 'local', nationality: '',
+    guest_name: '', guest_type: 'local', nationality: nationalityForType('local'),
     contact_number: '', email: '', address: '',
     // Optional: how long the booking is held (phase 4), the hotel's time.
     hold_until: holdInput(reservation?.hold_until),
@@ -1481,7 +1483,7 @@ function ReservationModal({
       ...f,
       guest_name: g.full_name,
       guest_type: g.guest_type ?? f.guest_type,
-      nationality: g.nationality ?? '',
+      nationality: nationalityForType(g.guest_type ?? f.guest_type, g.nationality ?? ''),
       contact_number: g.contact_number ?? '',
       email: g.email ?? '',
       address: g.address ?? '',
@@ -1500,7 +1502,7 @@ function ReservationModal({
       ...f,
       guest_name: '',
       guest_type: 'local',
-      nationality: '',
+      nationality: nationalityForType('local'),
       contact_number: '',
       email: '',
       address: '',
@@ -1920,14 +1922,16 @@ function ReservationModal({
             </Form.Group>
             <Form.Group className="mb-4 md:col-span-3">
               <Form.Label>Guest type</Form.Label>
-              <Form.Select value={form.guest_type} onChange={set('guest_type')}>
+              <Form.Select value={form.guest_type}
+                onChange={(e) => { const t = e.target.value; setForm((f) => ({ ...f, guest_type: t, nationality: nationalityForType(t, f.nationality) })) }}>
                 <option value="local">Local</option>
                 <option value="foreign">Foreign</option>
               </Form.Select>
             </Form.Group>
             <Form.Group className="mb-4 md:col-span-4">
               <Form.Label>Nationality</Form.Label>
-              <Form.Control value={form.nationality} onChange={set('nationality')} placeholder="Optional" />
+              <NationalityField value={form.nationality} locked={form.guest_type === 'local'}
+                onChange={(v) => setForm((f) => ({ ...f, nationality: v }))} />
             </Form.Group>
           </div>
           <div className="grid grid-cols-1 gap-x-6 md:grid-cols-12">
