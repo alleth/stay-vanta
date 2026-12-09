@@ -556,7 +556,8 @@ export function PosOverview({ pos }) {
 
 const qty = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 })
 
-function StockList({ title, rows, total, tone, emptyText }) {
+// `onOpen(tracking_type)`, when given, opens Inventory filtered to this list (UI-009); plain text without it.
+function StockList({ title, rows, total, tone, emptyText, onOpen = null }) {
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between">
@@ -567,22 +568,41 @@ function StockList({ title, rows, total, tone, emptyText }) {
         <p className="text-sm text-muted">{emptyText}</p>
       ) : (
         <ul className="space-y-1.5">
-          {rows.map((it) => (
-            <li key={it.id} className="flex items-baseline justify-between gap-2 text-sm">
-              <span className="min-w-0 truncate">{it.name}</span>
-              <span className="shrink-0 tabular-nums text-muted">
-                <span className={tone}>{qty(it.quantity)}</span> / {qty(it.reorder_level)} {it.unit}
-              </span>
+          {rows.map((it) => {
+            const body = (
+              <>
+                <span className="min-w-0 truncate">{it.name}</span>
+                <span className="shrink-0 tabular-nums text-muted">
+                  <span className={tone}>{qty(it.quantity)}</span> / {qty(it.reorder_level)} {it.unit}
+                </span>
+              </>
+            )
+            return (
+              <li key={it.id}>
+                {onOpen ? (
+                  <button type="button" onClick={() => onOpen(it.tracking_type)}
+                    className="flex min-h-11 w-full items-baseline justify-between gap-2 rounded text-left text-sm hover:bg-subtle sm:min-h-0">{body}</button>
+                ) : (
+                  <div className="flex items-baseline justify-between gap-2 text-sm">{body}</div>
+                )}
+              </li>
+            )
+          })}
+          {total > rows.length && (
+            <li className="text-xs text-muted">
+              {onOpen
+                ? <button type="button" className="underline" onClick={() => onOpen(rows[0]?.tracking_type)}>+{total - rows.length} more on Inventory</button>
+                : <>+{total - rows.length} more on Inventory</>}
             </li>
-          ))}
-          {total > rows.length && <li className="text-xs text-muted">+{total - rows.length} more on Inventory</li>}
+          )}
         </ul>
       )}
     </div>
   )
 }
 
-export function InventoryMonitor({ inventory }) {
+// `onOpenStock(stock, tracking_type)` opens Inventory filtered; null without Inventory permission.
+export function InventoryMonitor({ inventory, onOpenStock = null }) {
   const topUsed = Math.max(...inventory.most_used.map((u) => u.quantity), 1)
   return (
     <Card className="@container h-full">
@@ -599,9 +619,11 @@ export function InventoryMonitor({ inventory }) {
       </Card.Body>
       <Card.Body className="grid gap-5 border-b border-line @md:grid-cols-2">
         <StockList title="Out of stock" rows={inventory.out_of_stock} total={inventory.out_of_stock_count}
-          tone="text-red-600 dark:text-red-400" emptyText="Nothing is out of stock." />
+          tone="text-red-600 dark:text-red-400" emptyText="Nothing is out of stock."
+          onOpen={onOpenStock && ((t) => onOpenStock('out', t))} />
         <StockList title="Low stock" rows={inventory.low_stock} total={inventory.low_stock_count}
-          tone="text-amber-600 dark:text-amber-400" emptyText="Nothing at or below its reorder level." />
+          tone="text-amber-600 dark:text-amber-400" emptyText="Nothing at or below its reorder level."
+          onOpen={onOpenStock && ((t) => onOpenStock('low', t))} />
       </Card.Body>
       <Card.Body>
         <div className="mb-2 text-xs font-medium uppercase tracking-[0.04em] text-muted">Most used · 7 days</div>

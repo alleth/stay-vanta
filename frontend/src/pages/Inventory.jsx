@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Card, Table, Button, Badge, Modal, Form, Alert, ButtonGroup, InputGroup, Pagination, Dropdown,
 } from '../components/ui'
@@ -53,7 +54,10 @@ export default function Inventory() {
   const [movements, setMovements] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [view, setView] = useState('consumable') // consumable | reusable
+  // Operations' stock cards open this page filtered: ?stock=out|low&type=consumable|reusable (UI-009).
+  const [params, setParams] = useSearchParams()
+  const stock = ['out', 'low'].includes(params.get('stock')) ? params.get('stock') : null
+  const [view, setView] = useState(params.get('type') === 'reusable' ? 'reusable' : 'consumable') // consumable | reusable
   const [expanded, setExpanded] = useState(() => new Set()) // parent items with sub-items open
 
   // The Consumables/Reusables table is server-paginated and searchable (the
@@ -93,7 +97,8 @@ export default function Inventory() {
     setItemsLoading(true)
     try {
       const params = { tracking_type: view, page: itemsPage, limit: ITEMS_PER_PAGE }
-      if (view === 'consumable') params.top_level = 1
+      if (stock) params.stock = stock
+      else if (view === 'consumable') params.top_level = 1
       if (itemsQ) params.q = itemsQ
       const data = await listItemsPage(propertyId, params)
       setItems(data.items ?? [])
@@ -105,7 +110,7 @@ export default function Inventory() {
     } finally {
       setItemsLoading(false)
     }
-  }, [propertyId, view, itemsPage, itemsQ])
+  }, [propertyId, view, itemsPage, itemsQ, stock])
 
   useEffect(() => {
     // loadBase()/loadItems() only update state after awaiting the network,
@@ -206,6 +211,16 @@ export default function Inventory() {
 
       {error && <Alert variant="danger">{error}</Alert>}
 
+      {stock && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <Badge bg={stock === 'out' ? 'danger' : 'warning'}>
+            {stock === 'out' ? 'Out of stock' : 'Low stock'}
+          </Badge>
+          <span className="text-muted">Showing only items {stock === 'out' ? 'with none left' : 'at or below their low-stock threshold'}.</span>
+          <Button size="sm" variant="outline-secondary" onClick={() => setParams({})}>Show all</Button>
+        </div>
+      )}
+
       <ButtonGroup className="mb-4">
         {[['consumable', 'Consumables'], ['reusable', 'Reusables']].map(([val, label]) => (
           <Button
@@ -269,12 +284,12 @@ export default function Inventory() {
                   {!itemsLoading && items
                     .flatMap((p) => [
                       { it: p, isChild: false },
-                      ...(!reusable && !itemsQ && expanded.has(p.id)
+                      ...(!reusable && !itemsQ && !stock && expanded.has(p.id)
                         ? (itemsChildren[p.id] ?? []).map((c) => ({ it: c, isChild: true }))
                         : []),
                     ])
                     .map(({ it, isChild }) => {
-                    const kids = (!reusable && !itemsQ) ? (itemsChildren[it.id] ?? []) : []
+                    const kids = (!reusable && !itemsQ && !stock) ? (itemsChildren[it.id] ?? []) : []
                     const isOpen = expanded.has(it.id)
                     const available = Number(it.quantity)
                     const total = Number(it.total_quantity ?? 0)
