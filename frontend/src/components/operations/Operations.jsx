@@ -179,7 +179,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -196,6 +196,11 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
     { key: 'sheets', group: 'today', n: a.timesheets_to_approve, sev: 'warning', text: (n) => `${plural(n, 'timesheet')} waiting for approval`, hint: 'Staff', onClick: onOpenApprovals },
     { key: 'openshift', group: 'now', n: a.open_past_clockouts, sev: 'danger', text: (n) => `${plural(n, 'shift')} still open from earlier`, hint: 'Staff', onClick: onOpenTime },
+    // Rooms R3: null (no view permission) shows nothing; no link when the tab can't be opened.
+    { key: 'urgentwo', group: 'today', n: a.urgent_work_orders, sev: 'danger', text: (n) => `${plural(n, 'urgent work order')}`, hint: 'Work orders', onClick: onOpenWorkOrders },
+    { key: 'toclean', group: 'today', n: a.rooms_to_clean, sev: 'warning', text: (n) => `${plural(n, 'room')} to clean`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
+    { key: 'toinspect', group: 'today', n: a.rooms_to_inspect, sev: 'info', text: (n) => `${plural(n, 'room')} waiting for inspection`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
+    { key: 'openwo', group: 'today', n: a.open_work_orders, sev: 'info', text: (n) => `${plural(n, 'open work order')}`, hint: 'Work orders', onClick: onOpenWorkOrders },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
   ]
   return items.filter((i) => i.n > 0)
@@ -223,9 +228,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -784,7 +789,18 @@ const DEPOSIT_TEXT = {
   voided: 'Deposit voided',
 }
 
+// Rooms R3: only the exceptions reach the feed (routine steps stay in each item's history).
+const HK_TEXT = { sent_back: 'Room sent back after inspection', voided: 'Cleaning task voided' }
+const WO_TEXT = { reported_urgent: 'Urgent problem reported', voided: 'Work order voided', reopened: 'Work order reopened', room_linked: 'Room status changed from a work order' }
+function roomsText(e) {
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  if (e.type === 'housekeeping') return `${HK_TEXT[e.event] ?? `Cleaning task ${e.event}`} · Room ${e.room ?? '?'}${reason}`
+  const where = e.room ? `Room ${e.room}` : (e.location || 'Common area')
+  return `${WO_TEXT[e.event] ?? `Work order ${e.event}`} · ${where} · ${e.title ?? 'work order'}${reason}`
+}
+
 function activityText(e) {
+  if (e.type === 'housekeeping' || e.type === 'work_order') return roomsText(e)
   if (e.type === 'access') return accessText(e)
   if (e.type === 'room') return roomText(e)
   if (e.type === 'time_entry' || e.type === 'timesheet') return timeText(e)
