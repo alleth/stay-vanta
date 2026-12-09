@@ -743,7 +743,7 @@ beneficiaries. Each beneficiary (`discount_type` senior|pwd, name, ID) gets its 
   they come off the balance due; nothing may leave an invoice worth less than its applied deposits.
   Cancel gives back 90% and keeps 10%; a Manager can refund (`finance.deposit.refund`, reason). An
   edit may not quote below the deposits held, and a reservation with one can't be deleted.
-  Collected counts a deposit on `received_at`. A received date can't be entered yet.
+  Collected counts a deposit on `received_at`.
 - **Earlier downpayments** (the automatic 50%, before deposits): `reservations.downpayment` is no
   longer written; existing ones and their `downpayment_credit` lines stand. Cancel from `booked`
   requires `refund_method` and records a `refunded_on_cancel` event for 90% (cash out today),
