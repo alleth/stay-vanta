@@ -112,6 +112,16 @@ class PermissionMatrixApiTest extends TestCase
         ['GET', '/api/time-entries', 'staff.time.view'],
         ['GET', '/api/time-entries/{id}', 'staff.time.view'],
         ['GET', '/api/time-entries/{id}/history', 'staff.time.view'],
+        ['POST', '/api/time-entries', 'staff.time.correct', '', ['reason' => 'Matrix probe']],
+        ['PATCH', '/api/time-entries/{id}', 'staff.time.correct', '', ['reason' => 'Matrix probe']],
+        ['POST', '/api/time-entries/{id}/void', 'staff.time.correct', '', ['reason' => 'Matrix probe']],
+        ['GET', '/api/timesheets', 'staff.time.view'],
+        ['GET', '/api/timesheets/{user_id}/{period_start}', 'staff.time.view'],
+        ['GET', '/api/timesheets/{user_id}/{period_start}/history', 'staff.time.view'],
+        // Someone else's timesheet (the probe's user id is nobody's), so approving rights decide.
+        ['POST', '/api/timesheets/{user_id}/{period_start}/submit', 'staff.timesheet.approve'],
+        ['POST', '/api/timesheets/{user_id}/{period_start}/approve', 'staff.timesheet.approve'],
+        ['POST', '/api/timesheets/{user_id}/{period_start}/reopen', 'staff.timesheet.approve', '', ['reason' => 'Matrix probe']],
         ['PATCH', '/api/reservation-rules', 'settings.reservation_rule.manage', '', ['reason' => 'Matrix probe']],
         ['GET', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
         ['POST', '/api/reservations/{id}/no-show', 'front_desk.reservation.manage'],
@@ -257,7 +267,8 @@ class PermissionMatrixApiTest extends TestCase
      */
     private function urlFor(string $template, string $query): string
     {
-        $path = strtr($template, ['{id}' => self::MISSING_ID, '{lineId}' => self::MISSING_ID, '{transition}' => 'check-in']);
+        $path = strtr($template, ['{id}' => self::MISSING_ID, '{lineId}' => self::MISSING_ID, '{transition}' => 'check-in',
+            '{user_id}' => self::MISSING_ID, '{period_start}' => '2026-01-01']);
         $params = 'property_id=' . $this->propertyId . ($query !== '' ? '&' . $query : '');
 
         return "$path?$params";

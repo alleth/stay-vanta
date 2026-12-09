@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Auth\StaffHierarchy;
 use App\Model\BusinessTime;
 use App\Model\Table\TimeEntriesTable;
+use App\Time\Timekeeping;
 use Cake\Datasource\EntityInterface;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ForbiddenException;
@@ -101,10 +102,11 @@ class TimeEntriesController extends AppController
             ->limit($limit)->offset(($page - 1) * $limit)->all()->toList();
 
         $names = $this->namesOf(array_map(fn($r) => (int)$r->user_id, $rows));
+        $statuses = Timekeeping::statusesOf($rows);
         $now = DateTime::now();
         $this->set([
             'time_entries' => array_map(
-                fn($r) => TimeEntriesTable::present($r, $names[$r->user_id] ?? null, $now),
+                fn($r) => TimeEntriesTable::present($r, $names[$r->user_id] ?? null, $now, $statuses[(int)$r->id]),
                 $rows,
             ),
             'total' => $total,
@@ -124,7 +126,12 @@ class TimeEntriesController extends AppController
         $entry = $this->visibleEntry($id, true);
         $names = $this->namesOf([(int)$entry->user_id]);
 
-        $this->set('time_entry', TimeEntriesTable::present($entry, $names[$entry->user_id] ?? null, DateTime::now()));
+        $this->set('time_entry', TimeEntriesTable::present(
+            $entry,
+            $names[$entry->user_id] ?? null,
+            DateTime::now(),
+            Timekeeping::statusesOf([$entry])[(int)$entry->id],
+        ));
         $this->viewBuilder()->setOption('serialize', ['time_entry']);
     }
 

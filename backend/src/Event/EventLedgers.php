@@ -31,5 +31,7 @@ final class EventLedgers
         'DepositEvents' => 'deposit',
         // Time keeping: clock-ins, breaks and clock-outs (T1, slice 2).
         'TimeEntryEvents' => 'time_entry',
+        // Timesheets: submit, approve, reopen (T1, slice 3).
+        'TimesheetEvents' => 'timesheet',
     ];
 }

@@ -5,6 +5,7 @@ namespace App\Model\Table;
 
 use Cake\Datasource\EntityInterface;
 use Cake\ORM\Table;
+use DateTimeInterface;
 
 /**
  * Time keeping ledger (Time keeping T1, contract: specs/timekeeping-t1-contract.md):
@@ -28,19 +29,37 @@ class TimeEntryEventsTable extends Table
     /** An entry was closed at the server's time. */
     public const CLOCKED_OUT = 'clocked_out';
 
+    /** A Manager changed times or breaks of an entry (never their own); needs a reason. */
+    public const ENTRY_CORRECTED = 'entry_corrected';
+    /** A Manager added a missed entry; needs a reason. */
+    public const ENTRY_ADDED_BY_MANAGER = 'entry_added_by_manager';
+    /** A Manager voided an entry: it stays, kept out of totals; needs a reason. */
+    public const ENTRY_VOIDED = 'entry_voided';
+
     public const TYPES = [
         self::CLOCKED_IN,
         self::BREAK_STARTED,
         self::BREAK_ENDED,
         self::CLOCKED_OUT,
+        self::ENTRY_CORRECTED,
+        self::ENTRY_ADDED_BY_MANAGER,
+        self::ENTRY_VOIDED,
     ];
 
-    public const REQUIRES_REASON = [];
+    public const REQUIRES_REASON = [
+        self::ENTRY_CORRECTED,
+        self::ENTRY_ADDED_BY_MANAGER,
+        self::ENTRY_VOIDED,
+    ];
 
     public const REASON_GRACE = [];
 
-    /** Clock events are not Activity feed lines. */
-    public const FEED_TYPES = [];
+    /** Clock events are not Activity feed lines; a Manager's changes are. */
+    public const FEED_TYPES = [
+        self::ENTRY_CORRECTED,
+        self::ENTRY_ADDED_BY_MANAGER,
+        self::ENTRY_VOIDED,
+    ];
 
     /**
      * @param array<string, mixed> $config Table config.
@@ -70,7 +89,7 @@ class TimeEntryEventsTable extends Table
         return [
             'time_entry_id' => (int)$entry->get('id'),
             'staff_id' => (int)$entry->get('user_id'),
-            'business_date' => $day instanceof \DateTimeInterface ? $day->format('Y-m-d') : $day,
+            'business_date' => $day instanceof DateTimeInterface ? $day->format('Y-m-d') : $day,
         ];
     }
 }

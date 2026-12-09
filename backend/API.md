@@ -587,7 +587,7 @@ Reading it:
   voided}], timesheet_status}`; times are UTC ISO strings (`2026-12-10T01:30:00Z`), shown by the screen
   in the hotel's timezone. `worked` = elapsed minus unpaid breaks; an open entry counts to now.
   `open_past_day` is true once an entry has been open 16 hours (nothing closes it automatically).
-  `timesheet_status` is `null` until timesheets arrive (slice 3).
+  `timesheet_status` is the status of the timesheet holding its day (`submitted`, `approved`, `reopened`; `null`: none).
   - `GET /api/time/status` (`staff.time.view`) → `{status: {entry: <entry>|null, on_break, breaks_enabled,
     breaks_paid, timezone (IANA name), now}}`: your open entry at this property.
   - `POST /api/time/clock-in` (`staff.time.clock`) → 201 `{entry}`. 400 "You are already clocked in."
@@ -614,6 +614,48 @@ Reading it:
   - `GET /api/operations/today` gains `on_shift: {count, people: [{user_id, name, since, on_break}]}`
     and `attention.open_past_clockouts` (entries open over 16 hours); both `null` without
     `staff.time.view_all` (a Manager).
+- **Corrections and timesheets (T1, slice 3).** A Manager's changes need `reason`, are events, and
+  **never touch your own entry or timesheet** (403, K1). A **submitted or approved period is frozen**:
+  every add, correction and void in it is 400 "That period is submitted: reopen it first." (a
+  correction that moves an entry to another day checks both periods). Nothing may be in the future,
+  no entry runs over 24 hours, entries of one person never overlap, and the person must have been at
+  the property that day (a leaver's last days still count). Times are ISO 8601 with a timezone
+  (`2026-12-09T08:00:00Z`; else 422).
+  - `POST /api/time-entries {user_id, clocked_in_at, clocked_out_at, breaks?: [{started_at, ended_at}],
+    reason}` (`staff.time.correct`, elevated; not in read-only) → 201 `{time_entry}`, origin `manager`.
+    Another property's person is 404.
+  - `PATCH /api/time-entries/{id} {clocked_in_at?, clocked_out_at?, breaks?: [{id?, started_at?,
+    ended_at?, void?}], reason, version}` → `{time_entry}`. A break with an `id` changes, without one
+    adds (both times), `void: true` removes it. Closing a forgotten open entry is the same call; **a
+    body of only `clocked_out_at` (plus `reason`, `version`) on an open entry is the one change a
+    read-only subscription still allows**, and it ends an open break with the same time. 409 stale
+    `version`; 400 for a voided entry, no change at all, or a frozen period.
+  - `POST /api/time-entries/{id}/void {reason, version}` → `{time_entry}`: kept, out of totals.
+  - `GET /api/timesheets[?from=&to=&user_id=&status=]` (`staff.time.view`; `view_all` for others) →
+    `{total, counts: {open, submitted, approved, reopened}, timesheets: [{user_id, user_name,
+    period_start, period_end, status, worked_minutes, paid_break_minutes, unpaid_break_minutes,
+    entry_count, open_entries, submitted_by: {user_id, name}|null, submitted_on_behalf,
+    approved_by|null, version}]}`. One row per person per pay period over the range (the period
+    holding today when none is given); with `view_all` everyone whose membership overlaps the period,
+    **people who have left included**, listed even with no entries. `counts` cover the whole range;
+    `total` is after the `status` filter (anything else is 400). `open` has no stored row (`version`
+    null) and reads from the entries now; submitted and approved read their snapshot. 400 "The pay
+    period isn't set…" until a Manager sets one.
+  - `GET /api/timesheets/{user_id}/{period_start}` → `{timesheet, entries}`; `…/history` → `{history}`.
+    `period_start` must be the first day of a pay period (else 404).
+  - `POST /api/timesheets/{user_id}/{period_start}/submit` (yourself: `staff.time.clock`; someone else:
+    `staff.timesheet.approve`) → `{timesheet}`, status `submitted`: snapshots the totals and freezes the
+    entries. 400 when the period hasn't ended (hotel day), an entry is still open, it holds nothing, or
+    it is already submitted or approved. A Manager submitting for someone is recorded as both people.
+  - `POST …/approve {version}` (`staff.timesheet.approve`) → `approved`. 403 for your own, and for
+    **whoever submitted it** (the approver is never the preparer); 400 unless submitted; 409 stale.
+    **A Manager's own timesheet therefore stays `submitted` at a property with one Manager** (and one a
+    second person prepared for them can't be approved by that person): it waits for another approver.
+  - `POST …/reopen {reason, version}` (`staff.timesheet.approve`) → `reopened`: the entries are editable
+    again and it can be submitted again. 403 for your own; 400 unless submitted or approved.
+  - `GET /api/operations/today` gains `attention.timesheets_to_approve` (submitted timesheets), `null`
+    without `staff.timesheet.approve`; an entry's `timesheet_status` is now the status of the timesheet
+    holding its day (`null`: none).
 - `POST /api/reservations/{id}/no-show` `{reason?}` (`front_desk.reservation.manage`) →
   `{reservation}` with `status: no_show`. Only a `booked` reservation, from its check-in date; no
   undo; the room's occupancy is not touched. Held and applied deposits are **kept in full**

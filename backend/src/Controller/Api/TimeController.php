@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Model\BusinessTime;
 use App\Model\Table\TimeEntriesTable;
 use App\Model\Table\TimeEntryEventsTable;
+use App\Time\Timekeeping;
 use Cake\Datasource\EntityInterface;
 use Cake\Http\Exception\BadRequestException;
 use Cake\I18n\DateTime;
@@ -50,7 +51,12 @@ class TimeController extends AppController
         $settings = $this->settings($propertyId);
 
         $this->set('status', [
-            'entry' => $entry === null ? null : TimeEntriesTable::present($entry, $this->currentUser->name, $now),
+            'entry' => $entry === null ? null : TimeEntriesTable::present(
+                $entry,
+                $this->currentUser->name,
+                $now,
+                Timekeeping::statusesOf([$entry])[(int)$entry->id],
+            ),
             'on_break' => $entry !== null && $this->openBreakOf($entry) !== null,
             'breaks_enabled' => $settings['breaks_enabled'],
             'breaks_paid' => $settings['breaks_paid'],
@@ -392,7 +398,12 @@ class TimeController extends AppController
     {
         $entry = $this->fetchTable('TimeEntries')->find()->contain(['Breaks'])
             ->where(['TimeEntries.id' => $id])->firstOrFail();
-        $this->set('entry', TimeEntriesTable::present($entry, $this->currentUser->name, DateTime::now()));
+        $this->set('entry', TimeEntriesTable::present(
+            $entry,
+            $this->currentUser->name,
+            DateTime::now(),
+            Timekeeping::statusesOf([$entry])[(int)$entry->id],
+        ));
         $this->viewBuilder()->setOption('serialize', ['entry']);
     }
 
