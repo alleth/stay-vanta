@@ -38,6 +38,7 @@ import { newRefundKey } from '../utils/refunds'
 import ReservationHistory from '../components/ReservationHistory'
 import ReservationPrice from '../components/ReservationPrice'
 import HousekeepingTab from '../components/housekeeping/HousekeepingTab'
+import WorkOrdersTab from '../components/workorders/WorkOrdersTab'
 import CleanlinessChip from '../components/housekeeping/Chip'
 import { DIRECT, WALK_IN, isChannelSource, sourceLabel } from '../utils/bookingLabels'
 import DepositFields from '../components/DepositFields'
@@ -938,6 +939,12 @@ export default function FrontDesk() {
           {can(P.ROOMS_HOUSEKEEPING_VIEW) && (
             <Tab eventKey="housekeeping" title="Housekeeping">
               <HousekeepingTab propertyId={propertyId} />
+            </Tab>
+          )}
+          {/* ---- Work orders (Rooms R2): only with its permission ---- */}
+          {can(P.ROOMS_WORKORDER_VIEW) && (
+            <Tab eventKey="workorders" title="Work orders">
+              <WorkOrdersTab propertyId={propertyId} />
             </Tab>
           )}
         </Tabs>
