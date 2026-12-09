@@ -43,6 +43,11 @@ class ReservationViewApiTest extends TestCase
         parent::tearDown();
     }
 
+    private function body(): string
+    {
+        return (string)$this->_response->getBody();
+    }
+
     private function book(): int
     {
         $today = BusinessTime::today();
