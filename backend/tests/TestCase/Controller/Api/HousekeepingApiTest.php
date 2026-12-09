@@ -519,6 +519,10 @@ class HousekeepingApiTest extends TestCase
         $this->assertResponseCode(400);
         $this->callAs($this->managerToken, 'GET', '/api/housekeeping/tasks');
         $this->assertSame([], $this->responseJson()['tasks'], 'a waived task is not in the open list');
+        $this->callAs($this->managerToken, 'GET', '/api/housekeeping/tasks?status=cleaned');
+        $this->assertSame([], $this->responseJson()['tasks'], 'a waived task is not waiting for inspection');
+        $this->callAs($this->managerToken, 'GET', '/api/housekeeping/tasks?status=all');
+        $this->assertContains($id, array_column($this->responseJson()['tasks'], 'id'));
         $this->assertSame(1, $this->responseJson()['counts']['waived']);
 
         $this->callAs($this->managerToken, 'GET', '/api/housekeeping/board');

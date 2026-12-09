@@ -114,6 +114,10 @@ class HousekeepingController extends AppController
                 throw new BadRequestException('status must be open, all, ' . implode(', ', Tasks::STATUSES) . '.');
             }
             $query->where(['HousekeepingTasks.status' => $status]);
+            if ($status === Tasks::CLEANED) {
+                // Cleaned and waiting for inspection; waived ones are in status=all.
+                $query->where(['HousekeepingTasks.inspection_waived' => false]);
+            }
         }
         $assigned = $this->request->getQuery('assigned_to');
         if ($assigned !== null && $assigned !== '') {

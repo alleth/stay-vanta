@@ -360,7 +360,7 @@ Reading it:
     inspection_required, counts: {dirty, cleaning, cleaned, ready, none}}`.
   - `GET /api/housekeeping/tasks[?status=open|all|dirty|in_progress|cleaned|inspected|void&assigned_to=me|unassigned|ID&room_id=&page=]`
     → `{tasks, counts: {dirty, in_progress, cleaned, inspected, void, waived}, total, page}`; the
-    default `open` lists arrival-today first, then the oldest. `assigned_to` is always explicit:
+    default `open` lists arrival-today first, then the oldest. `status=cleaned` means cleaned and waiting for inspection (not waived; those are in `all`). `assigned_to` is always explicit:
     leave it out and nobody is filtered out, even a clean-only person (the screen sends `me`). A
     check-out of a room whose open task is Cleaned or Cleaning puts it back to Dirty
     (`reset_by_checkout`, assignee kept, `version` +1). A task: `{id, room_id, room_number,
