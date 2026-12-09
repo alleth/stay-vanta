@@ -759,6 +759,23 @@ function roomText(e) {
   return `${ROOM_EVENT_LABELS[e.event] ?? e.event} · Room ${e.room ?? '?'}${change}${e.reason ? ` · “${e.reason}”` : ''}`
 }
 
+// Time keeping (T1): a Manager's changes to someone's time, and timesheet steps.
+const TIME_TEXT = {
+  entry_added_by_manager: 'Added a time entry for',
+  entry_corrected: 'Corrected a time entry of',
+  entry_voided: 'Voided a time entry of',
+}
+const SHEET_TEXT = { submitted: 'Submitted the timesheet of', approved: 'Approved the timesheet of', reopened: 'Reopened the timesheet of' }
+
+function timeText(e) {
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  if (e.type === 'timesheet') {
+    const behalf = e.event === 'submitted' && e.on_behalf ? ' (on their behalf)' : ''
+    return `${SHEET_TEXT[e.event] ?? `Timesheet ${e.event} for`} ${e.person ?? 'a staff member'} · period from ${e.period_start}${behalf}${reason}`
+  }
+  return `${TIME_TEXT[e.event] ?? `Time entry ${e.event} for`} ${e.person ?? 'a staff member'}${reason}`
+}
+
 const DEPOSIT_TEXT = {
   received: 'Deposit received',
   refunded: 'Deposit refunded',
@@ -770,6 +787,7 @@ const DEPOSIT_TEXT = {
 function activityText(e) {
   if (e.type === 'access') return accessText(e)
   if (e.type === 'room') return roomText(e)
+  if (e.type === 'time_entry' || e.type === 'timesheet') return timeText(e)
   if (e.type === 'guest') return guestText(e)
   if (e.type === 'config') return configText(e)
   if (e.type === 'invoice') return invoiceText(e)

@@ -522,7 +522,7 @@ timesheet**; one open entry per person across all properties. Every clocking tim
 server (a body that carries one is refused, 422, nothing recorded). Snapshot: `{time_entry_id,
 staff_id, business_date, user_name}`; `changes` holds before/after times and the `break_id`.
 **Clock events stay out of the Activity feed** (the Time screens show them); a Manager's three types
-below are indexed for it (the Activity screen learns their line in a follow-up). A Manager never
+below are indexed for it and shown there as `time_entry` lines (who, whose entry, when, reason). A Manager never
 changes their own entry (K1).
 
 | Event type | Requires reason | Reason grace | Recorded when |
@@ -547,8 +547,8 @@ Timesheets (Time keeping T1, slice 3). Subject `timesheet_id`; `staff_id` (the p
 `period_start` are real columns. A person-period has a row from its first submit; the row is never
 deleted. Written by `TimesheetsController` under a lock on the person's `users` row, then the
 timesheet. Snapshot: `{timesheet_id, staff_id, period_start, period_end, worked_minutes,
-entry_count, user_name}`. **Every type is indexed** for Operations → Activity (the line arrives in
-a follow-up with the screens). A submit on someone's behalf records both people: `actor_id` and
+entry_count, user_name}`. **Every type is indexed** for Operations → Activity (shown there as
+`timesheet` lines: who, whose timesheet, period, on behalf or not, reason). A submit on someone's behalf records both people: `actor_id` and
 `staff_id` (`changes.on_behalf`).
 
 | Event type | Requires reason | Reason grace | Recorded when |

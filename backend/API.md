@@ -186,6 +186,10 @@ Reading it:
   Dashboard's Staff card ("View all activity"): the same merged stock-movement + food-order
   events as `operations.activity`, newest first, 25 per page → `{activity, page, has_more}`.
   `page` is 1–40 (each ledger is read to the end of the page before merging, so depth costs).
+  Time keeping lines (T1): `{type: 'time_entry', id, at, actor, event, person, reason}` for a
+  Manager's `entry_added_by_manager`, `entry_corrected` and `entry_voided`, and `{type: 'timesheet',
+  …, event: submitted|approved|reopened, period_start, on_behalf}` for timesheet steps. `actor` did
+  it, `person` is whose time it concerns. Clock-ins, clock-outs and breaks are never in the feed.
 
 ## Staff
 - `GET|POST /api/users` · `PATCH|PUT /api/users/{id}` (rename / activate — **can't deactivate

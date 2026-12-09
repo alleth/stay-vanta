@@ -731,4 +731,61 @@ class TimesheetsApiTest extends TestCase
         $this->callAs($this->adminToken, 'GET', $this->sheetUrl($otherId));
         $this->assertResponseCode(404);
     }
+
+    public function testOperationsActivityShowsEveryManagerChangeAndTimesheetStepButNoClockEvents(): void
+    {
+        $entry = $this->add($this->adminToken, $this->deskId);
+        $this->call($this->adminToken, 'PATCH', '/api/time-entries/' . $entry['id'], [
+            'clocked_out_at' => '2026-11-03T10:00:00Z', 'reason' => 'Left later', 'version' => $entry['version'],
+        ]);
+        $this->assertResponseOk($this->body());
+        $second = $this->add($this->adminToken, $this->deskId, '2026-11-04');
+        $this->call($this->adminToken, 'POST', '/api/time-entries/' . $second['id'] . '/void', [
+            'reason' => 'Duplicate', 'version' => $second['version'],
+        ]);
+        $this->assertResponseOk($this->body());
+        $sheet = $this->submit($this->deskToken, $this->deskId);
+        $approved = $this->call($this->admin2Token, 'POST', $this->sheetUrl($this->deskId, self::START, 'approve'), [
+            'version' => $sheet['version'],
+        ])['timesheet'];
+        $this->assertResponseOk($this->body());
+        $this->call($this->admin2Token, 'POST', $this->sheetUrl($this->deskId, self::START, 'reopen'), [
+            'reason' => 'Wrong end time', 'version' => $approved['version'],
+        ]);
+        $this->assertResponseOk($this->body());
+
+        $feed = $this->call($this->adminToken, 'GET', '/api/operations/activity')['activity'];
+        $lines = array_values(array_filter($feed, fn($l) => in_array($l['type'], ['time_entry', 'timesheet'], true)));
+        $events = array_map(fn($l) => $l['type'] . ':' . $l['event'], $lines);
+        sort($events);
+        $this->assertSame([
+            'time_entry:entry_added_by_manager',
+            'time_entry:entry_added_by_manager',
+            'time_entry:entry_corrected',
+            'time_entry:entry_voided',
+            'timesheet:approved',
+            'timesheet:reopened',
+            'timesheet:submitted',
+        ], $events);
+
+        $byEvent = [];
+        foreach ($lines as $l) {
+            $byEvent[$l['event']] = $l;
+        }
+        $this->assertSame('Left later', $byEvent['entry_corrected']['reason']);
+        $this->assertSame('Duplicate', $byEvent['entry_voided']['reason']);
+        $this->assertNotEmpty($byEvent['entry_corrected']['actor']);
+        $this->assertNotEmpty($byEvent['entry_corrected']['person']);
+        $this->assertNotSame($byEvent['entry_corrected']['actor'], $byEvent['entry_corrected']['person']);
+        $this->assertSame(self::START, $byEvent['submitted']['period_start']);
+        $this->assertFalse($byEvent['submitted']['on_behalf']);
+        $this->assertSame('Wrong end time', $byEvent['reopened']['reason']);
+        $this->assertNotNull($byEvent['approved']['at']);
+
+        // Front Desk never sees the feed, and another hotel sees none of it.
+        $this->callAs($this->deskToken, 'GET', '/api/operations/activity');
+        $this->assertResponseCode(403);
+        $other = $this->call($this->otherToken, 'GET', '/api/operations/activity')['activity'];
+        $this->assertSame([], array_filter($other, fn($l) => in_array($l['type'], ['time_entry', 'timesheet'], true)));
+    }
 }
