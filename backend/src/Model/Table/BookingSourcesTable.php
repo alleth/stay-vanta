@@ -46,6 +46,10 @@ class BookingSourcesTable extends Table
         return self::isChannel($source) ? 'online' : $source;
     }
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -67,6 +71,10 @@ class BookingSourcesTable extends Table
         $this->belongsTo('Properties');
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator

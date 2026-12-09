@@ -14,6 +14,10 @@ use Cake\Validation\Validator;
  */
 class FoodMenuItemOptionsTable extends Table
 {
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -27,6 +31,10 @@ class FoodMenuItemOptionsTable extends Table
         $this->belongsTo('InventoryItems');
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator

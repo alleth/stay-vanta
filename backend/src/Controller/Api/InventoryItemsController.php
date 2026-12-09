@@ -47,7 +47,7 @@ class InventoryItemsController extends AppController
             $items->find()
                 ->where(['InventoryItems.deleted_at IS' => null])
                 ->contain(['InventoryCategories', 'LastReceptionist' => self::USER_BRIEF])
-                ->orderBy(['InventoryItems.name' => 'ASC'])
+                ->orderBy(['InventoryItems.name' => 'ASC']),
         );
         // select() with explicit fields turns off the query's normal
         // implicit "all columns" selection, so it has to be turned back on
@@ -55,7 +55,7 @@ class InventoryItemsController extends AppController
         $query->select([
             'has_children' => $query->expr(
                 'EXISTS (SELECT 1 FROM inventory_items ci'
-                    . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)'
+                    . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)',
             ),
         ])->enableAutoFields();
 
@@ -109,13 +109,13 @@ class InventoryItemsController extends AppController
 
         $children = [];
         if ($topLevelOnly) {
-            $parentIds = array_map(fn ($it) => $it->id, $pageItems->toArray());
+            $parentIds = array_map(fn($it) => $it->id, $pageItems->toArray());
             if ($parentIds) {
                 $kids = $this->scopeToProperty(
                     $items->find()
                         ->where(['InventoryItems.parent_id IN' => $parentIds, 'InventoryItems.deleted_at IS' => null])
                         ->contain(['InventoryCategories', 'LastReceptionist' => self::USER_BRIEF])
-                        ->orderBy(['InventoryItems.name' => 'ASC'])
+                        ->orderBy(['InventoryItems.name' => 'ASC']),
                 )->all();
                 foreach ($kids as $kid) {
                     $children[$kid->parent_id][] = $kid;
@@ -141,7 +141,7 @@ class InventoryItemsController extends AppController
         $this->authorize(Permissions::INVENTORY_ITEM_VIEW);
         $items = $this->fetchTable('InventoryItems');
         $item = $this->scopeToProperty(
-            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null])
+            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null]),
         )
             ->contain(['InventoryCategories', 'LastReceptionist' => self::USER_BRIEF])
             ->firstOrFail();
@@ -267,7 +267,7 @@ class InventoryItemsController extends AppController
 
         $items = $this->fetchTable('InventoryItems');
         $item = $this->scopeToProperty(
-            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null])
+            $items->find()->where(['InventoryItems.id' => $id, 'InventoryItems.deleted_at IS' => null]),
         )->firstOrFail();
 
         $newTracking = $this->request->getData('tracking_type');

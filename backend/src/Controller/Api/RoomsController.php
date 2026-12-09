@@ -26,7 +26,7 @@ class RoomsController extends AppController
         $this->authorize(Permissions::ROOMS_ROOM_VIEW);
         $rooms = $this->fetchTable('Rooms');
         $query = $this->scopeToProperty(
-            $rooms->find()->contain(['RoomRates'])->orderBy(['Rooms.room_number' => 'ASC'])
+            $rooms->find()->contain(['RoomRates'])->orderBy(['Rooms.room_number' => 'ASC']),
         );
 
         $status = $this->request->getQuery('status');
@@ -272,6 +272,10 @@ class RoomsController extends AppController
         $this->viewBuilder()->setOption('serialize', ['events', 'page', 'has_more']);
     }
 
+    /**
+     * @param array<string, mixed> $errors Validation errors.
+     * @return void
+     */
     private function validationFailed(array $errors): void
     {
         $this->response = $this->response->withStatus(422);

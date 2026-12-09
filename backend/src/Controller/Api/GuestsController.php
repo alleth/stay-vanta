@@ -144,7 +144,7 @@ class GuestsController extends AppController
         $guests = $this->fetchTable('Guests');
         // The hotel's midnight, not UTC's (see BusinessTime).
         $startOfToday = BusinessTime::startOf(BusinessTime::todayString());
-        $base = fn () => $this->scopeToProperty($guests->find())
+        $base = fn() => $this->scopeToProperty($guests->find())
             ->where(['Guests.created >=' => $startOfToday]);
 
         $total = $base()->count();
@@ -158,9 +158,9 @@ class GuestsController extends AppController
                 $reservations->find()->where([
                     'Reservations.status' => 'checked_in',
                     'Reservations.guest_id IS NOT' => null,
-                ])
+                ]),
             ),
-            'Reservations.guest_id'
+            'Reservations.guest_id',
         );
 
         $this->set('stats', compact('total', 'local', 'foreign', 'inHouse'));
@@ -383,6 +383,10 @@ class GuestsController extends AppController
         $this->viewBuilder()->setOption('serialize', ['events', 'page', 'has_more']);
     }
 
+    /**
+     * @param array<string, mixed> $errors Validation errors.
+     * @return void
+     */
     private function validationFailed(array $errors): void
     {
         $this->response = $this->response->withStatus(422);

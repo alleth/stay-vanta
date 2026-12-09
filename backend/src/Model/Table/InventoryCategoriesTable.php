@@ -15,6 +15,10 @@ class InventoryCategoriesTable extends Table
 {
     public const KINDS = ['food_stock', 'hygiene', 'linen', 'utensil', 'other'];
 
+    /**
+     * @param array<string, mixed> $config Table config.
+     * @return void
+     */
     public function initialize(array $config): void
     {
         parent::initialize($config);
@@ -40,6 +44,10 @@ class InventoryCategoriesTable extends Table
         $this->hasMany('InventoryItems');
     }
 
+    /**
+     * @param \Cake\Validation\Validator $validator Validator instance.
+     * @return \Cake\Validation\Validator
+     */
     public function validationDefault(Validator $validator): Validator
     {
         $validator

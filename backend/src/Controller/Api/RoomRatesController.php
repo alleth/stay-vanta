@@ -21,7 +21,7 @@ class RoomRatesController extends AppController
         $this->authorize(Permissions::SETTINGS_CONFIGURATION_VIEW);
         $rates = $this->fetchTable('RoomRates');
         $query = $this->scopeToProperty(
-            $rates->find()->contain(['Rooms'])->orderBy(['RoomRates.id' => 'ASC'])
+            $rates->find()->contain(['Rooms'])->orderBy(['RoomRates.id' => 'ASC']),
         );
 
         $roomId = $this->request->getQuery('room_id');
