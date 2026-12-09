@@ -553,6 +553,26 @@ Reading it:
   `{hold_latest_days_before: 0-30, hold_latest_time: "HH:MM", reason}`
   (`settings.reservation_rule.manage`: **Manager**, elevated; not in read-only or support access):
   400 out of range or unchanged; recorded in `config_changes` (`reservation_rule`). Saved holds stay.
+- **Time keeping settings (T1, slice 1).** `GET /api/time-settings` (`settings.payroll.view`: **Manager**) →
+  `{time_settings: {timezone, breaks_enabled, breaks_paid, version, pay_period, pending_pay_period}}`.
+  `timezone` is the hotel's IANA name; `version` is `null` until breaks are first saved (no row = breaks
+  off); `pay_period` is the schedule cutting today (`{type, cutoff_1, cutoff_2, week_start,
+  anchor_date, effective_from}`, `null` until a Manager sets one: **no default**) and
+  `pending_pay_period` one that starts later.
+  `PUT /api/time-settings` `{breaks_enabled?, breaks_paid?, pay_period?, version?, reason}`
+  (`settings.payroll.edit`: **Manager**, elevated; not in read-only or support access) → the same
+  `{time_settings}`. Breaks change at once. `pay_period` is `{type: semi_monthly|monthly|weekly|biweekly,
+  cutoff_1, cutoff_2 (semi_monthly), cutoff_1 (monthly), week_start 0-6 (weekly), anchor_date
+  YYYY-MM-DD (biweekly)}`; cut-offs are days 1-31 (31, or any day past a short month's length, means
+  its last day). A schedule change **starts with the next period** (a new row; earlier periods keep
+  the old cut); a second change before it starts replaces it (same start). 422 invalid fields; 400
+  no reason, nothing to send, or nothing changes (compared with the schedule that will apply); 409
+  stale `version` (send none on the first save, the current one after). Each change is a
+  `config_changes` row (`time_settings`, `pay_period`).
+- `GET /api/pay-periods[?from=YYYY-MM-DD&to=YYYY-MM-DD]` (`staff.time.view`) → `{configured, periods:
+  [{start, end, schedule_effective_from}]}`: the periods the schedule cuts over the range (the
+  period holding today when none is given); empty and `configured: false` until a schedule is set.
+  Over 24 periods or a malformed date is 400.
 - `POST /api/reservations/{id}/no-show` `{reason?}` (`front_desk.reservation.manage`) →
   `{reservation}` with `status: no_show`. Only a `booked` reservation, from its check-in date; no
   undo; the room's occupancy is not touched. Held and applied deposits are **kept in full**

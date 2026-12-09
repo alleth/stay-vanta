@@ -91,11 +91,18 @@ final class Permissions
     public const SETTINGS_ROLE_VIEW = 'settings.role.view';
     public const SETTINGS_DEPOSIT_RULE_MANAGE = 'settings.deposit_rule.manage';
     public const SETTINGS_RESERVATION_RULE_MANAGE = 'settings.reservation_rule.manage';
+    public const SETTINGS_PAYROLL_VIEW = 'settings.payroll.view';
+    public const SETTINGS_PAYROLL_EDIT = 'settings.payroll.edit';
 
     // Staff
     public const STAFF_ACCOUNT_VIEW = 'staff.account.view';
     public const STAFF_ACCOUNT_MANAGE = 'staff.account.manage';
     public const STAFF_ACCESS_HISTORY_VIEW = 'staff.access_history.view';
+    public const STAFF_TIME_CLOCK = 'staff.time.clock';
+    public const STAFF_TIME_VIEW = 'staff.time.view';
+    public const STAFF_TIME_VIEW_ALL = 'staff.time.view_all';
+    public const STAFF_TIME_CORRECT = 'staff.time.correct';
+    public const STAFF_TIMESHEET_APPROVE = 'staff.timesheet.approve';
 
     /**
      * Every permission, in catalog order.
@@ -154,9 +161,16 @@ final class Permissions
         self::SETTINGS_ROLE_VIEW,
         self::SETTINGS_DEPOSIT_RULE_MANAGE,
         self::SETTINGS_RESERVATION_RULE_MANAGE,
+        self::SETTINGS_PAYROLL_VIEW,
+        self::SETTINGS_PAYROLL_EDIT,
         self::STAFF_ACCOUNT_VIEW,
         self::STAFF_ACCOUNT_MANAGE,
         self::STAFF_ACCESS_HISTORY_VIEW,
+        self::STAFF_TIME_CLOCK,
+        self::STAFF_TIME_VIEW,
+        self::STAFF_TIME_VIEW_ALL,
+        self::STAFF_TIME_CORRECT,
+        self::STAFF_TIMESHEET_APPROVE,
     ];
 
     /**
@@ -173,6 +187,8 @@ final class Permissions
         self::FINANCE_DEPOSIT_VOID,
         self::SETTINGS_DEPOSIT_RULE_MANAGE,
         self::SETTINGS_RESERVATION_RULE_MANAGE,
+        self::SETTINGS_PAYROLL_EDIT,
+        self::STAFF_TIME_CORRECT,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,
         self::FRONT_DESK_RESERVATION_DELETE,
@@ -198,6 +214,8 @@ final class Permissions
         self::INVENTORY_ITEM_VIEW,
         self::SETTINGS_PROPERTY_VIEW,
         self::SETTINGS_CONFIGURATION_VIEW,
+        self::STAFF_TIME_CLOCK,
+        self::STAFF_TIME_VIEW,
     ];
 
     /**
@@ -255,6 +273,14 @@ final class Permissions
             self::FINANCE_DEPOSIT_VOID,
             self::SETTINGS_DEPOSIT_RULE_MANAGE,
             self::SETTINGS_RESERVATION_RULE_MANAGE,
+            // Time keeping T1 (approved 2026-12-09): the Manager sees everyone's
+            // hours, corrects them (never their own), approves timesheets and
+            // sets the pay period and breaks.
+            self::STAFF_TIME_VIEW_ALL,
+            self::STAFF_TIME_CORRECT,
+            self::STAFF_TIMESHEET_APPROVE,
+            self::SETTINGS_PAYROLL_VIEW,
+            self::SETTINGS_PAYROLL_EDIT,
             self::FRONT_DESK_RESERVATION_BACKDATE,
             self::FRONT_DESK_RESERVATION_CORRECT,
             self::FRONT_DESK_RESERVATION_DELETE,
