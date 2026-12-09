@@ -228,6 +228,17 @@ class PlatformRolesApiTest extends TestCase
         $this->assertResponseCode(400);
     }
 
+    public function testCopyingThePropertyOwnerIsRefusedBecauseItHoldsTheTierMarker(): void
+    {
+        $id = (int)$this->getTableLocator()->get('Roles')->idFor('property_owner');
+        $this->callAs($this->ownerToken, 'POST', '/api/platform/roles', [
+            'name' => 'Owner Copy', 'copy_from' => $id, 'reason' => 'x',
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('Property Owner role only', (string)$this->_response->getBody());
+        $this->assertSame(0, $this->getTableLocator()->get('Roles')->find()->where(['kind' => 'custom'])->count());
+    }
+
     public function testTheTierMarkerPermissionCannotBeGivenToACustomRole(): void
     {
         $marker = 'staff.manager.oversee';

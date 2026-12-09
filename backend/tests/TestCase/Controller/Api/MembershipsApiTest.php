@@ -5,6 +5,7 @@ namespace App\Test\TestCase\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Event\MembershipImport;
+use App\Model\Table\RolesTable;
 use App\Model\Table\UsersTable;
 use Cake\Database\Connection;
 use Cake\I18n\DateTime;
@@ -100,7 +101,7 @@ class MembershipsApiTest extends TestCase
     public function testThePresetsHoldExactlyTheirCatalogGrants(): void
     {
         $roles = $this->getTableLocator()->get('Roles');
-        foreach (['admin', 'receptionist'] as $code) {
+        foreach (array_keys(RolesTable::PRESETS) as $code) {
             $held = $this->getTableLocator()->get('RolePermissions')->find()
                 ->select(['permission'])
                 ->where(['role_id' => $roles->idFor($code)])

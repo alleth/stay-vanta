@@ -116,6 +116,7 @@ final class Permissions
     public const STAFF_TIME_VIEW_ALL = 'staff.time.view_all';
     public const STAFF_TIME_CORRECT = 'staff.time.correct';
     public const STAFF_TIMESHEET_APPROVE = 'staff.timesheet.approve';
+    public const STAFF_MANAGER_OVERSEE = 'staff.manager.oversee';
 
     /**
      * Every permission, in catalog order.
@@ -197,6 +198,7 @@ final class Permissions
         self::STAFF_TIME_VIEW_ALL,
         self::STAFF_TIME_CORRECT,
         self::STAFF_TIMESHEET_APPROVE,
+        self::STAFF_MANAGER_OVERSEE,
     ];
 
     /**
@@ -223,6 +225,7 @@ final class Permissions
         self::FRONT_DESK_RESERVATION_CORRECT,
         self::FRONT_DESK_RESERVATION_DELETE,
         self::POS_SALE_CANCEL_PAID,
+        self::STAFF_MANAGER_OVERSEE,
     ];
 
     /**
@@ -241,6 +244,12 @@ final class Permissions
         self::POS_SALE_MANAGE,
         self::ROOMS_ROOM_VIEW,
         self::ROOMS_ROOM_UPDATE_STATUS,
+        // Rooms (R1, R2): what Front Desk Staff holds of the housekeeping and
+        // work-order permissions; the Manager holds these and the rest below.
+        self::ROOMS_HOUSEKEEPING_VIEW,
+        self::ROOMS_HOUSEKEEPING_CLEAN,
+        self::ROOMS_WORKORDER_VIEW,
+        self::ROOMS_WORKORDER_REPORT,
         self::INVENTORY_ITEM_VIEW,
         self::SETTINGS_PROPERTY_VIEW,
         self::SETTINGS_CONFIGURATION_VIEW,
@@ -268,6 +277,68 @@ final class Permissions
     ];
 
     /**
+     * What every property role holds (catalog: "every property role").
+     */
+    private const EVERY_ROLE = [
+        self::SETTINGS_PROPERTY_VIEW,
+        self::STAFF_TIME_CLOCK,
+        self::STAFF_TIME_VIEW,
+    ];
+
+    /**
+     * The Manager's permissions. A constant of its own so the Property Owner is
+     * derived from it (never a second copy that could drift).
+     */
+    private const MANAGER = [
+        ...self::PROPERTY_STAFF,
+        ...self::PROPERTY_CONTROL,
+        self::OPERATIONS_TODAY_VIEW,
+        self::OPERATIONS_STAFF_VIEW,
+        self::FINANCE_ANALYTICS_VIEW,
+        self::SETTINGS_CHANGE_LOG_VIEW,
+        self::SETTINGS_ROLE_VIEW,
+        self::STAFF_ACCESS_HISTORY_VIEW,
+        self::FINANCE_INVOICE_REVERSE,
+        self::FINANCE_INVOICE_REFUND,
+        self::FINANCE_DEPOSIT_REFUND,
+        self::FINANCE_DEPOSIT_BACKDATE,
+        self::FINANCE_DEPOSIT_VOID,
+        self::SETTINGS_DEPOSIT_RULE_MANAGE,
+        self::SETTINGS_RESERVATION_RULE_MANAGE,
+        // Time keeping T1 (approved 2026-12-09): the Manager sees everyone's
+        // hours, corrects them (never their own), approves timesheets and
+        // sets the pay period and breaks.
+        self::STAFF_TIME_VIEW_ALL,
+        self::STAFF_TIME_CORRECT,
+        self::STAFF_TIMESHEET_APPROVE,
+        self::SETTINGS_PAYROLL_VIEW,
+        self::SETTINGS_PAYROLL_EDIT,
+        self::FRONT_DESK_RESERVATION_BACKDATE,
+        self::FRONT_DESK_RESERVATION_CORRECT,
+        self::FRONT_DESK_RESERVATION_DELETE,
+        // Data exports (step 10c, X1): Managers only.
+        self::FRONT_DESK_RESERVATION_EXPORT,
+        self::GUESTS_GUEST_EXPORT,
+        self::FINANCE_INVOICE_EXPORT,
+        self::FINANCE_COLLECTIONS_EXPORT,
+        // Who changed a guest, and why (G3, GU1): Managers only.
+        self::GUESTS_GUEST_VIEW_HISTORY,
+        // Room service (G4): out of service and back, and who changed it (R1).
+        self::ROOMS_ROOM_REMOVE_FROM_SERVICE,
+        self::ROOMS_ROOM_VIEW_HISTORY,
+        // Rooms (R1, R2): the rest of housekeeping and work orders.
+        self::ROOMS_HOUSEKEEPING_ASSIGN,
+        self::ROOMS_HOUSEKEEPING_INSPECT,
+        self::ROOMS_HOUSEKEEPING_SEND_BACK,
+        self::ROOMS_HOUSEKEEPING_VOID,
+        self::ROOMS_HOUSEKEEPING_VIEW_HISTORY,
+        self::SETTINGS_HOUSEKEEPING_MANAGE,
+        self::ROOMS_WORKORDER_UPDATE,
+        self::ROOMS_WORKORDER_VOID,
+        self::ROOMS_WORKORDER_VIEW_HISTORY,
+    ];
+
+    /**
      * Stored role value => what it holds (the presets, seeded into
      * role_permissions). Changing a grant is a behavior change: it goes
      * through docs/PERMISSIONS.md first, and ships as a migration.
@@ -287,48 +358,70 @@ final class Permissions
             self::STAFF_ACCOUNT_MANAGE,
         ],
         // Manager
-        'admin' => [
-            ...self::PROPERTY_STAFF,
-            ...self::PROPERTY_CONTROL,
-            self::OPERATIONS_TODAY_VIEW,
-            self::OPERATIONS_STAFF_VIEW,
-            self::FINANCE_ANALYTICS_VIEW,
-            self::SETTINGS_CHANGE_LOG_VIEW,
-            self::SETTINGS_ROLE_VIEW,
-            self::STAFF_ACCESS_HISTORY_VIEW,
-            self::FINANCE_INVOICE_REVERSE,
-            self::FINANCE_INVOICE_REFUND,
-            self::FINANCE_DEPOSIT_REFUND,
-            self::FINANCE_DEPOSIT_BACKDATE,
-            self::FINANCE_DEPOSIT_VOID,
-            self::SETTINGS_DEPOSIT_RULE_MANAGE,
-            self::SETTINGS_RESERVATION_RULE_MANAGE,
-            // Time keeping T1 (approved 2026-12-09): the Manager sees everyone's
-            // hours, corrects them (never their own), approves timesheets and
-            // sets the pay period and breaks.
-            self::STAFF_TIME_VIEW_ALL,
-            self::STAFF_TIME_CORRECT,
-            self::STAFF_TIMESHEET_APPROVE,
-            self::SETTINGS_PAYROLL_VIEW,
-            self::SETTINGS_PAYROLL_EDIT,
-            self::FRONT_DESK_RESERVATION_BACKDATE,
-            self::FRONT_DESK_RESERVATION_CORRECT,
-            self::FRONT_DESK_RESERVATION_DELETE,
-            // Data exports (step 10c, X1): Managers only.
-            self::FRONT_DESK_RESERVATION_EXPORT,
-            self::GUESTS_GUEST_EXPORT,
-            self::FINANCE_INVOICE_EXPORT,
-            self::FINANCE_COLLECTIONS_EXPORT,
-            // Who changed a guest, and why (G3, GU1): Managers only.
-            self::GUESTS_GUEST_VIEW_HISTORY,
-            // Room service (G4): out of service and back, and who changed it (R1).
-            self::ROOMS_ROOM_REMOVE_FROM_SERVICE,
-            self::ROOMS_ROOM_VIEW_HISTORY,
-        ],
+        'admin' => self::MANAGER,
         // Front Desk Staff
         'receptionist' => [
             ...self::PROPERTY_STAFF,
             self::OPERATIONS_TODAY_VIEW,
+        ],
+        // Property Owner (starter roles): everything the Manager holds plus the
+        // tier marker, derived so it can never fall behind the Manager. A strict
+        // superset is what puts it above the Manager in StaffHierarchy.
+        'property_owner' => [
+            ...self::MANAGER,
+            self::STAFF_MANAGER_OVERSEE,
+        ],
+        'housekeeping' => [
+            self::ROOMS_ROOM_VIEW,
+            self::ROOMS_HOUSEKEEPING_VIEW,
+            self::ROOMS_HOUSEKEEPING_CLEAN,
+            self::ROOMS_WORKORDER_VIEW,
+            self::ROOMS_WORKORDER_REPORT,
+            ...self::EVERY_ROLE,
+        ],
+        'maintenance' => [
+            self::ROOMS_ROOM_VIEW,
+            self::ROOMS_ROOM_UPDATE_STATUS,
+            self::ROOMS_HOUSEKEEPING_VIEW,
+            self::ROOMS_WORKORDER_VIEW,
+            self::ROOMS_WORKORDER_REPORT,
+            self::ROOMS_WORKORDER_UPDATE,
+            ...self::EVERY_ROLE,
+        ],
+        'cashier' => [
+            self::POS_SALE_VIEW,
+            self::POS_SALE_MANAGE,
+            self::GUESTS_GUEST_VIEW,
+            self::GUESTS_GUEST_MANAGE,
+            self::FRONT_DESK_RESERVATION_VIEW,
+            self::FINANCE_COLLECTIONS_VIEW,
+            ...self::EVERY_ROLE,
+        ],
+        'storekeeper' => [
+            self::INVENTORY_ITEM_VIEW,
+            self::INVENTORY_ITEM_MANAGE,
+            self::INVENTORY_CATEGORY_MANAGE,
+            self::INVENTORY_STOCK_ADJUST,
+            ...self::EVERY_ROLE,
+        ],
+        'accountant' => [
+            self::FINANCE_COLLECTIONS_VIEW,
+            self::FINANCE_COLLECTIONS_VIEW_RANGE,
+            self::FINANCE_ANALYTICS_VIEW,
+            self::FINANCE_INVOICE_VIEW,
+            self::FINANCE_INVOICE_SETTLE,
+            self::FINANCE_INVOICE_REVERSE,
+            self::FINANCE_INVOICE_REFUND,
+            self::FINANCE_INVOICE_EXPORT,
+            self::FINANCE_COLLECTIONS_EXPORT,
+            self::FINANCE_RECEIPT_SERIES_MANAGE,
+            self::FINANCE_DEPOSIT_RECORD,
+            self::FINANCE_DEPOSIT_REFUND,
+            self::FINANCE_DEPOSIT_BACKDATE,
+            self::FINANCE_DEPOSIT_VOID,
+            self::FRONT_DESK_RESERVATION_VIEW,
+            self::POS_SALE_VIEW,
+            ...self::EVERY_ROLE,
         ],
     ];
 

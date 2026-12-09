@@ -6,7 +6,7 @@ namespace App\Test\TestCase\Auth;
 use App\Auth\Permissions;
 use App\Auth\PermissionSet;
 use App\Model\Entity\User;
-use App\Model\Table\UsersTable;
+use App\Model\Table\RolesTable;
 use App\Test\TestSuite\PermissionCatalog;
 use Cake\TestSuite\TestCase;
 use RecursiveDirectoryIterator;
@@ -29,7 +29,7 @@ class PermissionsTest extends TestCase
 
     public function testEachRoleHoldsExactlyWhatTheCatalogGrants(): void
     {
-        foreach (UsersTable::ROLES as $role) {
+        foreach (array_keys(Permissions::ROLE_GRANTS) as $role) {
             $expected = [];
             foreach (PermissionCatalog::rows() as $permission => $row) {
                 if (in_array($role, $row['roles'], true)) {
@@ -61,12 +61,50 @@ class PermissionsTest extends TestCase
             $this->assertSame([], array_diff($grants, Permissions::ALL), "$role grants something undefined");
             $this->assertSame($grants, array_values(array_unique($grants)), "$role grants something twice");
         }
-        $this->assertEqualsCanonicalizing(UsersTable::ROLES, array_keys(Permissions::ROLE_GRANTS));
+        $this->assertEqualsCanonicalizing(
+            ['owner', ...array_keys(RolesTable::PRESETS)],
+            array_keys(Permissions::ROLE_GRANTS),
+        );
+    }
+
+    public function testTheStarterRolesSitBelowTheManagerAndThePropertyOwnerAboveIt(): void
+    {
+        $manager = Permissions::ROLE_GRANTS['admin'];
+        $starters = ['housekeeping', 'maintenance', 'cashier', 'storekeeper', 'accountant'];
+        foreach ($starters as $code) {
+            $held = Permissions::ROLE_GRANTS[$code];
+            $this->assertSame([], array_diff($held, $manager), "$code must be a subset of the Manager");
+            $this->assertLessThan(count($manager), count($held), "$code must be a strict subset");
+            $this->assertNotContains(Permissions::STAFF_ACCOUNT_MANAGE, $held, "$code manages nobody");
+            $this->assertNotContains(Permissions::STAFF_MANAGER_OVERSEE, $held);
+            foreach ([Permissions::SETTINGS_PROPERTY_VIEW, Permissions::STAFF_TIME_CLOCK, Permissions::STAFF_TIME_VIEW] as $every) {
+                $this->assertContains($every, $held, "$code holds what every property role holds");
+            }
+        }
+        $owner = Permissions::ROLE_GRANTS['property_owner'];
+        $this->assertSame([], array_diff($manager, $owner), 'the Property Owner holds everything the Manager holds');
+        $this->assertSame([Permissions::STAFF_MANAGER_OVERSEE], array_values(array_diff($owner, $manager)));
+        $this->assertNotContains(Permissions::STAFF_MANAGER_OVERSEE, $manager);
+        $this->assertNotContains(Permissions::STAFF_MANAGER_OVERSEE, Permissions::ROLE_GRANTS['receptionist']);
+        $this->assertContains(Permissions::STAFF_MANAGER_OVERSEE, Permissions::ELEVATED);
+    }
+
+    public function testNoRoleBelowTheManagerHoldsAnElevatedPermissionExceptTheAccountants(): void
+    {
+        $below = ['receptionist', 'housekeeping', 'maintenance', 'cashier', 'storekeeper'];
+        foreach ($below as $code) {
+            $this->assertSame(
+                [],
+                array_values(array_intersect(Permissions::ROLE_GRANTS[$code], Permissions::ELEVATED)),
+                "$code holds an elevated permission",
+            );
+        }
+        $this->assertContains(Permissions::FINANCE_INVOICE_REFUND, Permissions::ROLE_GRANTS['accountant']);
     }
 
     public function testAnUnknownOrMissingRoleHoldsNothing(): void
     {
-        $this->assertSame([], Permissions::forRole('housekeeping')->toArray());
+        $this->assertSame([], Permissions::forRole('night-auditor')->toArray());
         $this->assertSame([], Permissions::forRole('')->toArray());
         $this->assertSame([], Permissions::forRole(null)->toArray());
     }

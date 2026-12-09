@@ -439,7 +439,8 @@ the last change; the ceiling seen is the ceiling now), logged at every start-up.
 ### role_events (`RoleEvents`)
 
 Role definitions (final review G7, approved 2026-10-12 as R-D1–R-D6): the presets (`admin` Manager,
-`receptionist` Front Desk Staff) and the permissions each holds, plus a history-only `platform` role
+`receptionist` Front Desk Staff, and since the starter roles migration `property_owner`, `housekeeping`,
+`maintenance`, `cashier`, `storekeeper`, `accountant`) and the permissions each holds, plus a history-only `platform` role
 for the Platform Owner's code-defined grants (R-D5). Subject `role_id`; typed column `permission`.
 Platform events: no property, never in Activity. Written only by `App\Auth\RoleDefinitions`, called
 from migrations: **no actor** (a deploy, source `system`), the reason the migration gives (the

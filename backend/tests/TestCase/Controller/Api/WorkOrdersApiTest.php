@@ -185,6 +185,31 @@ class WorkOrdersApiTest extends TestCase
         return (string)$this->getTableLocator()->get('Rooms')->get($roomId)->service_status;
     }
 
+    public function testTheBuiltInRolesHoldWhatTheCatalogGrants(): void
+    {
+        foreach ([$this->adminToken, $this->deskToken] as $token) {
+            $this->callAs($token, 'GET', '/api/work-orders');
+            $this->assertResponseOk();
+        }
+        $this->callAs($this->adminToken, 'GET', '/api/work-orders/assignees');
+        $this->assertResponseOk();
+        // Front Desk Staff reports and reads; fixing, voiding and the history are not theirs.
+        $this->callAs($this->deskToken, 'GET', '/api/work-orders/assignees');
+        $this->assertResponseCode(403);
+        $this->callAs($this->deskToken, 'POST', '/api/work-orders', ['title' => 'Light out', 'location' => 'Lobby']);
+        $this->assertResponseCode(201, (string)$this->_response->getBody());
+        $held = Permissions::ROLE_GRANTS['receptionist'];
+        foreach (
+            [
+                Permissions::ROOMS_WORKORDER_UPDATE, Permissions::ROOMS_WORKORDER_VOID,
+                Permissions::ROOMS_WORKORDER_VIEW_HISTORY,
+            ] as $permission
+        ) {
+            $this->assertNotContains($permission, $held);
+            $this->assertContains($permission, Permissions::ROLE_GRANTS['admin']);
+        }
+    }
+
     public function testNoBuiltInRoleHoldsTheNewPermissionsSoEverythingIsLockedByDefault(): void
     {
         foreach ([$this->adminToken, $this->deskToken] as $token) {

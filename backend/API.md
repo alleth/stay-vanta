@@ -216,6 +216,10 @@ Reading it:
   the history of that account (`StaffHierarchy`: their role's permissions a strict subset of yours;
   the Platform Owner: everyone); `assignable_roles` = the roles you may give a new account. Acting
   on an account you don't manage (other than your own) → 403.
+  Built-in roles (starter roles migration): Front Desk Staff, Housekeeping, Maintenance, Cashier, Storekeeper and
+  Accountant are each below the Manager (a Manager manages and assigns them); the Property Owner holds everything
+  the Manager holds plus `staff.manager.oversee`, so it is above the Manager: only the Platform Owner assigns
+  it, a Manager can neither manage nor assign it, and it manages Managers and everyone below.
 - **Step 10:** every change is an access event under a lock on the user row. Deactivating and
   reactivating need `reason` (400 without; nothing saved); deactivating also ends the person's
   session (`session_ended`), so reactivating never revives it. A request that changes nothing
@@ -365,8 +369,8 @@ Reading it:
 - **Housekeeping (Rooms R1).** A check-out opens a cleaning task for the room in its own transaction
   (never refusing the check-out); its response carries `housekeeping_task_id`. Rooms carry
   `cleanliness` (`null` | `dirty` | `cleaning` | `cleaned` | `ready`) for anyone who holds
-  `rooms.housekeeping.view`. **No role holds the new permissions yet**, so every endpoint below
-  answers 403 until a later migration grants them. Everything shows room numbers and dates, never a
+  `rooms.housekeeping.view` (the Manager, Front Desk Staff, Housekeeping and Maintenance; the grants are
+  the `SeedStarterRolesAndRoomsGrants` migration). Everything shows room numbers and dates, never a
   guest. Another property's task is 404. A change needs the task's `version` (409 when stale).
   - `GET /api/housekeeping/board` → `{rooms: [{room_id, room_number, room_type, occupancy,
     service_status, cleanliness, cleanliness_since, task, arrival_today, next_arrival_date}],
@@ -393,8 +397,8 @@ Reading it:
     unchanged) is a `config_changes` row. With it off, cleaning a room makes it Ready at once and the
     task is `inspection_waived` (`inspected_by` stays null).
 - **Work orders (Rooms R2).** A repair or problem to fix, for a room or a common area (`location`
-  when `room_id` is null). **No role holds the new `rooms.workorder.*` permissions yet**, so every
-  endpoint below answers 403 until a later migration grants them. Another property's work order or
+  when `room_id` is null). Held by the Manager (all), Front Desk Staff (view, report), Housekeeping (view,
+  report) and Maintenance (view, report, update). Another property's work order or
   room is 404. A change needs the work order's `version` (409 when stale; a repeat is 400).
   Statuses: `open` → `in_progress` → `done`; `void`; a done or void one can be reopened.
   - `GET /api/work-orders[?status=active|all|open|in_progress|done|void&assigned_to=me|unassigned|ID&room_id=&priority=low|normal|urgent&page=]`

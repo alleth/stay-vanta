@@ -6,6 +6,7 @@ namespace App\Test\TestCase\Controller\Api;
 use App\Auth\Permissions;
 use App\Auth\RoleDefinitions;
 use App\Model\Table\RoleEventsTable;
+use App\Model\Table\RolesTable;
 use Cake\Database\Connection;
 use Cake\ORM\Locator\LocatorAwareTrait;
 use Cake\TestSuite\IntegrationTestTrait;
@@ -80,7 +81,7 @@ class RoleDefinitionsApiTest extends TestCase
 
         $result = $this->definitions->import();
         $grantRows = $this->getTableLocator()->get('RolePermissions')->find()->count();
-        $this->assertSame(2, $result['roles']);
+        $this->assertSame(count(RolesTable::PRESETS), $result['roles']);
         $this->assertSame($grantRows, $result['grants'], 'one event per grant row');
         $this->assertSame(count(Permissions::ROLE_GRANTS['owner']), $result['platform']);
         $this->assertSame(['roles' => 0, 'grants' => 0, 'platform' => 0], $this->definitions->import(), 'once only');
@@ -135,13 +136,52 @@ class RoleDefinitionsApiTest extends TestCase
         $this->assertFalse($drift['complete']);
         $this->assertContains("admin: code grants finance.analytics.view, the data doesn't", $drift['warnings']);
 
-        $this->assertSame(['roles' => 0, 'grants' => 1], $this->definitions->grant('Restore T1', 'GrantAnalytics'));
+        $this->assertSame(['roles' => 0, 'grants' => 1, 'skipped' => []], $this->definitions->grant('Restore T1', 'GrantAnalytics'));
         $this->callAs($this->adminToken, 'GET', '/api/finance/summary');
         $this->assertResponseOk();
         $granted = $this->eventsSince($before)[1];
         $this->assertSame([RoleEventsTable::PERMISSION_GRANTED, 'Restore T1'], [$granted->event_type, $granted->reason]);
         $this->assertTrue($this->definitions->check()['complete'], 'data, code and history agree again');
-        $this->assertSame(['roles' => 0, 'grants' => 0], $this->definitions->grant('Again', 'GrantAnalytics'));
+        $this->assertSame(['roles' => 0, 'grants' => 0, 'skipped' => []], $this->definitions->grant('Again', 'GrantAnalytics'));
+    }
+
+    public function testAPresetWhoseCodeOrNameACustomRoleHoldsIsSkippedNotFailed(): void
+    {
+        $roles = $this->getTableLocator()->get('Roles');
+        // Take two built-ins out and put custom roles in their place (scaffolding).
+        foreach (['cashier', 'storekeeper'] as $code) {
+            $id = (int)$roles->idFor($code);
+            $this->connection->delete('role_events', ['role_id' => $id]);
+            $this->connection->delete('role_permissions', ['role_id' => $id]);
+            $this->connection->delete('roles', ['id' => $id]);
+        }
+        $this->connection->insert('roles', [
+            'code' => 'cashier', 'name' => 'Till Operator', 'scope' => 'property', 'kind' => 'custom', 'is_preset' => false,
+        ]);
+        $this->connection->insert('roles', [
+            'code' => 'keeper-' . uniqid(), 'name' => 'storekeeper', 'scope' => 'property', 'kind' => 'custom', 'is_preset' => false,
+        ]);
+
+        $result = $this->definitions->grant('Starter roles test', 'SkipTest');
+
+        $this->assertCount(2, $result['skipped']);
+        $this->assertStringContainsString('cashier is taken by a custom role', $result['skipped'][0] . $result['skipped'][1]);
+        $this->assertStringContainsString('name "Storekeeper" is taken', $result['skipped'][0] . $result['skipped'][1]);
+        $custom = $roles->find()->where(['code' => 'cashier'])->firstOrFail();
+        $this->assertFalse((bool)$custom->is_preset, 'the custom role is left as it was');
+        $this->assertSame(0, $this->getTableLocator()->get('RolePermissions')->find()->where(['role_id' => $custom->id])->count());
+        $this->assertSame(0, $roles->find()->where(['name' => 'Storekeeper', 'is_preset' => true])->count());
+
+        // A rollback never takes a custom role's grants away either.
+        $this->connection->insert('role_permissions', ['role_id' => $custom->id, 'permission' => Permissions::POS_SALE_VIEW]);
+        $this->assertSame(0, $this->definitions->revoke('cashier', [Permissions::POS_SALE_VIEW], 'Rolled back: test', 'SkipTest'));
+        $this->assertSame(1, $this->getTableLocator()->get('RolePermissions')->find()->where(['role_id' => $custom->id])->count());
+
+        // Clean up so the built-ins come back (tearDown grants again).
+        $this->connection->delete('role_permissions', ['role_id' => $custom->id]);
+        $this->connection->delete('roles', ['code' => 'cashier', 'is_preset' => false]);
+        $this->connection->delete('roles', ['name' => 'storekeeper', 'is_preset' => false]);
+        $this->assertSame([], $this->definitions->grant('Restored', 'SkipTest')['skipped']);
     }
 
     public function testAChangeWithoutAReasonIsRefused(): void
@@ -251,6 +291,6 @@ class RoleDefinitionsApiTest extends TestCase
         $this->assertResponseCode(403);
 
         $this->callAs($this->adminToken, 'GET', '/api/roles');
-        $this->assertSame(['admin', 'receptionist'], array_column($this->responseJson()['roles'], 'code'));
+        $this->assertEqualsCanonicalizing(array_keys(RolesTable::PRESETS), array_column($this->responseJson()['roles'], 'code'));
     }
 }

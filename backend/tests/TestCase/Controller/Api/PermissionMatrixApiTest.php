@@ -31,7 +31,10 @@ class PermissionMatrixApiTest extends TestCase
     use IntegrationTestTrait;
     use LocatorAwareTrait;
 
-    private const ROLES = ['owner', 'admin', 'receptionist'];
+    private const ROLES = [
+        'owner', 'admin', 'receptionist',
+        'property_owner', 'housekeeping', 'maintenance', 'cashier', 'storekeeper', 'accountant',
+    ];
 
     /**
      * Routes that need no permission: signing in, and what a signed-in user
