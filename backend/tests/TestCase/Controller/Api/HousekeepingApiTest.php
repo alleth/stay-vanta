@@ -251,6 +251,30 @@ class HousekeepingApiTest extends TestCase
         $this->assertCount(1, $this->events($first), 'nothing more is recorded');
     }
 
+    public function testACheckOutOfACleanedOrInProgressRoomPutsItsTaskBackToDirty(): void
+    {
+        foreach (['clean', 'start'] as $action) {
+            $room = $action === 'clean' ? $this->roomA : $this->roomB;
+            $id = $this->dirtyTask($room);
+            $this->act($this->cleanerToken, $id, $action);
+            $this->assertResponseOk((string)$this->_response->getBody());
+            $cleaned = $this->task($id);
+            $this->assertNotSame('dirty', $cleaned['status']);
+
+            // A guest stays and checks out again: the task never fails the check-out.
+            $second = $this->stay($room);
+            $this->assertSame($id, (int)$second['housekeeping_task_id']);
+            $after = $this->task($id);
+            $this->assertSame('dirty', $after['status']);
+            $this->assertSame('dirty', $after['cleanliness']);
+            $this->assertSame($cleaned['version'] + 1, $after['version']);
+            $this->assertSame($cleaned['assigned_to'], $after['assigned_to'], 'assignee kept');
+            $this->assertNull($after['cleaned_by']);
+            $types = array_map(fn($e) => $e->event_type, $this->events($id));
+            $this->assertSame('reset_by_checkout', end($types));
+        }
+    }
+
     public function testAPastStayEnteredByAManagerOpensNoTask(): void
     {
         $this->callAs($this->adminToken, 'POST', '/api/reservations', [
