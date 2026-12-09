@@ -7,7 +7,7 @@ import { canOpen, navItem } from '../nav'
 import { operationsToday } from '../api/operations'
 import { SkeletonCards, SkeletonTable } from '../components/Skeleton'
 import {
-  SectionTitle, TopRow, AttentionPanel, GuestMonitor, PosOverview, InventoryMonitor, StaffMonitor,
+  SectionTitle, TopRow, AttentionPanel, GuestMonitor, PosOverview, InventoryMonitor, StaffMonitor, RecentActivity,
 } from '../components/operations/Operations'
 import { describeError } from '../utils/apiError'
 
@@ -30,6 +30,25 @@ const REFRESH_MS = 5 * 60 * 1000
 // Manager + Front Desk Staff: today at the property —
 // rooms, arrivals/departures, collected today, what needs attention — then the
 // module summaries. Front Desk Staff get the same page minus Staff.
+// Quick actions (UI-008): each starts a process another module owns and shows only
+// to someone who may do it at their property (permission and scope, like the Hub).
+function QuickActions({ navigate }) {
+  const { can, scope } = useAuth()
+  const items = [
+    { label: 'New reservation', to: '/front-desk?new=1', ok: scope === 'property' && can(P.FRONT_DESK_RESERVATION_MANAGE) },
+    { label: 'Add staff', to: '/staff?new=1', ok: scope === 'property' && can(P.STAFF_ACCOUNT_MANAGE) },
+    { label: 'Open Finance', to: '/finance', ok: canOpen(navItem('/finance'), { scope, can }) },
+  ].filter((i) => i.ok)
+  if (items.length === 0) return null
+  return (
+    <div className="mb-6 flex flex-wrap gap-2" aria-label="Quick actions">
+      {items.map((i) => (
+        <Button key={i.to} size="sm" variant="outline-secondary" onClick={() => navigate(i.to)}>{i.label}</Button>
+      ))}
+    </div>
+  )
+}
+
 export default function Operations() {
   const { user, can, scope } = useAuth()
   const navigate = useNavigate()
@@ -104,6 +123,8 @@ export default function Operations() {
         </div>
       </div>
 
+      <QuickActions navigate={navigate} />
+
       {error && !data && <Alert variant="danger">{error}</Alert>}
       {!error && !data && <Loading />}
 
@@ -121,6 +142,8 @@ export default function Operations() {
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
               ? () => navigate('/front-desk?hold=expired') : null} />
 
+          {seesStaff && data.staff && <RecentActivity activity={data.activity ?? []} />}
+
           {/* Rooms overview beside Today + POS sales. */}
           <TopRow data={data} onPickGuests={pickGuests} roomFilter={roomFilter} onRoomFilter={setRoomFilter}
             roomsRef={roomsRef} />
@@ -134,7 +157,8 @@ export default function Operations() {
               The Staff card never sizes the row: on desktop it's taken out of
               flow (absolute) and fills what POS/Inventory set, elsewhere it
               gets a fixed height; either way its feed scrolls inside. */}
-          <div className={`mb-8 grid grid-cols-1 gap-6 ${seesStaff && data.staff ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+          {/* Cards fill the row by width (a card wants about 19rem), so a wide screen shows three and a tablet two, whatever is shown (UI-013). */}
+          <div className="mb-8 grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-6">
             <section className="grid grid-rows-[auto_1fr]">
               <SectionTitle>POS overview</SectionTitle>
               <PosOverview pos={data.pos} />

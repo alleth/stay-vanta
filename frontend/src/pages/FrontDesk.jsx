@@ -506,6 +506,16 @@ export default function FrontDesk() {
     setModal({ type: 'reservation' })
   }
 
+  // `?new=1` (Operations' quick action) opens the New reservation dialog once, when rooms are in.
+  const wantsNew = searchParams.get('new') === '1'
+  useEffect(() => {
+    if (!wantsNew || availableRooms.length === 0) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    openReservation()
+    setSearchParams({}, { replace: true })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsNew, availableRooms.length])
+
   if (!propertyId)
     return <Alert variant="info">Select or create a property to use the front desk.</Alert>
 

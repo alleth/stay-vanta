@@ -958,6 +958,27 @@ function OnShift({ onShift, onOpen }) {
 // day's feed or a long staff list never stretches the row or pushes the
 // sections below down. Activity and the staff list share one scroll area
 // behind a toggle rather than stacking.
+// The newest few lines of the activity feed, high on the page where a Manager looks first
+// (UI-007). Same data and wording as the Staff card (the `activity` already in the response);
+// "View all" opens the whole feed. Manager only: the caller passes nothing without the permission.
+export function RecentActivity({ activity, limit = 5 }) {
+  const [showAll, setShowAll] = useState(false)
+  return (
+    <Card className="mb-8">
+      <Card.Header className="flex items-center justify-between gap-2">
+        <span>Recent activity</span>
+        <Button size="sm" variant="link" onClick={() => setShowAll(true)}>View all activity →</Button>
+      </Card.Header>
+      {activity.length === 0 ? (
+        <Empty>No activity recorded yet.</Empty>
+      ) : (
+        <ListGroup>{activity.slice(0, limit).map((e) => <ActivityItem key={e.id} e={e} />)}</ListGroup>
+      )}
+      {showAll && <ActivityModal onHide={() => setShowAll(false)} />}
+    </Card>
+  )
+}
+
 export function StaffMonitor({ staff, activity, onShift = null, onOpenTime = null, className = '' }) {
   const [view, setView] = useState('activity')
   const [showAll, setShowAll] = useState(false)
