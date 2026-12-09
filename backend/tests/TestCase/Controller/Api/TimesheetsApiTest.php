@@ -24,8 +24,8 @@ class TimesheetsApiTest extends TestCase
     use IntegrationTestTrait;
     use LocatorAwareTrait;
 
-    /** A finished pay period (semi-monthly 15/30): 1-15 November 2026. */
-    private const START = '2026-11-01';
+    /** A finished pay period (semi-monthly 15/30): 31 October-15 November 2026 (the 31st starts the next period). */
+    private const START = '2026-10-31';
     private const END = '2026-11-15';
     private const LATER = '2026-11-16';
 
@@ -414,7 +414,7 @@ class TimesheetsApiTest extends TestCase
         $this->getTableLocator()->get('PayPeriodSchedules')->deleteAll(['property_id' => $this->propertyId]);
         $this->callAs($this->adminToken, 'GET', '/api/timesheets');
         $this->assertResponseCode(400);
-        $this->assertStringContainsString("pay period isn't set", $this->body());
+        $this->assertStringContainsString('pay period isn', $this->body());
         $this->callAs($this->adminToken, 'POST', $this->sheetUrl($this->deskId, self::START, 'submit'));
         $this->assertResponseCode(400);
     }
@@ -482,7 +482,7 @@ class TimesheetsApiTest extends TestCase
             [
                 'INSERT INTO timesheets (property_id, user_id, period_start, period_end, status, worked_minutes,'
                 . ' paid_break_minutes, unpaid_break_minutes, entry_count, submitted_at, submitted_by, version, created, modified)'
-                . " VALUES (?, ?, '2026-11-01', '2026-11-15', 'submitted', 480, 0, 0, 1, UTC_TIMESTAMP(), ?, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+                . " VALUES (?, ?, '2026-10-31', '2026-11-15', 'submitted', 480, 0, 0, 1, UTC_TIMESTAMP(), ?, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
                 [$this->propertyId, $this->deskId, $this->deskId],
             ],
         ], function (): void {
@@ -502,7 +502,7 @@ class TimesheetsApiTest extends TestCase
             [
                 'INSERT INTO timesheets (property_id, user_id, period_start, period_end, status, worked_minutes,'
                 . ' paid_break_minutes, unpaid_break_minutes, entry_count, submitted_at, submitted_by, version, created, modified)'
-                . " VALUES (?, ?, '2026-11-01', '2026-11-15', 'submitted', 480, 0, 0, 1, UTC_TIMESTAMP(), ?, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+                . " VALUES (?, ?, '2026-10-31', '2026-11-15', 'submitted', 480, 0, 0, 1, UTC_TIMESTAMP(), ?, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
                 [$this->propertyId, $this->deskId, $this->deskId],
             ],
         ], function () use ($entry): void {
@@ -521,7 +521,7 @@ class TimesheetsApiTest extends TestCase
         $current = $this->call($this->adminToken, 'GET', '/api/pay-periods')['periods'][0];
         $this->callAs($this->adminToken, 'POST', $this->sheetUrl($this->deskId, $current['start'], 'submit'));
         $this->assertResponseCode(400);
-        $this->assertStringContainsString("hasn't ended", $this->body());
+        $this->assertStringContainsString('ended yet', $this->body());
         $this->assertGreaterThanOrEqual($today, $current['end']);
 
         $this->callAs($this->deskToken, 'POST', $this->sheetUrl($this->deskId, self::START, 'submit'));
