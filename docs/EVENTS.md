@@ -572,7 +572,8 @@ Cleaned awaiting inspection, Ready; a room that never had a task shows none. Wri
 `HousekeepingController` and the check-out, under a lock on the room row and then the task row
 (lock order: reservation, room, task). Snapshot: `{task_id, room_id, room_number}`; `changes` holds
 `status` before/after (and `assigned_to`, `inspection_waived`). **Only the exceptions are indexed**
-for Operations → Activity (`sent_back`, `voided`); the routine steps are in the task's history.
+for Operations → Activity (`sent_back`, `voided`) as lines `{type: 'housekeeping', event, room, reason, ...}`;
+the routine steps are in the task's history.
 
 | Event type | Requires reason | Reason grace | Recorded when |
 |---|---|---|---|
@@ -599,7 +600,8 @@ problem to fix); `room_id` is a real column, empty for a common area (then the o
 Written by `WorkOrdersController`, under a lock on the room row (if any) and then the work order row
 (lock order: reservation, room, work order). Snapshot: `{work_order_id, room_id, room_number, location,
 title, priority}`; `changes` holds before/after. **Only the exceptions are indexed** for Operations →
-Activity (`reported_urgent`, `voided`, `reopened`, `room_linked`); the routine steps are in the
+Activity (`reported_urgent`, `voided`, `reopened`, `room_linked`) as lines `{type: 'work_order', event,
+room, location, title, priority, reason, ...}`; the routine steps are in the
 work order's history. An urgent report is recorded as `reported_urgent` instead of `reported`.
 
 | Event type | Requires reason | Reason grace | Recorded when |
