@@ -242,6 +242,36 @@ class MembershipsApiTest extends TestCase
         $this->assertSame([], $this->eventsOf($userId, 'membership_imported'));
     }
 
+    public function testAnAccountCannotBeCreatedAtAPropertyThatDoesNotExist(): void
+    {
+        $ownerToken = $this->makeUser(null, 'owner', 'member-owner-' . uniqid() . '@example.test');
+        $email = 'member-ghost-' . uniqid() . '@example.test';
+        $before = $this->getTableLocator()->get('Users')->find()->count();
+
+        $this->callAs($ownerToken, 'POST', '/api/users', [
+            'name' => 'Ghost', 'email' => $email, 'password' => 'secret123', 'role' => 'receptionist',
+            'property_id' => 999000 + random_int(0, 999),
+        ]);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('That property does not exist.', (string)$this->_response->getBody());
+        $this->assertSame($before, $this->getTableLocator()->get('Users')->find()->count(), 'no account was made');
+        $this->assertFalse($this->getTableLocator()->get('Users')->exists(['email' => $email]));
+    }
+
+    public function testAMembershipRefusesAPersonPropertyOrRoleThatDoesNotExist(): void
+    {
+        $memberships = $this->getTableLocator()->get('PropertyMemberships');
+        $userId = $this->userIdFor($this->deskToken);
+        $roleId = (int)$memberships->find('active')->where(['user_id' => $userId])->firstOrFail()->role_id;
+        $good = ['user_id' => $userId, 'property_id' => $this->propertyId, 'role_id' => $roleId, 'started_at' => '2026-12-01 00:00:00'];
+
+        foreach (['user_id' => 'userExists', 'property_id' => 'propertyExists', 'role_id' => 'roleExists'] as $field => $rule) {
+            $m = $memberships->newEntity([$field => 999000 + random_int(0, 999)] + $good, ['accessibleFields' => ['*' => true]]);
+            $this->assertFalse($memberships->save($m), "$field must exist");
+            $this->assertArrayHasKey($rule, $m->getError($field));
+        }
+    }
+
     public function testOnlyThePlatformOwnerChangesARoleWithAReasonAndItEndsTheSession(): void
     {
         $deskId = $this->userIdFor($this->deskToken);

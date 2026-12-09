@@ -190,6 +190,7 @@ Reading it:
 ## Staff
 - `GET|POST /api/users` · `PATCH|PUT /api/users/{id}` (rename / activate — **can't deactivate
   your own account**) · `POST /api/users/{id}/reset-password` (also nulls `api_token`).
+  `POST` as the Platform Owner with a `property_id` that doesn't exist → 400 "That property does not exist.", nothing created.
   Since Phase 3d-1 the list (and who you may open: 404 otherwise) is the people with an active
   membership at the property, and a user row no longer embeds its `property`. Since 3d-2 the
   `role`, `role_id`, `role_name` and `property_id` of every user in these responses (the list,

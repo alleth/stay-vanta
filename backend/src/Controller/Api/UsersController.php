@@ -461,6 +461,10 @@ class UsersController extends AppController
         if ($propertyId === null) {
             throw new BadRequestException('property_id is required.');
         }
+        // No foreign keys: a made-up id would otherwise get an account.
+        if (!$this->fetchTable('Properties')->exists(['id' => $propertyId])) {
+            throw new BadRequestException('That property does not exist.');
+        }
 
         return $propertyId;
     }
