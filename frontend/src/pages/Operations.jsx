@@ -61,6 +61,11 @@ export default function Operations() {
   }, [load])
 
   // A jump lands keyboard and screen reader users on the section too.
+  // Stock cards open Inventory filtered to that list, for people who can open Inventory.
+  const openStock = canOpen(navItem('/inventory'), { scope, can })
+    ? (stock, type) => navigate(`/inventory?stock=${stock}&type=${type === 'reusable' ? 'reusable' : 'consumable'}`)
+    : null
+
   // Staff → Time, for people who can open Staff and see everyone's time.
   const openTime = can(P.STAFF_TIME_VIEW_ALL) && canOpen(navItem('/staff'), { scope, can })
     ? () => navigate('/staff?tab=time') : null
@@ -134,7 +139,7 @@ export default function Operations() {
             </section>
             <section ref={inventoryRef} tabIndex={-1} className="grid scroll-mt-4 grid-rows-[auto_1fr] outline-none">
               <SectionTitle>Inventory</SectionTitle>
-              <InventoryMonitor inventory={data.inventory} />
+              <InventoryMonitor inventory={data.inventory} onOpenStock={openStock} />
             </section>
             {seesStaff && data.staff && (
               <section className="grid grid-rows-[auto_1fr]">
