@@ -64,6 +64,26 @@ class InventoryItemsController extends AppController
             $query->where(['InventoryItems.quantity <=' => $query->identifier('InventoryItems.reorder_level')]);
         }
 
+        // ?stock=out|low: the items Operations counts as out of stock (quantity 0 or
+        // less) or low (above 0, at or under the reorder level). Items with
+        // sub-items are left out, as there: their stock is their sub-items'.
+        $stock = $this->request->getQuery('stock');
+        if ($stock !== null && $stock !== '') {
+            if (!in_array($stock, ['low', 'out'], true)) {
+                throw new BadRequestException('stock is low or out.');
+            }
+            $query->where(['NOT EXISTS (SELECT 1 FROM inventory_items sc'
+                . ' WHERE sc.parent_id = InventoryItems.id AND sc.deleted_at IS NULL)']);
+            if ($stock === 'out') {
+                $query->where(['InventoryItems.quantity <=' => 0]);
+            } else {
+                $query->where([
+                    'InventoryItems.quantity >' => 0,
+                    'InventoryItems.quantity <=' => $query->identifier('InventoryItems.reorder_level'),
+                ]);
+            }
+        }
+
         $trackingType = $this->request->getQuery('tracking_type');
         if (in_array($trackingType, ['consumable', 'reusable'], true)) {
             $query->where(['InventoryItems.tracking_type' => $trackingType]);

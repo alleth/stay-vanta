@@ -480,7 +480,7 @@ class OperationsController extends AppController
         $rows = $query
             ->select([
                 'InventoryItems.id', 'InventoryItems.name', 'InventoryItems.unit',
-                'InventoryItems.quantity', 'InventoryItems.reorder_level',
+                'InventoryItems.quantity', 'InventoryItems.reorder_level', 'InventoryItems.tracking_type',
                 'has_children' => $query->expr(
                     'EXISTS (SELECT 1 FROM inventory_items ci'
                     . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)',
@@ -504,6 +504,7 @@ class OperationsController extends AppController
                 'unit' => $row['unit'],
                 'quantity' => $qty,
                 'reorder_level' => $reorder,
+                'tracking_type' => $row['tracking_type'],
             ];
             if ($qty <= 0) {
                 $out[] = $entry;
