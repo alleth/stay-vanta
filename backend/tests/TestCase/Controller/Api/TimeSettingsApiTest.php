@@ -3,11 +3,13 @@ declare(strict_types=1);
 
 namespace App\Test\TestCase\Controller\Api;
 
+use App\Event\EventContext;
 use App\Model\BusinessTime;
 use App\Model\Subscription;
 use Cake\ORM\Locator\LocatorAwareTrait;
 use Cake\TestSuite\IntegrationTestTrait;
 use Cake\TestSuite\TestCase;
+use LogicException;
 
 /**
  * Time keeping T1, slice 1: a property's break settings and pay-period
@@ -297,5 +299,44 @@ class TimeSettingsApiTest extends TestCase
         $this->save($ownerToken, ['breaks_paid' => true, 'version' => 1, 'reason' => 'Support must not']);
         $this->assertResponseCode(403);
         $this->assertCount(1, $this->changes($this->propertyId, 'time_settings'));
+    }
+
+    public function testAChangeBackToTheScheduleInForceShowsNoPendingChange(): void
+    {
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'First schedule']);
+        $this->save($this->adminToken, ['pay_period' => ['type' => 'monthly', 'cutoff_1' => 31], 'reason' => 'Monthly instead']);
+        $this->assertSame('monthly', $this->settings()['pending_pay_period']['type']);
+
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'Changed our mind']);
+        $this->assertResponseOk();
+        $settings = $this->settings();
+        $this->assertSame('semi_monthly', $settings['pay_period']['type']);
+        $this->assertNull($settings['pending_pay_period'], 'a pending schedule equal to the one in force is not shown');
+
+        // It still reads as no change to save it again.
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'Again']);
+        $this->assertResponseCode(400);
+    }
+
+    public function testAScheduleRowIsNeverUpdatedOrDeleted(): void
+    {
+        $this->save($this->adminToken, ['pay_period' => self::SEMI, 'reason' => 'First schedule']);
+        $schedules = $this->getTableLocator()->get('PayPeriodSchedules');
+        $row = $schedules->find()->where(['property_id' => $this->propertyId])->firstOrFail();
+
+        $row->set('period_type', 'monthly');
+        try {
+            $schedules->save($row, ['eventContext' => EventContext::system($this->propertyId, 'test')]);
+            $this->fail('an existing schedule row was updated');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('append-only', $e->getMessage());
+        }
+        try {
+            $schedules->delete($row, ['eventContext' => EventContext::system($this->propertyId, 'test')]);
+            $this->fail('a schedule row was deleted');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('append-only', $e->getMessage());
+        }
+        $this->assertSame('semi_monthly', $schedules->get($row->id)->period_type);
     }
 }

@@ -29,5 +29,7 @@ final class EventLedgers
         'RoleEvents' => 'role',
         // Deposits taken against reservations (Reservation Types phase 2).
         'DepositEvents' => 'deposit',
+        // Time keeping: clock-ins, breaks and clock-outs (T1, slice 2).
+        'TimeEntryEvents' => 'time_entry',
     ];
 }

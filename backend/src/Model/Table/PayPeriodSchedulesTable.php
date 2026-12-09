@@ -29,5 +29,8 @@ class PayPeriodSchedulesTable extends Table
         $this->setTable('pay_period_schedules');
         $this->setPrimaryKey('id');
         $this->addBehavior('Timestamp', ['events' => ['Model.beforeSave' => ['created' => 'new']]]);
+        // Rows are only ever added (a change is a new row): saving an existing
+        // one or deleting any is refused, so an earlier period keeps its schedule.
+        $this->addBehavior('AppendOnly');
     }
 }
