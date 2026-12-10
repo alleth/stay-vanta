@@ -165,6 +165,7 @@ function SettingsForm({ settings, propertyId, canEdit, onSaved, onStale }) {
     return next
   }, { notice: () => ({ kind: 'success', text: 'Pay period and break settings saved' }) })
 
+  const saveHint = (!changed ? 'Change a setting to save.' : missingAnchor ? 'Choose the first day of a pay period.' : badOrder ? 'The first cut-off must come before the second.' : reason.trim().length < MIN_REASON ? `Add a reason of at least ${MIN_REASON} characters to save.` : null)
   const disabled = !canEdit
   const dayOptions = (
     DAYS.map((d) => <option key={d} value={d}>{d === 31 ? 'Last day of the month' : d}</option>)
@@ -172,6 +173,12 @@ function SettingsForm({ settings, propertyId, canEdit, onSaved, onStale }) {
 
   return (
     <Form onSubmit={run}>
+      {!canEdit && (
+        <Alert variant="info">
+          You can view these settings but cannot change them right now. Changing them needs permission to change time settings
+          (a Manager has it), and is not available while the subscription is read-only or during a support session.
+        </Alert>
+      )}
       {err && (
         <>
           <Alert variant="danger">{err}</Alert>
@@ -256,9 +263,10 @@ function SettingsForm({ settings, propertyId, canEdit, onSaved, onStale }) {
         </Form.Group>
       )}
       {canEdit && (
-        <div className="flex justify-end">
+        <div className="flex flex-col items-end gap-2">
+          {saveHint && <p className="mb-0 text-sm text-muted" role="status">{saveHint}</p>}
           <Button type="submit" busy={busy} busyText="Saving…"
-            disabled={!changed || missingAnchor || badOrder || reason.trim().length < MIN_REASON}>
+            disabled={!!saveHint}>
             Save
           </Button>
         </div>
