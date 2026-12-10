@@ -45,8 +45,12 @@ class InvoiceLinesTable extends Table
     {
         $alias = $this->getAlias();
 
+        // A voided invoice's lines are no longer "posted": its replacement carries them (Void & Reissue VN11).
         return $query
             ->where(["$alias.reverses_line_id IS" => null])
+            ->where(fn(QueryExpression $exp) => $exp->add(
+                "NOT EXISTS (SELECT 1 FROM invoices vi WHERE vi.id = $alias.invoice_id AND vi.voided_at IS NOT NULL)",
+            ))
             ->where(fn(QueryExpression $exp) => $exp->add(
                 "NOT EXISTS (SELECT 1 FROM invoice_lines rv WHERE rv.reverses_line_id = $alias.id)",
             ));

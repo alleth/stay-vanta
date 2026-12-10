@@ -152,7 +152,7 @@ on each write, so the columns stay nullable in the schema while new writes can't
 ### invoice_events (`InvoiceEvents`)
 
 Finance: invoices (build step 6). Subject `invoice_id`; activity subject `invoice`. Typed columns:
-`amount`, `method` and `idempotency_key` (refunds), `total_after`, `invoice_line_id`, `invoice_number`, `or_number`. Snapshot: guest id and
+`amount`, `method` and `idempotency_key` (refunds), `total_after`, `invoice_line_id`, `invoice_number`, `or_number`, `difference` and `approval_basis` (Void & Reissue). Snapshot: guest id and
 display name, reservation, status, total. Recorded only by `InvoicesTable`, each change locked
 (`FOR UPDATE`), checked, made and recorded in one transaction.
 
@@ -167,6 +167,12 @@ display name, reservation, status, total. Recorded only by `InvoicesTable`, each
 | `refund_recorded` | | | Before step 7c: a downpayment refund written as a line on the settled invoice. No longer written; its rows and lines stay as history |
 | `refunded` | yes | | A Manager returns money against a settled invoice (`finance.invoice.refund`, `POST /invoices/{id}/refund`): `amount` negative, `method`; the invoice is untouched |
 | `refunded_on_cancel` | | | The downpayment refund when an advance booking is cancelled (policy in `changes`): `amount` negative, `method`; once per invoice |
+| `void_requested` | yes | | A settled room-charge invoice is asked to be voided (`POST /invoices/{id}/void-request`): `changes` carry the request, `intended_total` and `intended_difference`; typed `difference` |
+| `void_approved` | yes | | An approver accepts the request (`POST /invoice-voids/{id}/approve`); typed `approval_basis` (`HIGHER`, `PEER`, `PEER_AFTER_WAIT`, `SELF_APPROVED_NO_HIGHER_APPROVER`) and `difference` |
+| `void_rejected` | yes | | An approver turns the request down; `approval_basis` as above |
+| `void_withdrawn` | yes | | The requester takes the request back |
+| `voided` | yes | | On the original invoice, in the same transaction as `void_approved`: it is voided and replaced (`changes.replaced_by`, cancelled SI/OR); the invoice, its lines and its numbers are not edited |
+| `reissued_from` | | | On the replacement: where it came from, lines copied, deposits re-applied and the cash credit (`changes`) |
 
 Rules (decided 2026-10-03):
 - **Lines are never deleted.** A reversed line stays, answered by a negative line with
@@ -509,6 +515,7 @@ feed. Cancelling a reservation releases an applied deposit from its open invoice
 | `refunded_on_cancel` | | | The share of a held deposit given back when the reservation is cancelled |
 | `retained` | | | The share kept after a cancellation, or the whole deposit after a no-show (`changes.policy.rule`) |
 | `transferred` | | | A held or applied deposit moves to another reservation of the same guest (Rebook); an applied one is released from its invoice (`changes`) and held again |
+| `reapplied` | | | An applied deposit moves from a voided invoice to its replacement (Void & Reissue); no money moves |
 | `refunded` | yes | | A Manager gives back a retained deposit, or one recorded by mistake |
 | `voided` | yes | | A Manager cancels a wrong entry still held, within the date rules; no money moves |
 

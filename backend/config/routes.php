@@ -432,6 +432,16 @@ return function (RouteBuilder $routes): void {
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->post('/invoices/{id}/lines/{lineId}/reverse', ['controller' => 'Invoices', 'action' => 'reverseLine'])
             ->setPatterns(['id' => '\d+', 'lineId' => '\d+'])->setPass(['id', 'lineId']);
+        // Void & Reissue (VR1): a settled room-charge invoice is voided and replaced, never reopened.
+        $builder->post('/invoices/{id}/void-request', ['controller' => 'InvoiceVoids', 'action' => 'requestVoid'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/invoices/{id}/void-withdraw', ['controller' => 'InvoiceVoids', 'action' => 'withdraw'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/invoice-voids', ['controller' => 'InvoiceVoids', 'action' => 'index']);
+        $builder->post('/invoice-voids/{id}/approve', ['controller' => 'InvoiceVoids', 'action' => 'approve'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/invoice-voids/{id}/reject', ['controller' => 'InvoiceVoids', 'action' => 'reject'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
 
         // No catch-all routes in this scope (G8): every API action is reached
         // only through a named route above, each with an access-matrix probe.

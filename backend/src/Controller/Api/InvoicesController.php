@@ -5,6 +5,7 @@ namespace App\Controller\Api;
 
 use App\Auth\Permissions;
 use App\Model\BusinessTime;
+use App\Model\Entity\Invoice;
 use App\Model\Finance\DepositDateRules;
 use App\Model\Finance\DuplicateRefundException;
 use App\Model\Table\InvoiceEventsTable;
@@ -65,6 +66,7 @@ class InvoicesController extends AppController
         }
 
         $this->withBalances($list);
+        $this->addVoidStates($list);
         $this->set('invoices', $list);
         $this->viewBuilder()->setOption('serialize', ['invoices']);
     }
@@ -143,6 +145,8 @@ class InvoicesController extends AppController
         )));
         $invoice->set('refundable', $invoices->refundable($invoice));
         $this->withBalances([$invoice]);
+        $this->addVoidStates([$invoice]);
+        $invoice->set('void', $this->voidBlock($invoice));
         /** @var \App\Model\Table\DepositsTable $deposits */
         $deposits = $this->fetchTable('Deposits');
         $rules = DepositDateRules::of((int)$invoice->property_id);
@@ -154,6 +158,71 @@ class InvoicesController extends AppController
 
         $this->set('invoice', $invoice);
         $this->viewBuilder()->setOption('serialize', ['invoice']);
+    }
+
+    /**
+     * Each invoice's `void_state` (Void & Reissue): none, voided (it was replaced), replacement (it
+     * replaces a voided one) or pending (a void is requested).
+     *
+     * @param list<\App\Model\Entity\Invoice> $invoices Invoices.
+     */
+    private function addVoidStates(array $invoices): void
+    {
+        $ids = array_map(fn($i) => (int)$i->id, $invoices);
+        $pending = $ids === [] ? [] : $this->fetchTable('InvoiceVoidRequests')->find()
+            ->select(['invoice_id'])->where(['invoice_id IN' => $ids, 'open_flag' => 1])
+            ->disableHydration()->all()->extract('invoice_id')->toList();
+        foreach ($invoices as $invoice) {
+            $state = 'none';
+            if ($invoice->voided_at !== null) {
+                $state = 'voided';
+            } elseif ($invoice->replaces_invoice_id !== null) {
+                $state = 'replacement';
+            } elseif (in_array((int)$invoice->id, array_map('intval', $pending), true)) {
+                $state = 'pending';
+            }
+            $invoice->set('void_state', $state);
+        }
+    }
+
+    /**
+     * The void block of one invoice: its state, the invoice that replaced it or that it replaces, the
+     * latest request and the cancelled receipt numbers (V10).
+     *
+     * @return array<string, mixed>
+     */
+    private function voidBlock(Invoice $invoice): array
+    {
+        $invoices = $this->fetchTable('Invoices');
+        $brief = function (?int $id) use ($invoices): ?array {
+            if ($id === null) {
+                return null;
+            }
+            $row = $invoices->find()->select(['id', 'invoice_number'])->where(['id' => $id])->disableHydration()->first();
+
+            return $row === null ? null : ['id' => (int)$row['id'], 'number' => $row['invoice_number']];
+        };
+        $request = $this->fetchTable('InvoiceVoidRequests')->find()
+            ->where(['OR' => [
+                ['invoice_id' => $invoice->id],
+                ['replacement_invoice_id' => $invoice->id],
+            ]])->orderBy(['id' => 'DESC'])->disableHydration()->first();
+
+        return [
+            'state' => $invoice->get('void_state'),
+            'replaced_by' => $brief($invoice->replaced_by_invoice_id === null ? null : (int)$invoice->replaced_by_invoice_id),
+            'replaces' => $brief($invoice->replaces_invoice_id === null ? null : (int)$invoice->replaces_invoice_id),
+            'request' => $request === null ? null : [
+                'id' => (int)$request['id'],
+                'status' => $request['status'],
+                'approval_basis' => $request['approval_basis'],
+                'reason' => $request['reason'],
+                'intended_difference' => round((float)$request['intended_difference'], 2),
+            ],
+            'original_or_number' => $invoice->or_number,
+            'original_or_cancelled' => $invoice->or_cancelled_at !== null,
+            'original_si_cancelled' => $invoice->si_cancelled_at !== null,
+        ];
     }
 
     /**

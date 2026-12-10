@@ -40,6 +40,9 @@ final class Permissions
     public const FINANCE_INVOICE_SETTLE = 'finance.invoice.settle';
     public const FINANCE_INVOICE_REVERSE = 'finance.invoice.reverse';
     public const FINANCE_INVOICE_REFUND = 'finance.invoice.refund';
+    public const FINANCE_INVOICE_VOID_REQUEST = 'finance.invoice.void_request';
+    public const FINANCE_INVOICE_VOID_APPROVE = 'finance.invoice.void_approve';
+    public const FINANCE_INVOICE_VOID_VIEW = 'finance.invoice.void_view';
     public const FINANCE_RECEIPT_SERIES_MANAGE = 'finance.receipt_series.manage';
     public const FINANCE_COLLECTIONS_EXPORT = 'finance.collections.export';
     public const FINANCE_INVOICE_EXPORT = 'finance.invoice.export';
@@ -152,6 +155,9 @@ final class Permissions
         self::FINANCE_INVOICE_SETTLE,
         self::FINANCE_INVOICE_REVERSE,
         self::FINANCE_INVOICE_REFUND,
+        self::FINANCE_INVOICE_VOID_REQUEST,
+        self::FINANCE_INVOICE_VOID_APPROVE,
+        self::FINANCE_INVOICE_VOID_VIEW,
         self::FINANCE_RECEIPT_SERIES_MANAGE,
         self::FINANCE_COLLECTIONS_EXPORT,
         self::FINANCE_INVOICE_EXPORT,
@@ -242,6 +248,7 @@ final class Permissions
         self::PLATFORM_ROLE_MANAGE,
         self::FINANCE_INVOICE_REVERSE,
         self::FINANCE_INVOICE_REFUND,
+        self::FINANCE_INVOICE_VOID_APPROVE,
         self::FINANCE_DEPOSIT_REFUND,
         self::FINANCE_DEPOSIT_BACKDATE,
         self::FINANCE_DEPOSIT_VOID,
@@ -530,7 +537,7 @@ final class Permissions
     ];
 
     /**
-     * Whether a permission only reads (its action is `view` or `view_*`).
+     * Whether a permission only reads (its action is `view`, `view_*` or `*_view`, as `void_view`).
      * Read-only access (a support session; a lapsed subscription, step 10b)
      * keeps these and loses every other.
      */
@@ -538,7 +545,7 @@ final class Permissions
     {
         $action = substr($permission, (int)strrpos($permission, '.') + 1);
 
-        return $action === 'view' || str_starts_with($action, 'view_');
+        return $action === 'view' || str_starts_with($action, 'view_') || str_ends_with($action, '_view');
     }
 
     /**
