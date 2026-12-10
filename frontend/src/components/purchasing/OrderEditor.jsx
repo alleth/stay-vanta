@@ -84,7 +84,7 @@ export default function OrderEditor({ propertyId, order = null, lines: startLine
     supplier_id: Number(supplierId),
     expected_on: expectedOn || null,
     note: note.trim() || null,
-    lines: lines.map((l) => ({ item_id: l.item_id, quantity_ordered: Number(l.qty), note: l.note.trim() || null })),
+    lines: lines.map((l) => ({ item_id: l.item_id, quantity: Number(l.qty), note: l.note.trim() || null })),
   })
   const { run: saveDraft, busy: saving, err: saveErr } = useSubmit(async () => {
     const res = order ? await saveOrder(order, body()) : await createOrder(body(), propertyId)

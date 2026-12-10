@@ -24,7 +24,7 @@ export const purchaseOrders = (propertyId, params = {}) =>
 export const purchaseOrder = (id, propertyId) =>
   client.get(`/purchase-orders/${id}`, { params: withProp({}, propertyId) }).then((r) => r.data)
 
-// body: {supplier_id, expected_on?, note?, lines: [{item_id, quantity_ordered, note?}]}
+// body: {supplier_id, expected_on?, note?, lines: [{item_id, quantity, note?}]}
 export const createOrder = (body, propertyId) =>
   client.post('/purchase-orders', withProp(body, propertyId)).then((r) => r.data)
 export const saveOrder = (order, body) =>
@@ -34,7 +34,7 @@ const step = (path) => (order, body = {}) =>
   client.post(`/purchase-orders/${order.id}/${path}`, { ...body, version: order.version }).then((r) => r.data)
 export const submitOrder = step('submit')
 export const recallOrder = (order, reason) => step('recall')(order, reason ? { reason } : {})
-export const approveOrder = (order, note) => step('approve')(order, note ? { note } : {})
+export const approveOrder = (order, note) => step('approve')(order, note ? { reason: note } : {})
 export const rejectOrder = (order, reason) => step('reject')(order, { reason })
 export const cancelOrder = (order, reason) => step('cancel')(order, { reason })
 export const closeOrder = (order, reason) => step('close')(order, { reason })
@@ -49,6 +49,6 @@ export const orderHistory = (id, propertyId) =>
 
 // → {approval_required, version}
 export const purchasingSettings = (propertyId) =>
-  client.get('/purchasing-settings', { params: withProp({}, propertyId) }).then((r) => r.data)
+  client.get('/purchasing-settings', { params: withProp({}, propertyId) }).then((r) => r.data.purchasing_settings ?? r.data)
 export const savePurchasingSettings = (body) =>
-  client.put('/purchasing-settings', body).then((r) => r.data)
+  client.put('/purchasing-settings', body).then((r) => r.data.purchasing_settings ?? r.data)

@@ -121,8 +121,7 @@ export default function OrderView({ id, propertyId, readOnly, approvalRequired, 
       onClose={() => setDialog(null)} onSaved={(res) => { setDialog(null); apply(res) }} />
   }
 
-  const received = lines.reduce((n, l) => n + Number(l.quantity_received || 0), 0)
-  return (
+    return (
     <div>
       <Button size="sm" variant="outline-secondary" className="mb-3" onClick={onBack}>← Purchase orders</Button>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -142,7 +141,7 @@ export default function OrderView({ id, propertyId, readOnly, approvalRequired, 
       {po.status === 'submitted' && po.can_approve === false && po.blocked_reason && <Alert variant="info">{po.blocked_reason}</Alert>}
 
       <div className="mb-4 flex flex-wrap gap-2">
-        {po.status === 'draft' && canOrder && <Button variant="outline-secondary" disabled={lock} onClick={() => setDialog('edit')}>Edit</Button>}
+        {po.status === 'draft' && (po.can_edit ?? canOrder) && <Button variant="outline-secondary" disabled={lock} onClick={() => setDialog('edit')}>Edit</Button>}
         {po.status === 'draft' && canOrder && (
           <Button disabled={lock} busy={busy} busyText="Working…" onClick={() => act(() => submitOrder(po), PO_NOTICES.submitted)}>Submit</Button>
         )}
@@ -152,13 +151,13 @@ export default function OrderView({ id, propertyId, readOnly, approvalRequired, 
           <Button variant="outline-secondary" disabled={lock} onClick={() => setDialog('reject')}>Reject</Button>
         </>)}
         {po.status === 'approved' && po.can_receive && <Button disabled={lock} onClick={() => setDialog('receive')}>Receive</Button>}
-        {['draft', 'submitted', 'approved'].includes(po.status) && po.can_cancel && received === 0 && (
+        {po.can_cancel && (po.can_close !== true) && (
           <Button variant="outline-danger" disabled={lock} onClick={() => setDialog('cancel')}>Cancel</Button>
         )}
-        {po.status === 'approved' && po.can_cancel && received > 0 && (
+        {po.can_close && (
           <Button variant="outline-danger" disabled={lock} onClick={() => setDialog('close')}>Close short</Button>
         )}
-        {po.status === 'rejected' && canOrder && (
+        {po.status === 'rejected' && (po.can_copy ?? canOrder) && (
           <Button variant="outline-secondary" disabled={lock} busy={busy} busyText="Working…"
             onClick={() => act(() => copyOrder(po), PO_NOTICES.copied, (res) => onOpen?.(res.purchase_order?.id))}>Copy into a new draft</Button>
         )}
@@ -170,7 +169,7 @@ export default function OrderView({ id, propertyId, readOnly, approvalRequired, 
           <Card key={l.id}>
             <Card.Body>
               <div className="flex items-start justify-between gap-2">
-                <div className="font-medium">{l.item_name}</div>
+                <div className="font-medium">{l.item_name}{l.item_deleted ? ' (item removed)' : ''}</div>
                 <div className="text-sm text-muted">{l.unit}</div>
               </div>
               <div className="mt-1 grid grid-cols-3 gap-2 text-center text-sm">

@@ -15,7 +15,7 @@ export const ORDER_CHIPS = [
   ['received', 'Received'], ['closed', 'Closed'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled'], ['all', 'All'],
 ]
 
-export const poLabel = (o) => `Purchase order ${String(o.number ?? o.id).padStart(6, '0')}`
+export const poLabel = (o) => o.label ?? `Purchase order ${String(o.number ?? o.id).padStart(6, '0')}`
 
 export const ORDER_STALE = 'Someone else changed this purchase order. It has been reloaded.'
 export const OVER_RECEIPT = (n, unit) => `Only ${n} ${unit ?? ''} still due. Amend the purchase order or record an adjustment.`.replace('  ', ' ')

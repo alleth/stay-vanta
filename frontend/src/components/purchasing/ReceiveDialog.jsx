@@ -83,12 +83,12 @@ export default function ReceiveDialog({ order, lines, onClose, onReceived }) {
                       <Form.Control aria-label={`Why ${l.item_name} cannot be received`} className="mt-2" placeholder="Why can’t this be received?" maxLength={200}
                         value={unavail[l.id]} onChange={(ev) => setUnavail((s) => ({ ...s, [l.id]: ev.target.value }))} />
                     )}
-                    <div className="mt-2">
+                    {l.item_deleted && <div className="mt-2">
                       <Button size="sm" variant="outline-secondary"
                         onClick={() => setUnavail((s) => { const c = { ...s }; if (un) delete c[l.id]; else c[l.id] = ''; return c })}>
                         {un ? 'It can be received' : 'Unavailable'}
                       </Button>
-                    </div>
+                    </div>}
                     {e && (qty[l.id] || un) && <div className="mt-1 text-sm text-danger" role="alert">{e}</div>}
                   </Card.Body>
                 </Card>

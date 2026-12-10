@@ -58,7 +58,7 @@ export default function OrdersTab({ propertyId, initialStatus = null }) {
 
   const load = useCallback(async () => {
     try {
-      const params = { status: chip === 'open' ? 'all' : chip }
+      const params = chip === 'open' ? { status: 'all', open: 1 } : { status: chip }
       if (supplierId) params.supplier_id = supplierId
       const first = await purchaseOrders(propertyId, params)
       // Pages 2.. are fetched until every order of the filter is in (a hotel's list is short).
