@@ -65,8 +65,8 @@ class InvoicesTable extends Table
     ): Invoice {
         return $this->getConnection()->transactional(
             function () use ($context, $propertyId, $guestId, $reservationId): Invoice {
-                TableRegistry::getTableLocator()->get('Guests')->find()
-                    ->where(['id' => $guestId])->epilog('FOR UPDATE')->first();
+                $guests = TableRegistry::getTableLocator()->get('Guests');
+                $guest = $guests->find()->where(['id' => $guestId])->epilog('FOR UPDATE')->first();
 
                 /** @var \App\Model\Entity\Invoice|null $invoice */
                 $invoice = $this->find()
@@ -74,6 +74,17 @@ class InvoicesTable extends Table
                     ->first();
                 if ($invoice !== null) {
                     return $invoice;
+                }
+                // A guest merged into another gets no new invoice, except for a stay that already exists
+                // (a reservation's charge, or a charge to the room of a checked-in stay): A7, M11 e, M12.
+                if (
+                    $guest !== null
+                    && $guest->get('merged_into_id') !== null
+                    && $reservationId === null
+                    && !TableRegistry::getTableLocator()->get('Reservations')
+                        ->exists(['guest_id' => $guestId, 'status' => 'checked_in'])
+                ) {
+                    $guests->assertActive($guestId);
                 }
 
                 return $this->open($context, $propertyId, $guestId, $reservationId);

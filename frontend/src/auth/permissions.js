@@ -36,6 +36,8 @@ export const P = {
   GUESTS_GUEST_MANAGE: 'guests.guest.manage',
   GUESTS_GUEST_EXPORT: 'guests.guest.export',
   GUESTS_GUEST_VIEW_HISTORY: 'guests.guest.view_history',
+  GUESTS_GUEST_MERGE: 'guests.guest.merge',
+  GUESTS_GUEST_UNMERGE: 'guests.guest.unmerge',
   POS_SALE_VIEW: 'pos.sale.view',
   POS_SALE_MANAGE: 'pos.sale.manage',
   POS_SALE_CANCEL_PAID: 'pos.sale.cancel_paid',

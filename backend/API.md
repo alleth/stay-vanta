@@ -842,7 +842,29 @@ Reading it:
   the same look-alike check on the server: refused unless `new_guest_force` with `new_guest_reason`;
   a booking with `guest_id` that fills empty details records `details_completed`.
 - `GET /api/guests/{id}/history[?page=]` — **Manager** (`guests.guest.view_history`): `{events: [{id,
-  at, event, actor, actor_role, recorded, reason, changes, snapshot}], page, has_more}`.
+  at, event, actor, actor_role, recorded, reason, changes, snapshot, guest_id}], page, has_more}`; a survivor's
+  history includes the events of the guests merged into it (`guest_id` says which).
+- **Guest merge (A7).** A merge marks the retired guest (`merged_into_id`) and moves no reservation,
+  invoice, sale or deposit. Held by the **Manager and Property Owner** (`guests.guest.merge` / `unmerge`, elevated: `reason`
+  required; granted by `SeedGuestMergeGrants`, approved by Alleth); everyone else gets 403.
+  - `POST /api/guests/{id}/merge` `{into_id, fields?, reason}` → `{guest}` (the survivor). Empty fields
+    on the survivor are filled from the retired guest; where both are set and differ, `fields` must say
+    `{field: "survivor"|"retired"}` (400 naming the unresolved ones). A name taken from the retired guest is a
+    rename of the survivor with the same `reason`. 400: into itself, either guest already merged, or
+    other guests merged into the guest going away ("Unmerge those first, or merge the other way round.");
+    404: another property's guest. A repeat of the same request is 400 and records nothing.
+  - `POST /api/guests/{id}/merge-preview` `{into_id}` → `{preview: {into, fill, conflicts}}`; no change, no event.
+  - `POST /api/guests/{id}/unmerge` `{reason}` → `{guest}`; restores each survivor field the merge wrote
+    that still holds what it wrote, and names the rest in the event (`left_as_is`).
+  - `POST /api/guests/duplicates` → `{pairs: [{a, b}], capped}`: existing look-alike pairs (same name and the
+    same email or phone), up to 50, never a merged guest.
+  - `GET /api/guests/{id}` gains `merged_into` (`{id, name}` or null) and `merged_from` (list), and a
+    survivor's `reservations` include the guests merged into it. A merged guest is read-only and leaves
+    `GET /guests`, `POST /guests/search`, stats, `POST /guests/match` and the export (the survivor carries
+    its stays). **New records on a merged guest are refused, 400 "This guest was merged into <name>.":**
+    a new booking or rebook, guest completion, a new sale outside an existing stay, a new deposit, a new
+    invoice outside an existing stay, and `PATCH /guests/{id}`. Check-in/out, room charges, charge to room
+    on the existing stay, settling, refunds and cancelling still work (M11, M12).
 
 ## Food & Orders
 - `GET|POST /api/food-menu-items[?available=1][?type=food|linen]` ·
