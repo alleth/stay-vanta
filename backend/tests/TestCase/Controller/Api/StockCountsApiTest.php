@@ -237,7 +237,7 @@ class StockCountsApiTest extends TestCase
         $id = $this->submittedCount();
         // Counted a minute ago (the clock has whole seconds), then a sale takes 2.
         $this->getTableLocator()->get('StockCountLines')->updateAll(
-            ['counted_at' => date('Y-m-d H:i:s', time() - 60)],
+            ['counted_at' => gmdate('Y-m-d H:i:s', time() - 60)],
             ['count_id' => $id],
         );
         $this->callAs($this->adminToken, 'POST', '/api/stock-movements', [
@@ -588,7 +588,7 @@ class StockCountsApiTest extends TestCase
         $this->callAs($this->adminToken, 'POST', '/api/stock-counts/' . $whole['count']['id'] . '/void', [
             'version' => 1, 'reason' => 'Scope check',
         ]);
-        $this->getTableLocator()->get('InventoryItems')->updateAll(['deleted_at' => date('Y-m-d H:i:s')], ['id' => $this->towel]);
+        $this->getTableLocator()->get('InventoryItems')->updateAll(['deleted_at' => gmdate('Y-m-d H:i:s')], ['id' => $this->towel]);
         $this->assertNotContains($this->towel, array_map(fn($l) => $l['item_id'], $this->start()['lines']));
     }
 
@@ -665,7 +665,7 @@ class StockCountsApiTest extends TestCase
     public function testAnItemDeletedAfterTheStartIsSkippedAndListed(): void
     {
         $id = $this->submittedCount();
-        $this->getTableLocator()->get('InventoryItems')->updateAll(['deleted_at' => date('Y-m-d H:i:s')], ['id' => $this->rice]);
+        $this->getTableLocator()->get('InventoryItems')->updateAll(['deleted_at' => gmdate('Y-m-d H:i:s')], ['id' => $this->rice]);
         $this->approve($id);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->assertSame('approved', $this->responseJson()['count']['status']);
