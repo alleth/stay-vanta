@@ -1010,7 +1010,7 @@ Reading it:
   carries #A's active lines (each with its source link), takes over the deposits applied to #A
   (`reapplied`) and one credit line "Cash collected on invoice #A" for what #A's settlement took net
   of refunds. Refunds against #A are refused after the void ("voided and replaced by #B").
-  - `POST /api/invoices/{id}/void-request` `{reason, intended_total, intended_difference}` —
+  - `POST /api/invoices/{id}/void-request` `{reason, intended_total}` (the difference is worked out by the server as `intended_total` less what the invoice billed; a client `intended_difference` is ignored) —
     `finance.invoice.void_request`; reason 15+ characters after trimming. 201 `{void_request}`. 400:
     open or already voided invoice, not a room-charge invoice, a request already pending.
   - `POST /api/invoices/{id}/void-withdraw` `{reason}` — the requester only (reason 5+).
@@ -1029,6 +1029,17 @@ Reading it:
     `{void_request, voided: {id, invoice_number}, replacement: {id, total, status}}`.
   - `POST /api/invoice-voids/{id}/reject` `{reason}` (5+) — an approver with a valid basis; the
     requester withdraws instead.
-  - `GET /api/invoices` rows carry `void_state` (`none`, `voided`, `replacement`, `pending`);
-    `GET /api/invoices/{id}` adds `void: {state, replaced_by, replaces, request,
+  - **Settling the replacement** (`POST /api/invoices/{id}/settle`, `finance.invoice.settle`): collects
+    `max(0, total - deposits)` (the total includes the cash credit). A zero settlement takes no payment
+    and still gets its SI/OR when asked. Below zero it settles at 0 and, in the same transaction, records
+    a `refunded` event for the overpayment (`credit_overhang`): the settler also needs
+    `finance.invoice.refund` (403 "This settlement returns money to the guest. Ask a Manager to settle it.")
+    and sends `{method, reason, refund_key?}`; the refund has no OR. Collected never goes negative; the
+    original stays collected on its own day. The settled event carries the difference and, when it is not
+    the one the approver saw, `difference_differs_from_intended`. A replacement's `balance_due` is never
+    below zero (`refund_due` is the part still to give back). The cash credit line cannot be reversed by
+    hand. `GET /invoices/export` gains `Void`, `Replaced by`, `Replaces`, `SI cancelled`, `OR cancelled`;
+    `GET /finance/collections/export` gains `Invoices voided`, `Official receipts cancelled` per day.
+  - `GET /api/invoices` rows carry `void_pending` (a request is pending, on a replacement too) and `void_state` (`none`, `voided`, `replacement`, `pending`);
+    `GET /api/invoices/{id}` adds `void: {state, pending, replaced_by, replaces, request,
     original_or_number, original_or_cancelled, original_si_cancelled}`.

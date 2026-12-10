@@ -12,6 +12,7 @@ use App\Model\Table\InvoiceEventsTable;
 use Cake\Database\Expression\QueryExpression;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\ConflictException;
+use Cake\Http\Exception\HttpException;
 use Cake\Http\Response;
 use RuntimeException;
 
@@ -112,6 +113,12 @@ class InvoicesController extends AppController
                     $line->source_type,
                     round((float)$line->amount, 2),
                     $line->reverses_line_id !== null ? 'Reversal' : null,
+                    // Void & Reissue (V9, V10): the cancelled SI/OR stay in the file, marked, with the link.
+                    $invoice->voided_at !== null ? 'Voided' : ($invoice->replaces_invoice_id !== null ? 'Replacement' : null),
+                    $invoice->replaced_by_invoice_id,
+                    $invoice->replaces_invoice_id,
+                    $invoice->si_cancelled_at !== null ? 'Cancelled' : null,
+                    $invoice->or_cancelled_at !== null ? 'Cancelled' : null,
                 ];
                 if (count($cells) > self::EXPORT_MAX_ROWS) {
                     break 2;
@@ -121,7 +128,7 @@ class InvoicesController extends AppController
 
         return $this->respondWithCsv('invoices', $range, [
             'Invoice', 'SI number', 'OR number', 'Guest', 'Status', 'Opened', 'Settled', 'Line', 'Source',
-            'Amount', 'Note',
+            'Amount', 'Note', 'Void', 'Replaced by', 'Replaces', 'SI cancelled', 'OR cancelled',
         ], $cells);
     }
 
@@ -174,11 +181,14 @@ class InvoicesController extends AppController
             ->disableHydration()->all()->extract('invoice_id')->toList();
         foreach ($invoices as $invoice) {
             $state = 'none';
+            $isPending = in_array((int)$invoice->id, array_map('intval', $pending), true);
+            // A pending request shows on a replacement too, beside its state (a replacement can be voided).
+            $invoice->set('void_pending', $isPending);
             if ($invoice->voided_at !== null) {
                 $state = 'voided';
             } elseif ($invoice->replaces_invoice_id !== null) {
                 $state = 'replacement';
-            } elseif (in_array((int)$invoice->id, array_map('intval', $pending), true)) {
+            } elseif ($isPending) {
                 $state = 'pending';
             }
             $invoice->set('void_state', $state);
@@ -210,6 +220,7 @@ class InvoicesController extends AppController
 
         return [
             'state' => $invoice->get('void_state'),
+            'pending' => (bool)$invoice->get('void_pending'),
             'replaced_by' => $brief($invoice->replaced_by_invoice_id === null ? null : (int)$invoice->replaced_by_invoice_id),
             'replaces' => $brief($invoice->replaces_invoice_id === null ? null : (int)$invoice->replaces_invoice_id),
             'request' => $request === null ? null : [
@@ -309,7 +320,10 @@ class InvoicesController extends AppController
         foreach ($invoices as $invoice) {
             $sum = round($applied[(int)$invoice->id] ?? 0.0, 2);
             $invoice->set('deposits_applied', $sum);
-            $invoice->set('balance_due', round((float)$invoice->total - $sum, 2));
+            $balance = round((float)$invoice->total - $sum, 2);
+            // A replacement whose credit exceeds its lines owes nothing; the rest is returned at settlement.
+            $invoice->set('balance_due', max(0.0, $balance));
+            $invoice->set('refund_due', $balance < 0 ? -$balance : 0.0);
         }
     }
 
@@ -351,7 +365,14 @@ class InvoicesController extends AppController
                 $invoice,
                 (bool)$this->request->getData('use_invoice'),
                 (bool)$this->request->getData('use_or'),
+                [
+                    'method' => $this->request->getData('method'),
+                    'key' => $this->request->getData('refund_key'),
+                ],
+                $this->can(Permissions::FINANCE_INVOICE_REFUND),
             );
+        } catch (HttpException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             // Already settled, or no active booklet / booklet exhausted.
             throw new BadRequestException($e->getMessage());

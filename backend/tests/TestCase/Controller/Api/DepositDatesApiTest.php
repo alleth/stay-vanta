@@ -217,7 +217,7 @@ class DepositDatesApiTest extends TestCase
         ));
         $lines = explode("\n", trim($this->body()));
         $this->assertStringContainsString('Deposits recorded later', $lines[0]);
-        $this->assertSame($this->day(-1) . ',0,0,500,500,0,500,500,0', trim($lines[1]));
+        $this->assertSame($this->day(-1) . ',0,0,500,500,0,500,500,0,0,0', trim($lines[1]));
     }
 
     public function testTheEventNotesAnExportThatHadAlreadyCoveredTheDay(): void

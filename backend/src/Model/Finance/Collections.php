@@ -156,7 +156,19 @@ class Collections
      */
     public function settledInvoices(?string $from, ?string $to): array
     {
-        return $this->sum('Invoices', ['status' => 'settled'], 'settled_at', $from, $to);
+        $settled = $this->sum('Invoices', ['status' => 'settled'], 'settled_at', $from, $to);
+        // A replacement invoice that settled below zero (Void & Reissue VN6c) collected nothing: the
+        // overhang, which went back to the guest as a refund event, lifts its negative total to zero.
+        $overhang = $this->total($this->window(
+            $this->fetchTable('Invoices')->find()
+                ->where(['property_id' => $this->propertyId, 'status' => 'settled', 'credit_overhang >' => 0]),
+            'settled_at',
+            $from,
+            $to,
+        ), 'credit_overhang');
+        $settled['total'] = round($settled['total'] + $overhang['total'], 2);
+
+        return $settled;
     }
 
     /**
@@ -190,6 +202,21 @@ class Collections
             'Deposits.amount',
         );
         $open['total'] = round($open['total'] - $applied['total'], 2);
+        // An open replacement whose credit already exceeds its lines owes nothing (Void & Reissue):
+        // its negative balance is not an offset against other guests' bills.
+        $deposits = $this->fetchTable('Deposits');
+        foreach (
+            $this->fetchTable('Invoices')->find()
+                ->select(['id', 'total'])
+                ->where(['property_id' => $this->propertyId, 'status' => 'open', 'replaces_invoice_id IS NOT' => null])
+                ->disableHydration()->all() as $row
+        ) {
+            $held = $this->total($deposits->find()->where([
+                'applied_invoice_id' => $row['id'],
+                'state' => 'applied',
+            ]), 'amount')['total'];
+            $open['total'] = round($open['total'] + max(0.0, $held - (float)$row['total']), 2);
+        }
 
         return $open;
     }
