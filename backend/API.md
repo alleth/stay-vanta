@@ -745,12 +745,15 @@ Reading it:
   (`settings.reservation_rule.manage`: **Manager**, elevated; not in read-only or support access):
   400 out of range or unchanged; recorded in `config_changes` (`reservation_rule`). Saved holds stay.
 - **Time keeping settings (T1, slice 1).** `GET /api/time-settings` (`settings.payroll.view`: **Manager**) →
-  `{time_settings: {timezone, breaks_enabled, breaks_paid, version, pay_period, pending_pay_period}}`.
+  `{time_settings: {timezone, breaks_enabled, breaks_paid, version, pay_period, pending_pay_period, overtime}}`.
+  `overtime` (OT1) is `{filing_days, threshold_hours, requires_approval, version}`: the filing window in hotel days
+  (default 3, 1 to 14), the optional daily threshold in hours (`null` until set; no default), whether a request needs
+  approval (default true) and the block's own `version` (`null` until a row exists; the breaks' `version` is separate).
   `timezone` is the hotel's IANA name; `version` is `null` until breaks are first saved (no row = breaks
   off); `pay_period` is the schedule cutting today (`{type, cutoff_1, cutoff_2, week_start,
   anchor_date, effective_from}`, `null` until a Manager sets one: **no default**) and
   `pending_pay_period` one that starts later.
-  `PUT /api/time-settings` `{breaks_enabled?, breaks_paid?, pay_period?, version?, reason}`
+  `PUT /api/time-settings` `{breaks_enabled?, breaks_paid?, pay_period?, overtime?: {filing_days?, threshold_hours?, version?}, version?, reason}`
   (`settings.payroll.edit`: **Manager**, elevated; not in read-only or support access) → the same
   `{time_settings}`. Breaks change at once. `pay_period` is `{type: semi_monthly|monthly|weekly|biweekly,
   cutoff_1, cutoff_2 (semi_monthly), cutoff_1 (monthly), week_start 0-6 (weekly), anchor_date
@@ -761,6 +764,16 @@ Reading it:
   stale `version` (send none on the first save, the current one after). A save that changes only the pay period
   leaves `version` as it was (it counts break-setting changes); a schedule row is never updated or deleted. Each change is a
   `config_changes` row (`time_settings`, `pay_period`).
+  `overtime` (OT1; the Manager's, same permission and reason): `filing_days` is a whole number 1 to 14, `threshold_hours` 0.25 to 24
+  in quarters or `null` to clear it (422 otherwise). It is checked against the overtime block's own `version` (send none on the
+  first save; 409 when stale); the breaks' `version` is only checked when breaks or the pay period are in the same request.
+  Changes are `config_changes` rows, entity `overtime_setting`.
+- `PUT /api/time-settings/overtime-approval` `{requires_approval, reason, version?}` (`settings.overtime.edit`: the **Property
+  Owner** only, once granted; elevated; not in read-only or support access) → `{time_settings}`. Off means a filed request is
+  approved automatically, flagged and attributed to the filer (OT2); requests already pending stay pending. 422 when
+  `requires_approval` isn't true or false; 400 no reason or it already reads so; 409 stale overtime `version`; a Manager is 403.
+  Recorded in `config_changes` (`overtime_setting`). OT1 adds the six overtime permissions (held by no role yet; grants are
+  OT4) and the tables `overtime_requests`, `overtime_events` and `timesheet_overtime_snapshots`; the filing endpoints come with OT2.
 - `GET /api/pay-periods[?from=YYYY-MM-DD&to=YYYY-MM-DD]` (`staff.time.view`) → `{configured, periods:
   [{start, end, schedule_effective_from}]}`: the periods the schedule cuts over the range (the
   period holding today when none is given); empty and `configured: false` until a schedule is set.

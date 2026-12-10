@@ -243,6 +243,7 @@ return function (RouteBuilder $routes): void {
         // Time keeping T1 (slice 1): break settings and the pay period.
         $builder->get('/time-settings', ['controller' => 'TimeSettings', 'action' => 'view']);
         $builder->put('/time-settings', ['controller' => 'TimeSettings', 'action' => 'edit']);
+        $builder->put('/time-settings/overtime-approval', ['controller' => 'TimeSettings', 'action' => 'overtimeApproval']);
         $builder->get('/pay-periods', ['controller' => 'TimeSettings', 'action' => 'periods']);
         // Time keeping T1 (slice 2): clock in and out, breaks, and the entries they make.
         $builder->get('/time/status', ['controller' => 'Time', 'action' => 'status']);

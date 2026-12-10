@@ -155,6 +155,7 @@ several properties.
 | `settings.payroll.view` | M | Manager, Property Owner | | Settings |
 | `settings.payroll.edit` | M | Manager | yes | Settings |
 | `settings.housekeeping.manage` | M | Manager | yes | Settings |
+| `settings.overtime.edit` | none | none yet (future: the Property Owner only, never the Manager set; OT4 grant, approved by Alleth with HAG-14 item 8a) | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
@@ -163,9 +164,14 @@ several properties.
 | `staff.time.view_all` | M | Manager, Property Owner | | Staff |
 | `staff.time.correct` | M | Manager | yes | Staff |
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
+| `staff.overtime.file` | none | none yet (future: every property role that clocks; own requests only; OT4) | | Staff |
+| `staff.overtime.view` | none | none yet (future: every property role; own requests only; OT4) | | Staff |
+| `staff.overtime.view_all` | none | none yet (future: Manager, Property Owner; OT4) | | Staff |
+| `staff.overtime.approve` | none | none yet (future: Manager, Property Owner; never your own request; OT4) | | Staff |
+| `staff.overtime.file_on_behalf` | none | none yet (future: Manager, Property Owner; never for yourself; reason; OT4) | | Staff |
 | `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-91 permissions: 3 platform, 88 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+97 permissions: 3 platform, 94 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
 Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
 migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
 `staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
@@ -216,6 +222,7 @@ only, P15); the approval is then flagged `self_approved`. Quantities only: nothi
 | `PATCH /reservation-rules` | `settings.reservation_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
 | `GET /time-settings` | `settings.payroll.view` | Break settings and the pay period (Time keeping T1) |
 | `PUT /time-settings` | `settings.payroll.edit` | Needs `reason`; recorded in `config_changes` (`time_settings`, `pay_period`). Not kept in read-only |
+| `PUT /time-settings/overtime-approval` | `settings.overtime.edit` | Whether overtime needs approval (default on); needs `reason`; the Property Owner only once granted; recorded in `config_changes` (`overtime_setting`). Not kept in read-only. The filing window and daily threshold are saved by `PUT /time-settings` (`settings.payroll.edit`) |
 | `GET /pay-periods` | `staff.time.view` | The periods the property's pay-period schedule cuts; nothing before a schedule is set |
 | `GET /time/status` | `staff.time.view` | Your open entry here, whether you are on a break, the break settings and the hotel timezone |
 | `POST /time/clock-in` | `staff.time.clock` | Your own, at the server's time (a time in the body is 422). One open entry across all properties. Not in read-only |

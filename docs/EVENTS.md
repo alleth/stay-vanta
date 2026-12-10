@@ -250,7 +250,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`, `stock_count_settings`, `supplier`, `purchasing_settings`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`, `stock_count_settings`, `supplier`, `purchasing_settings`, `overtime_setting`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -695,6 +695,32 @@ nothing. The person who created, edited (any `edited` event) or submitted an ord
 item was deleted after approval is marked unavailable (reason) in a receipt; the order then ends `closed_short`. A
 draft's lines may be changed or removed (the `edited` event keeps every before and after); from submission on they
 are never changed, and orders, receipts and events are never deleted.
+
+### overtime_events (`OvertimeEvents`)
+
+Staff, Overtime filing OT1 (contract `specs/overtime-filing-design-review.md` sections 4, 13 and 14, approved by Alleth
+with HAG-14 item 8). Subject `overtime_request_id`; `staff_id` (the person it is about), `work_date` and `hours` are
+real columns. **Hours only**: no rate, no pay, nothing that reaches Finance. `overtime_requests` holds the current state;
+the history is this ledger. One active request (pending or approved) per person per day. Written under a lock on the
+person's `users` row, then the request, then the timesheet row. Nobody decides their own request or one they filed on
+someone's behalf. `approved_automatically` (`source = system`) happens only when the property's approval switch is off:
+`changes.responsible` names the filer and the request is flagged `auto_approved`. Snapshot: `{overtime_request_id,
+staff_id, work_date, hours, filed_by}`. **Indexed for Operations → Activity**: `filed_on_behalf`, `approved`,
+`approved_automatically`, `declined`, `revoked`, as lines `{type: 'overtime', event, staff, work_date, hours, reason,
+auto, actor}`; filing, withdrawing and expiring are in the request's history. Settings are configuration: `config_changes`
+entity `overtime_setting`. The approved overtime at each timesheet submit is kept in the append-only
+`timesheet_overtime_snapshots` (by submission number). The events are written from OT2 on; OT1 adds the tables.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `filed` | | | The person filed their own request (the request carries their `note`) |
+| `filed_on_behalf` | yes | | A Manager filed it for someone (a forgotten request); never for themselves (feed) |
+| `approved` | | | An approver approved it (feed) |
+| `approved_automatically` | | | The system approved it because approval is switched off (`changes.responsible` = the filer) (feed) |
+| `declined` | yes | | An approver turned it down; it can be filed again as a new request (feed) |
+| `withdrawn` | | | The person took back their own pending request |
+| `revoked` | yes | | An approval taken back while the period is open (feed) |
+| `expired` | | | A pending request ran past the filing window (the system; nothing else ends it) |
 
 ## Retention (final review G5)
 

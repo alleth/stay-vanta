@@ -91,6 +91,7 @@ export const P = {
   SETTINGS_RESERVATION_RULE_MANAGE: 'settings.reservation_rule.manage',
   SETTINGS_PAYROLL_VIEW: 'settings.payroll.view',
   SETTINGS_PAYROLL_EDIT: 'settings.payroll.edit',
+  SETTINGS_OVERTIME_EDIT: 'settings.overtime.edit',
   SETTINGS_HOUSEKEEPING_MANAGE: 'settings.housekeeping.manage',
   STAFF_ACCOUNT_VIEW: 'staff.account.view',
   STAFF_ACCOUNT_MANAGE: 'staff.account.manage',
@@ -100,5 +101,10 @@ export const P = {
   STAFF_TIME_VIEW_ALL: 'staff.time.view_all',
   STAFF_TIME_CORRECT: 'staff.time.correct',
   STAFF_TIMESHEET_APPROVE: 'staff.timesheet.approve',
+  STAFF_OVERTIME_FILE: 'staff.overtime.file',
+  STAFF_OVERTIME_VIEW: 'staff.overtime.view',
+  STAFF_OVERTIME_VIEW_ALL: 'staff.overtime.view_all',
+  STAFF_OVERTIME_APPROVE: 'staff.overtime.approve',
+  STAFF_OVERTIME_FILE_ON_BEHALF: 'staff.overtime.file_on_behalf',
   STAFF_MANAGER_OVERSEE: 'staff.manager.oversee',
 }

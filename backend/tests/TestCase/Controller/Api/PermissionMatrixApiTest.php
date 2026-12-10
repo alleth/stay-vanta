@@ -170,6 +170,7 @@ class PermissionMatrixApiTest extends TestCase
         ['PUT', '/api/purchasing-settings', 'inventory.purchasing.configure', '', ['reason' => 'Matrix probe', 'approval_required' => false]],
         ['GET', '/api/time-settings', 'settings.payroll.view'],
         ['PUT', '/api/time-settings', 'settings.payroll.edit', '', ['reason' => 'Matrix probe', 'breaks_enabled' => true]],
+        ['PUT', '/api/time-settings/overtime-approval', 'settings.overtime.edit', '', ['reason' => 'Matrix probe', 'requires_approval' => false]],
         ['GET', '/api/pay-periods', 'staff.time.view'],
         ['GET', '/api/time/status', 'staff.time.view'],
         ['POST', '/api/time/clock-in', 'staff.time.clock'],
