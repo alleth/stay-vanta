@@ -3,6 +3,7 @@ import { Alert, Card } from '../components/ui'
 import { SkeletonTable } from '../components/Skeleton'
 import ClockCard from '../components/time/ClockCard'
 import { EntriesTable, EntryDialog } from '../components/time/EntryParts'
+import MyOvertime from '../components/overtime/MyOvertime'
 import TimesheetView from '../components/time/TimesheetView'
 import { NotConfigured, PeriodPicker } from '../components/time/periods'
 import { usePeriods } from '../hooks/usePeriods'
@@ -30,6 +31,7 @@ export default function MyTime() {
         <small className="text-muted">Your clock and your timesheet.</small>
       </div>
       <ClockCard propertyId={propertyId} onChange={() => setBump((n) => n + 1)} onZone={setTz} />
+      <MyOvertime propertyId={propertyId} tz={tz} />
       {error && <Alert variant="danger">{error}</Alert>}
       {tz && periods && configured && periods.length > 0 && start && (
         <>
