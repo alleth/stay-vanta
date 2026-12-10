@@ -130,6 +130,18 @@ class PermissionMatrixApiTest extends TestCase
         ['POST', '/api/work-orders/{id}/reopen', 'rooms.workorder.void', '', ['reason' => 'Matrix probe', 'version' => 1]],
         ['POST', '/api/work-orders/{id}/link-service', 'rooms.workorder.update', '', ['service_status' => 'maintenance', 'reason' => 'Matrix probe', 'version' => 1]],
         ['PUT', '/api/housekeeping-settings', 'settings.housekeeping.manage', '', ['reason' => 'Matrix probe', 'inspection_required' => false]],
+        // Stock counts (Inventory)
+        ['GET', '/api/stock-counts', 'inventory.count.view'],
+        ['POST', '/api/stock-counts', 'inventory.count.start'],
+        ['GET', '/api/stock-counts/{id}', 'inventory.count.view'],
+        ['GET', '/api/stock-counts/{id}/history', 'inventory.count.view_history'],
+        ['PUT', '/api/stock-counts/{id}/lines/{itemId}', 'inventory.count.start', '', ['counted_quantity' => 1, 'version' => 1]],
+        ['POST', '/api/stock-counts/{id}/submit', 'inventory.count.submit', '', ['version' => 1]],
+        ['POST', '/api/stock-counts/{id}/approve', 'inventory.count.approve', '', ['version' => 1]],
+        ['POST', '/api/stock-counts/{id}/reject', 'inventory.count.approve', '', ['reason' => 'Matrix probe', 'version' => 1]],
+        ['POST', '/api/stock-counts/{id}/void', 'inventory.count.approve', '', ['reason' => 'Matrix probe', 'version' => 1]],
+        ['GET', '/api/stock-count-settings', 'inventory.count.view'],
+        ['PUT', '/api/stock-count-settings', 'inventory.count.configure', '', ['reason' => 'Matrix probe', 'approval_required' => false]],
         ['GET', '/api/time-settings', 'settings.payroll.view'],
         ['PUT', '/api/time-settings', 'settings.payroll.edit', '', ['reason' => 'Matrix probe', 'breaks_enabled' => true]],
         ['GET', '/api/pay-periods', 'staff.time.view'],
@@ -296,7 +308,7 @@ class PermissionMatrixApiTest extends TestCase
      */
     private function urlFor(string $template, string $query): string
     {
-        $path = strtr($template, ['{id}' => self::MISSING_ID, '{lineId}' => self::MISSING_ID, '{transition}' => 'check-in',
+        $path = strtr($template, ['{id}' => self::MISSING_ID, '{lineId}' => self::MISSING_ID, '{itemId}' => self::MISSING_ID, '{transition}' => 'check-in',
             '{user_id}' => self::MISSING_ID, '{period_start}' => '2026-01-01']);
         $params = 'property_id=' . $this->propertyId . ($query !== '' ? '&' . $query : '');
 

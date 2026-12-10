@@ -123,6 +123,12 @@ several properties.
 | `inventory.item.manage` | M, SK | Manager, Storekeeper | | Inventory |
 | `inventory.category.manage` | M, SK | Manager, Storekeeper | | Inventory |
 | `inventory.stock.adjust` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.count.view` | M, SK | Manager, Storekeeper, Property Owner | | Inventory |
+| `inventory.count.start` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.count.submit` | M, SK | Manager, Storekeeper | | Inventory |
+| `inventory.count.approve` | M | Manager | | Inventory |
+| `inventory.count.view_history` | M | Manager, Property Owner | | Inventory |
+| `inventory.count.configure` | M | Manager | yes | Inventory |
 | `settings.property.view` | PO, M, FD, HK, MT, CA, SK, AC | every property role | | Settings |
 | `settings.configuration.view` | M, FD | Manager, Front Desk, Property Owner | | Settings |
 | `settings.room.manage` | M | Manager | | Settings |
@@ -146,11 +152,16 @@ several properties.
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 | `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-72 permissions: 3 platform, 69 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+78 permissions: 3 platform, 75 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
 Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
 migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
 `staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
 read it. It is elevated, held only by the Property Owner, and refused for custom roles (`RoleDefinitions`).
+The six `inventory.count.*` permissions (Stock Counts, contract `specs/stock-counts-contract.md` draft 4, approved by
+Alleth with HAG-14 item 6) are granted by the migration `SeedStockCountGrants`: the Manager all six, the Storekeeper
+view, start and submit. The Property Owner holds whatever the Manager holds (it is derived), so it holds all six too.
+Approving is never your own count (the person who started, counted or submitted it), unless the Manager has
+switched `approval_required` off in `PUT /stock-count-settings` (audited, `inventory.count.configure`).
 
 ## Endpoint map
 
@@ -227,6 +238,12 @@ read it. It is elevated, held only by the Property Owner, and refused for custom
 | `POST/PATCH/PUT/DELETE /inventory-items…` | `inventory.item.manage` | |
 | `POST /inventory-categories`, `DELETE /inventory-categories/{id}` | `inventory.category.manage` | |
 | `POST /stock-movements` | `inventory.stock.adjust` | POS and check-in stock changes go through `StockMovementsTable::record()` under the POS permission, not this one |
+| `GET /stock-counts`, `/stock-counts/{id}`, `GET /stock-count-settings` | `inventory.count.view` | Inventory. A counter never sees the expected quantity or a difference while the count is open (blind counting is a deterrent, not a control) |
+| `POST /stock-counts`, `PUT /stock-counts/{id}/lines/{itemId}` | `inventory.count.start` | One open count per property (409). A line needs its `version`; no reason fields |
+| `POST /stock-counts/{id}/submit` | `inventory.count.submit` | Every line counted (400 otherwise) |
+| `POST /stock-counts/{id}/approve`, `/reject`, `/void` | `inventory.count.approve` | **Approve is never your own count** (403) unless the switch is off; `reasons` travel with the approve call; reject and void need a `reason`. Posts one stock movement per variance |
+| `GET /stock-counts/{id}/history` | `inventory.count.view_history` | Who counted, approved or sent it back, and why |
+| `PUT /stock-count-settings` | `inventory.count.configure` | Needs `reason`; recorded in `config_changes` (`stock_count_settings`) |
 | `GET /room-rates`, `/promo-rates`, `/booking-sources`, `/extra-charges` | `settings.configuration.view` | Read by the booking form |
 | `POST/PATCH/PUT /room-rates…` | `settings.room_rate.manage` | |
 | `POST/PATCH/PUT/DELETE /promo-rates…` | `settings.promo_rate.manage` | |

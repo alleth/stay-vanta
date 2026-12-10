@@ -295,6 +295,23 @@ return function (RouteBuilder $routes): void {
         }
         $builder->get('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'view']);
         $builder->put('/housekeeping-settings', ['controller' => 'HousekeepingSettings', 'action' => 'edit']);
+        // Inventory: stock counts (check the shelf against the system; an approval posts the variances).
+        $builder->get('/stock-counts', ['controller' => 'StockCounts', 'action' => 'index']);
+        $builder->post('/stock-counts', ['controller' => 'StockCounts', 'action' => 'add']);
+        $builder->get('/stock-counts/{id}', ['controller' => 'StockCounts', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/stock-counts/{id}/history', ['controller' => 'StockCounts', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->put('/stock-counts/{id}/lines/{itemId}', ['controller' => 'StockCounts', 'action' => 'line'])
+            ->setPatterns(['id' => '\d+', 'itemId' => '\d+'])->setPass(['id', 'itemId']);
+        foreach (['submit', 'approve', 'reject', 'void'] as $countAction) {
+            $builder->post(
+                '/stock-counts/{id}/' . $countAction,
+                ['controller' => 'StockCounts', 'action' => $countAction],
+            )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
+        $builder->get('/stock-count-settings', ['controller' => 'StockCountSettings', 'action' => 'view']);
+        $builder->put('/stock-count-settings', ['controller' => 'StockCountSettings', 'action' => 'edit']);
         // Rooms R2: work orders (a repair or problem to fix, for a room or a common area).
         $builder->get('/work-orders/assignees', ['controller' => 'WorkOrders', 'action' => 'assignees']);
         $builder->get('/work-orders', ['controller' => 'WorkOrders', 'action' => 'index']);

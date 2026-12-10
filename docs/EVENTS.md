@@ -244,7 +244,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`, `stock_count_settings`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -620,6 +620,34 @@ work order's history. An urgent report is recorded as `reported_urgent` instead 
 Rules: a repeated action is refused (409 on a stale version, 400 on a work order already past that
 step) and records nothing. No grants exist yet: until a role holds `rooms.workorder.*` nobody can
 use the endpoints.
+
+### stock_count_events (`StockCountEvents`)
+
+Inventory, Stock Counts (contract `specs/stock-counts-contract.md` draft 4, approved by Alleth with HAG-14 item 6).
+Subject `count_id` (a stock count); `inventory_item_id` is a real column on a line event. A count checks what is
+on the shelf against what the system says; **a count never writes a quantity**: approving it posts one ordinary
+`stock_movements` row per variance through `StockMovementsTable::record()` (`reference_type = 'stock_count'`,
+`reference_id` = the count line, the approver on the movement). Written by `StockCountsController` under a lock on
+the count row, then the items with a variance in ascending id (a deadlock with a sale answers 409 and posts nothing).
+Snapshot: `{count_id, scope_category_id, started_by}`. **Only the exceptions are indexed** for Operations → Activity
+(`rejected`, `voided`, `approved`) as lines `{type: 'stock_count', event, count_id, actor, counter, lines_total,
+variance_lines, self_approved, reason}`; the routine steps are in the count's history.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `started` | | | A count was started and its lines made (`changes.lines`, `scope_category_id`) |
+| `line_counted` | | | A line was counted or changed (`changes.counted` before/after, `expected`; the expected quantity is hidden from anyone who cannot approve while the count is open) |
+| `submitted` | | | The counter handed the count over (every line counted) |
+| `approved` | | | The variances were posted (`changes.items`: counted, expected, variance, reason category and text, `movement_id`; `skipped_deleted_items`; `self_approved` when the switch was off) (feed) |
+| `rejected` | yes | | The approver sent it back to be recounted; the lines keep their entries (feed) |
+| `voided` | yes | | The count no longer applies (feed) |
+
+Rules: a repeated action is refused (409 on a stale version, 400 on a count already past that step) and records
+nothing. One open or submitted count per property. The person who started, counted or submitted a count cannot
+approve it (403) unless `approval_required` is off: that setting (default on) is a `config_changes` row (entity
+`stock_count_settings`, reason required) and every self-approved count is flagged on its `approved` event. The
+variance reasons (`damaged`, `expired`, `spoiled`, `lost`, `found`, `miscount`, `other`) are entered by the approver,
+with the approve call.
 
 ## Retention (final review G5)
 

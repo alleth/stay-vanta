@@ -350,6 +350,51 @@ Reading it:
 - `DELETE /api/receipt-series/{id}` — **owner/admin only**; refused once any number has been
   issued (deactivate instead).
 
+- **Stock counts** (Inventory, contract `specs/stock-counts-contract.md` draft 4). Checking the shelf against the
+  system; **a count never writes a quantity**: approving it posts one stock movement per variance. Held by the
+  Manager (all six permissions) and the Storekeeper (view, start, submit). Another property's count is 404.
+  Statuses: `open` → `submitted` → `approved`, or `void`; a rejection returns a submitted count to `open`. A
+  change to a count needs its `version` (409 when stale; a repeat is 400).
+  - `GET /api/stock-counts[?status=all|open|submitted|approved|void&page=]` → `{counts, counts_by_status, total,
+    page}`. A count: `{id, status, scope_category_id, scope_category, note, started_by, started_at, submitted_by,
+    submitted_at, decided_by, decided_at, lines_total, lines_counted, approval_required, rejection_reason, version,
+    created, modified}` (people are `{id, name}`). `differences` (lines whose count differs) is **left out, not
+    null**, for anyone who cannot approve until the count is approved.
+  - `POST /api/stock-counts {scope_category_id?, note?}` → 201 `{count, lines}`. Makes a line for every live item
+    in scope (a category and its sub-categories, or the whole property); an item with live sub-items gets no
+    line, its sub-items are counted one by one. 409 while another count is open or submitted, 400 with no items.
+  - `GET /api/stock-counts/{id}` → `{count, lines}`, all lines in one response. A line: `{item_id, item_name,
+    item_deleted, unit, category, tracking_type, counted_quantity, counted_by, counted_at, note, version}`;
+    for anyone who can approve, or once approved, also `expected_quantity, difference, reason_category,
+    reason_text, moved_since` (what moved after the line was counted). For a counter those five are absent.
+  - `PUT /api/stock-counts/{id}/lines/{itemId} {counted_quantity, note?, version}` (`inventory.count.start`) →
+    `{line, counted_lines, total_lines}`. Only while `open`. The server reads the item's shelf quantity under
+    its lock and keeps it as the expected quantity (a sale after that is not mistaken for a difference). 400
+    for a negative or non-numeric quantity, or a reusable item above what is owned (a count is the shelf, never
+    the owned total); 404 for an item outside the count; 409 for a stale line.
+  - `POST /api/stock-counts/{id}/submit {version}` (`inventory.count.submit`). 400 while any line is not counted:
+    an item that is not there is counted as 0 on purpose.
+  - `POST /api/stock-counts/{id}/approve {version, reasons: [{item_id, category, text?}]}`
+    (`inventory.count.approve`) → `{count, lines}`. Posts one movement per difference (in or out), reason "Stock
+    count: <category>[: text]", `reference_type` `stock_count`, the approver on the movement, all or nothing.
+    `category` is `damaged|expired|spoiled|lost|found|miscount|other` (`other` needs `text`); every difference
+    needs a reason (400 naming the items) and an item with no difference takes none. **403 for anyone who
+    started, counted or submitted the count**, unless the property's switch is off (then the `approved`
+    event says `self_approved`). 400 naming the item when stock moved so the difference no longer fits (send it
+    back); 409 "Stock changed while approving. Try again." when a sale deadlocks with it (nothing posted). A
+    deleted item's line is skipped and listed in the event.
+  - `POST /api/stock-counts/{id}/reject {reason, version}` · `/void {reason, version}`
+    (`inventory.count.approve`; a reason is required, 400 without) → `{count, lines}`. Reject returns the count to
+    `open` (lines keep their entries; `rejection_reason` shows on the count); void frees the property's one slot.
+  - `GET /api/stock-counts/{id}/history` (`inventory.count.view_history`) → `{history: [{id, event, at, actor_id,
+    actor, actor_role, actor_role_name, item_id, item, reason, changes, request_id}]}`, newest first.
+  - `GET|PUT /api/stock-count-settings` → `{stock_count_settings: {approval_required, version}}`; `PUT
+    {approval_required, reason, version?}` (`inventory.count.configure`, reason required, 409 stale, 400
+    unchanged) is a `config_changes` row (`stock_count_settings`). Default `true`: someone else must approve.
+  - `GET /api/operations/today` gains `attention.counts_to_approve` and `attention.open_count_since` (`null`
+    without `inventory.count.approve`); the Activity feed gains `{type: "stock_count", event: approved|rejected|voided,
+    count_id, counter, lines_total, variance_lines, self_approved, reason, actor, at}`.
+
 ## Front Desk
 - `GET|POST /api/rooms[?status=occupied|available][?service_status=in_service|maintenance|out_of_service]`
   — create **owner/admin only**. `status` is occupancy only; `status=maintenance` is refused (400,

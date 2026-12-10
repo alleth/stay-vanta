@@ -14,6 +14,7 @@ use App\Model\Table\HousekeepingTasksTable;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\ReservationEventsTable;
 use App\Model\Table\ReservationsTable;
+use App\Model\Table\StockCountEventsTable;
 use App\Model\Table\TimeEntriesTable;
 use App\Model\Table\TimeEntryEventsTable;
 use App\Model\Table\TimesheetEventsTable;
@@ -179,6 +180,13 @@ class OperationsController extends AppController
                     : null,
                 'urgent_work_orders' => $this->can(Permissions::ROOMS_WORKORDER_VIEW)
                     ? $this->fetchTable('WorkOrders')->attention($propertyId)['urgent']
+                    : null,
+                // Stock counts (Inventory): display only, for whoever may approve one.
+                'counts_to_approve' => $this->can(Permissions::INVENTORY_COUNT_APPROVE)
+                    ? $this->fetchTable('StockCounts')->attention($propertyId)['to_approve']
+                    : null,
+                'open_count_since' => $this->can(Permissions::INVENTORY_COUNT_APPROVE)
+                    ? TimeEntriesTable::iso($this->fetchTable('StockCounts')->attention($propertyId)['open_since'])
                     : null,
                 'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
                 'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
@@ -794,6 +802,8 @@ class OperationsController extends AppController
                     // order, an urgent report, a reopening, a room taken off sale from an order.
                     ['event_table' => 'housekeeping_events', 'event_type IN' => HousekeepingEventsTable::FEED_TYPES],
                     ['event_table' => 'work_order_events', 'event_type IN' => WorkOrderEventsTable::FEED_TYPES],
+                    // Stock counts: a rejected, a voided and an approved count; the routine steps stay out.
+                    ['event_table' => 'stock_count_events', 'event_type IN' => StockCountEventsTable::FEED_TYPES],
                 ],
             ])
             ->orderBy(['occurred_at' => 'DESC'])
@@ -826,7 +836,12 @@ class OperationsController extends AppController
         $sheetEventIds = [];
         $housekeepingEventIds = [];
         $workOrderEventIds = [];
+        $stockCountEventIds = [];
         foreach ($rows as $row) {
+            if ($row['event_table'] === 'stock_count_events') {
+                $stockCountEventIds[] = (int)$row['event_id'];
+                continue;
+            }
             if ($row['event_table'] === 'housekeeping_events') {
                 $housekeepingEventIds[] = (int)$row['event_id'];
                 continue;
@@ -889,6 +904,7 @@ class OperationsController extends AppController
         $sheetLines = $this->timeFeedLines('TimesheetEvents', 'timesheet', $sheetEventIds);
         $housekeepingLines = $this->roomsFeedLines('HousekeepingEvents', 'housekeeping', $housekeepingEventIds);
         $workOrderLines = $this->roomsFeedLines('WorkOrderEvents', 'work_order', $workOrderEventIds);
+        $stockCountLines = $this->stockCountFeedLines($stockCountEventIds);
         $movements = $movementIds === [] ? [] : $this->fetchTable('StockMovements')->find()
             ->contain([
                 'InventoryItems' => ['fields' => ['id', 'name', 'unit']],
@@ -921,6 +937,12 @@ class OperationsController extends AppController
                         'unit' => $m->inventory_item?->unit,
                         'reason' => $m->reason,
                     ];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'stock_count_events') {
+                if (isset($stockCountLines[(int)$row['event_id']])) {
+                    $events[] = $stockCountLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -1354,6 +1376,64 @@ class OperationsController extends AppController
         }
 
         return $lines;
+    }
+
+    /**
+     * Feed lines for stock counts: a count sent back, voided or approved. Each
+     * shows who did it, who counted, how many lines and how many differed, and
+     * whether the approver had counted it themselves (the small-hotel switch).
+     *
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function stockCountFeedLines(array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable('StockCountEvents')->find()->where(['id IN' => $eventIds])->all()->toList();
+        $countIds = array_values(array_unique(array_map(fn($e) => (int)$e->count_id, $events)));
+        $totals = [];
+        $lines = $this->fetchTable('StockCountLines');
+        $query = $lines->find();
+        $rows = $query->select(['count_id', 'n' => $query->func()->count('*')])
+            ->where(['count_id IN' => $countIds])->groupBy(['count_id'])->disableHydration()->all();
+        foreach ($rows as $r) {
+            $totals[(int)$r['count_id']] = (int)$r['n'];
+        }
+        $people = [];
+        foreach ($events as $e) {
+            foreach ([$e->actor_id, $e->snapshot['started_by'] ?? null] as $id) {
+                if ($id !== null) {
+                    $people[(int)$id] = true;
+                }
+            }
+        }
+        $names = $people === [] ? [] : $this->fetchTable('Users')->find()->select(['id', 'name'])
+            ->where(['id IN' => array_keys($people)])->all()->combine('id', 'name')->toArray();
+
+        $out = [];
+        foreach ($events as $e) {
+            $starter = $e->snapshot['started_by'] ?? null;
+            $out[(int)$e->id] = [
+                'type' => 'stock_count',
+                'id' => 'stock-count-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'count_id' => (int)$e->count_id,
+                'counter' => $starter !== null
+                    ? ['id' => (int)$starter, 'name' => $names[(int)$starter] ?? null] : null,
+                'lines_total' => $totals[(int)$e->count_id] ?? 0,
+                'variance_lines' => $e->event_type === StockCountEventsTable::APPROVED
+                    ? (int)($e->changes['variance_lines'] ?? 0) : null,
+                'self_approved' => $e->event_type === StockCountEventsTable::APPROVED
+                    ? (bool)($e->changes['self_approved'] ?? false) : null,
+                'reason' => $e->reason,
+            ];
+        }
+
+        return $out;
     }
 
     /**
