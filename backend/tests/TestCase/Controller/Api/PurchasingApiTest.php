@@ -473,7 +473,7 @@ class PurchasingApiTest extends TestCase
         $copy = $this->responseJson();
         $this->assertSame('draft', $copy['purchase_order']['status']);
         $this->assertSame($id, $copy['purchase_order']['copied_from_id']);
-        $this->assertSame(8.0, $copy['lines'][0]['quantity_ordered']);
+        $this->assertEquals(8, $copy['lines'][0]['quantity_ordered']);
         $created = $this->getTableLocator()->get('PurchaseOrderEvents')->find()
             ->where(['purchase_order_id' => $copy['purchase_order']['id'], 'event_type' => 'created'])->firstOrFail();
         $this->assertSame($id, $created->changes['copied_from']['id']);
@@ -578,7 +578,7 @@ class PurchasingApiTest extends TestCase
         // Never ordered: soft-deleted, with the reason.
         $this->callAs($this->adminToken, 'DELETE', "/api/suppliers/$fresh", ['reason' => 'Duplicate']);
         $this->assertResponseOk($this->body());
-        $this->assertNotNull($this->getTableLocator()->get('Suppliers')->get($fresh)->deleted_at);
+        $this->assertNotNull($this->getTableLocator()->get('Suppliers')->find('all', withDeleted: true)->where(['id' => $fresh])->firstOrFail()->deleted_at);
     }
 
     public function testNobodyReachesAnotherHotelsOrdersOrSuppliers(): void

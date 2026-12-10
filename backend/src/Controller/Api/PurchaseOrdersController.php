@@ -483,13 +483,14 @@ class PurchaseOrdersController extends AppController
 
         $orders = $this->fetchTable('PurchaseOrders');
         try {
-            $repeat = $orders->getConnection()->transactional(
+            // Returns true once it posted: a callback that returns false would roll the receipt back.
+            $posted = $orders->getConnection()->transactional(
                 function () use ($propertyId, $id, $key, $version, $deliveryNote, $note, $given, $context, $me): bool {
                     $order = $this->lockOrder($propertyId, $id);
                     $seen = $this->fetchTable('PurchaseOrderEvents')
                         ->exists(['purchase_order_id' => $id, 'request_key' => $key]);
                     if ($seen) {
-                        return true;
+                        return false;
                     }
                     $this->checkVersion($order, $version);
                     if ($order->get('status') !== Orders::APPROVED) {
@@ -497,9 +498,10 @@ class PurchaseOrdersController extends AppController
                     }
                     $this->postReceipt($order, $key, $deliveryNote, $note, $given, $context, $me);
 
-                    return false;
+                    return true;
                 },
             );
+            $repeat = !$posted;
         } catch (Throwable $e) {
             if (DuplicateRequestException::isKeyClash($e)) {
                 // The same key at the same instant: the first one stocked, this one records nothing.
