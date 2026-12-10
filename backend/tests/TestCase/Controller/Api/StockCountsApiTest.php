@@ -235,26 +235,24 @@ class StockCountsApiTest extends TestCase
     {
         // Contract C2: expected 10, counted 8, a sale takes 2 after the count, approval posts -2, the shelf reads 6.
         $id = $this->submittedCount();
-        // Counted a minute ago (the clock has whole seconds), then a sale takes 2.
-        $this->getTableLocator()->get('StockCountLines')->updateAll(
-            ['counted_at' => gmdate('Y-m-d H:i:s', time() - 60)],
-            ['count_id' => $id],
-        );
+        // A sale takes 2 after the count; the clock has whole seconds (and tests may freeze it), so the line is
+        // dated a minute before the sale rather than trusting the two to differ.
         $this->callAs($this->adminToken, 'POST', '/api/stock-movements', [
             'inventory_item_id' => $this->rice, 'direction' => 'out', 'quantity' => 2, 'reason' => 'sale',
         ]);
         $this->assertResponseCode(201);
+        $sale = $this->getTableLocator()->get('StockMovements')->find()
+            ->where(['inventory_item_id' => $this->rice, 'reason' => 'sale'])->firstOrFail();
+        $this->getTableLocator()->get('StockCountLines')->updateAll(
+            ['counted_at' => $sale->created->modify('-60 seconds')->format('Y-m-d H:i:s')],
+            ['count_id' => $id],
+        );
 
         $this->callAs($this->adminToken, 'GET', "/api/stock-counts/$id");
         $line = $this->lineFor($this->responseJson()['lines'], $this->rice);
         $this->assertEquals(10.0, $line['expected_quantity']);
         $this->assertEquals(-2.0, $line['difference']);
-        $debug = json_encode([
-            'line' => $this->getTableLocator()->get('StockCountLines')->find()->where(['count_id' => $id])->disableHydration()->all()->toList(),
-            'movements' => $this->getTableLocator()->get('StockMovements')->find()->where(['inventory_item_id' => $this->rice])->disableHydration()->all()->toList(),
-            'now' => gmdate('c'),
-        ]);
-        $this->assertEquals(-2.0, $line['moved_since'], 'the approver sees what moved after the count ' . $debug);
+        $this->assertEquals(-2.0, $line['moved_since'], 'the approver sees what moved after the count');
 
         $this->approve($id, [['item_id' => $this->rice, 'category' => 'lost']]);
         $this->assertResponseOk((string)$this->_response->getBody());
