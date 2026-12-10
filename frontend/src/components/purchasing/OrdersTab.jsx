@@ -60,7 +60,15 @@ export default function OrdersTab({ propertyId, initialStatus = null }) {
     try {
       const params = { status: chip === 'open' ? 'all' : chip }
       if (supplierId) params.supplier_id = supplierId
-      setData(await purchaseOrders(propertyId, params))
+      const first = await purchaseOrders(propertyId, params)
+      // Pages 2.. are fetched until every order of the filter is in (a hotel's list is short).
+      let rows = first.purchase_orders ?? []
+      for (let p = 2; rows.length < (first.total ?? 0) && p <= 20; p += 1) {
+        const more = await purchaseOrders(propertyId, { ...params, page: p })
+        if (!(more.purchase_orders ?? []).length) break
+        rows = [...rows, ...more.purchase_orders]
+      }
+      setData({ ...first, purchase_orders: rows })
       setNowMs(Date.now())
       setError(null)
     } catch (ex) { setError(describeError(ex, 'Could not load the purchase orders.')) }
@@ -83,7 +91,7 @@ export default function OrdersTab({ propertyId, initialStatus = null }) {
   }
   if (typeof screen === 'object') {
     return <OrderView id={screen.id} propertyId={propertyId} readOnly={readOnly} approvalRequired={approvalRequired}
-      onBack={() => { setScreen('list'); load() }} />
+      onBack={() => { setScreen('list'); load() }} onOpen={(nid) => nid && setScreen({ id: nid })} />
   }
 
   const all = data?.purchase_orders ?? []

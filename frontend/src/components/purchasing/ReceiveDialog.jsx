@@ -108,11 +108,12 @@ export default function ReceiveDialog({ order, lines, onClose, onReceived }) {
               Receiving {receiving.length} {receiving.length === 1 ? 'line' : 'lines'}: {receiving.map((l) => `${l.item_name} ${fmtQty(entered(l))} ${l.unit ?? ''}`.trim()).join(', ')}. This adds stock.
             </p>
           )}
+          {unavailableMarked.length > 0 && !anyQty && <p className="mt-2 mb-0 text-sm text-muted">Enter a quantity for at least one line to receive.</p>}
           {unavailableMarked.length > 0 && <p className="mt-2 mb-0 text-sm text-muted">{unavailableMarked.length} marked unavailable; they count as short if the purchase order is closed.</p>}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Back</Button>
-          <Button type="submit" busy={busy} busyText="Receiving…" disabled={invalid || (!anyQty && unavailableMarked.length === 0)}>Receive</Button>
+          <Button type="submit" busy={busy} busyText="Receiving…" disabled={invalid || !anyQty}>Receive</Button>
         </Modal.Footer>
       </Form>
     </Modal>

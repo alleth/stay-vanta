@@ -74,7 +74,7 @@ function ApproveDialog({ order, own, onClose, onDone }) {
 }
 
 // One purchase order: status, supplier, lines with ordered / received / still due, receipts, and the steps its flags allow.
-export default function OrderView({ id, propertyId, readOnly, approvalRequired, onBack }) {
+export default function OrderView({ id, propertyId, readOnly, approvalRequired, onBack, onOpen }) {
   const { user, can } = useAuth()
   const [state, setState] = useState(null) // {purchase_order, lines, receipts}
   const [error, setError] = useState(null)
@@ -93,13 +93,13 @@ export default function OrderView({ id, propertyId, readOnly, approvalRequired, 
   const apply = (res) => { if (res?.purchase_order && res?.lines) setState({ receipts: [], ...state, ...res }); else load() }
 
   // One step with a notice; a stale version says so and reloads.
-  const act = async (fn, notice) => {
+  const act = async (fn, notice, after) => {
     if (busy) return
     setBusy(true)
     try {
       const res = await fn()
       notify(notice(res.purchase_order ?? state.purchase_order))
-      apply(res)
+      if (after) after(res); else apply(res)
     } catch (ex) {
       const e = describeError(ex, 'That did not work.')
       notify({ kind: 'error', text: ex?.response?.status === 409 ? ORDER_STALE : e.message, requestId: e.requestId })
@@ -160,7 +160,7 @@ export default function OrderView({ id, propertyId, readOnly, approvalRequired, 
         )}
         {po.status === 'rejected' && canOrder && (
           <Button variant="outline-secondary" disabled={lock} busy={busy} busyText="Working…"
-            onClick={() => act(() => copyOrder(po), PO_NOTICES.copied).then(() => {})}>Copy into a new draft</Button>
+            onClick={() => act(() => copyOrder(po), PO_NOTICES.copied, (res) => onOpen?.(res.purchase_order?.id))}>Copy into a new draft</Button>
         )}
       </div>
 
