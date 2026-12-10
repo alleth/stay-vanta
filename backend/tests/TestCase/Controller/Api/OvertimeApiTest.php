@@ -196,11 +196,13 @@ class OvertimeApiTest extends TestCase
 
     public function testPeopleWithoutThePermissionsAreRefusedEverywhere(): void
     {
-        $this->call($this->deskToken, 'GET', '/api/overtime');
+        // Someone who clocks but holds no overtime permission (a custom role).
+        $nobody = $this->holder($this->propertyId, 'nobody', [Permissions::STAFF_TIME_VIEW]);
+        $this->call($nobody, 'GET', '/api/overtime');
         $this->assertResponseCode(403);
-        $this->call($this->deskToken, 'GET', "/api/overtime/day?date={$this->day}");
+        $this->call($nobody, 'GET', "/api/overtime/day?date={$this->day}");
         $this->assertResponseCode(403);
-        $this->call($this->deskToken, 'POST', '/api/overtime', ['work_date' => $this->day, 'hours' => 1]);
+        $this->call($nobody, 'POST', '/api/overtime', ['work_date' => $this->day, 'hours' => 1]);
         $this->assertResponseCode(403);
         // A person who may only view cannot file, and one who files cannot decide.
         $this->call($this->viewerToken, 'POST', '/api/overtime', ['work_date' => $this->day, 'hours' => 1]);
