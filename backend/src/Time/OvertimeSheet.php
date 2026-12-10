@@ -43,10 +43,11 @@ final class OvertimeSheet
     public static function snapshot(EntityInterface $sheet, array $approved): int
     {
         $snapshots = TableRegistry::getTableLocator()->get('TimesheetOvertimeSnapshots');
+        $start = $sheet->get('period_start');
         $no = self::submissionNo(
             (int)$sheet->get('property_id'),
             (int)$sheet->get('user_id'),
-            $sheet->get('period_start')->format('Y-m-d'),
+            substr((string)(is_object($start) ? $start->format('Y-m-d') : $start), 0, 10),
         );
         foreach ($approved as $request) {
             $snapshots->saveOrFail($snapshots->newEntity([
