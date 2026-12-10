@@ -83,9 +83,13 @@ class PermissionsTest extends TestCase
         }
         $owner = Permissions::ROLE_GRANTS['property_owner'];
         $this->assertSame([], array_diff($manager, $owner), 'the Property Owner holds everything the Manager holds');
-        // Beyond the Manager: the tier marker, and the purchasing switch (A3 P15).
+        // Beyond the Manager: the tier marker, the purchasing switch (A3 P15) and the overtime approval switch (OT4).
         $this->assertSame(
-            [Permissions::STAFF_MANAGER_OVERSEE, Permissions::INVENTORY_PURCHASING_CONFIGURE],
+            [
+                Permissions::STAFF_MANAGER_OVERSEE,
+                Permissions::INVENTORY_PURCHASING_CONFIGURE,
+                Permissions::SETTINGS_OVERTIME_EDIT,
+            ],
             array_values(array_diff($owner, $manager)),
         );
         $this->assertNotContains(Permissions::STAFF_MANAGER_OVERSEE, $manager);

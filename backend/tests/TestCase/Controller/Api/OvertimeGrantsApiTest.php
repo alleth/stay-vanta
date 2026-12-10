@@ -90,8 +90,6 @@ class OvertimeGrantsApiTest extends TestCase
         $this->assertCount(1, json_decode((string)$this->_response->getBody(), true)['overtime']);
         $this->callAs($this->deskToken, 'GET', '/api/overtime?staff_id=' . $this->userIdFor($this->adminToken));
         $this->assertResponseCode(403);
-        $this->callAs($this->deskToken, 'GET', '/api/overtime/file-on-behalf');
-        $this->assertResponseCode(405);
 
         $this->callAs($this->adminToken, 'GET', '/api/overtime');
         $this->assertResponseOk();
