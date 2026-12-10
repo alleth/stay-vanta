@@ -370,6 +370,10 @@ class InvoicesController extends AppController
                     'key' => $this->request->getData('refund_key'),
                 ],
                 $this->can(Permissions::FINANCE_INVOICE_REFUND),
+                [
+                    'category' => $this->request->getData('unavailable_category'),
+                    'text' => $this->request->getData('unavailable_text'),
+                ],
             );
         } catch (HttpException $e) {
             throw $e;

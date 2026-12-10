@@ -438,6 +438,7 @@ return function (RouteBuilder $routes): void {
         $builder->post('/invoices/{id}/void-withdraw', ['controller' => 'InvoiceVoids', 'action' => 'withdraw'])
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->get('/invoice-voids', ['controller' => 'InvoiceVoids', 'action' => 'index']);
+        $builder->get('/invoice-voids/review', ['controller' => 'InvoiceVoids', 'action' => 'review']);
         $builder->post('/invoice-voids/{id}/approve', ['controller' => 'InvoiceVoids', 'action' => 'approve'])
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->post('/invoice-voids/{id}/reject', ['controller' => 'InvoiceVoids', 'action' => 'reject'])

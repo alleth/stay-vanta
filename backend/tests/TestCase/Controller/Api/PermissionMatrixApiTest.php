@@ -80,6 +80,7 @@ class PermissionMatrixApiTest extends TestCase
         ['POST', '/api/invoices/{id}/void-request', 'finance.invoice.void_request', '', ['reason' => 'Matrix probe, a long enough reason', 'intended_total' => 1, 'intended_difference' => 0]],
         ['POST', '/api/invoices/{id}/void-withdraw', 'finance.invoice.void_request', '', ['reason' => 'Matrix probe']],
         ['GET', '/api/invoice-voids', 'finance.invoice.void_view'],
+        ['GET', '/api/invoice-voids/review', 'finance.invoice.void_approve'],
         ['POST', '/api/invoice-voids/{id}/approve', 'finance.invoice.void_approve', '', ['reason' => 'Matrix probe']],
         ['POST', '/api/invoice-voids/{id}/reject', 'finance.invoice.void_approve', '', ['reason' => 'Matrix probe']],
         ['POST', '/api/receipt-series', 'finance.receipt_series.manage'],
