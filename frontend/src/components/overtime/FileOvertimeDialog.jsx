@@ -85,7 +85,7 @@ export default function FileOvertimeDialog({ propertyId, seed, prefill = null, o
           <Form.Group className="mb-3">
             <Form.Label htmlFor="ot-day">Day</Form.Label>
             <Form.Control id="ot-day" type="date" required value={day} min={min} max={max} disabled={!info}
-              onChange={(e) => { if (!e.target.value) return; setDay(e.target.value); setDupe(null); setErr(null); if (kind === 'planned') setKind('worked') }} />
+              onChange={(e) => { if (!e.target.value) return; setDay(e.target.value); setDupe(null); setErr(null); if (kind === 'planned' && today && e.target.value < today) setKind('worked') }} />
             {info && Number(info.worked_hours) > 0 && (
               <p className="mt-1 mb-0 text-xs text-muted">You worked {hoursText(info.worked_hours)} on this day.</p>
             )}
