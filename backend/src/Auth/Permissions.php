@@ -363,6 +363,8 @@ final class Permissions
         self::INVENTORY_COUNT_APPROVE,
         self::INVENTORY_COUNT_VIEW_HISTORY,
         self::INVENTORY_COUNT_CONFIGURE,
+        self::GUESTS_GUEST_MERGE,
+        self::GUESTS_GUEST_UNMERGE,
     ];
 
     /**

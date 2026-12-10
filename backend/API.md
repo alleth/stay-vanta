@@ -845,8 +845,8 @@ Reading it:
   at, event, actor, actor_role, recorded, reason, changes, snapshot, guest_id}], page, has_more}`; a survivor's
   history includes the events of the guests merged into it (`guest_id` says which).
 - **Guest merge (A7).** A merge marks the retired guest (`merged_into_id`) and moves no reservation,
-  invoice, sale or deposit. Held by **no role yet** (`guests.guest.merge` / `unmerge`, elevated: `reason`
-  required; the grants wait for the owner's approval), so every route below is 403 today.
+  invoice, sale or deposit. Held by the **Manager and Property Owner** (`guests.guest.merge` / `unmerge`, elevated: `reason`
+  required; granted by `SeedGuestMergeGrants`, approved by Alleth); everyone else gets 403.
   - `POST /api/guests/{id}/merge` `{into_id, fields?, reason}` → `{guest}` (the survivor). Empty fields
     on the survivor are filled from the retired guest; where both are set and differ, `fields` must say
     `{field: "survivor"|"retired"}` (400 naming the unresolved ones). A name taken from the retired guest is a

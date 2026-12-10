@@ -169,11 +169,11 @@ class GuestMergeApiTest extends TestCase
         return $this->responseJson()['reservation'];
     }
 
-    public function testNoBuiltInRoleHoldsTheMergePermissions(): void
+    public function testOnlyTheManagerAndPropertyOwnerHoldTheMergePermissions(): void
     {
         $a = $this->guest('Ana Cruz');
-        $b = $this->guest('Ana M. Cruz');
-        foreach ([$this->adminToken, $this->deskToken] as $token) {
+        $b = $this->guest('Ana Cruz');
+        foreach ([$this->deskToken] as $token) {
             $this->callAs($token, 'POST', "/api/guests/$a/merge", ['into_id' => $b, 'reason' => 'Same person']);
             $this->assertResponseCode(403);
             $this->callAs($token, 'POST', "/api/guests/$a/unmerge", ['reason' => 'Mistake']);
@@ -182,6 +182,12 @@ class GuestMergeApiTest extends TestCase
             $this->assertResponseCode(403);
         }
         $this->assertNull($this->mergedInto($a));
+        // The Manager holds them (a reason is still required: elevated).
+        $this->callAs($this->adminToken, 'POST', "/api/guests/$a/merge", ['into_id' => $b]);
+        $this->assertResponseCode(400);
+        $this->callAs($this->adminToken, 'POST', "/api/guests/$a/merge", ['into_id' => $b, 'reason' => 'Same person']);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertSame($b, $this->mergedInto($a));
     }
 
     public function testAMergeMarksTheGuestFillsEmptyFieldsAndMovesNoRecord(): void

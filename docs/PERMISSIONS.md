@@ -99,8 +99,8 @@ several properties.
 | `guests.guest.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | Guests |
 | `guests.guest.export` | M | Manager | | Guests |
 | `guests.guest.view_history` | M | Manager, Property Owner | | Guests |
-| `guests.guest.merge` | none | none yet (future: Manager, Property Owner; grants wait for Alleth, HAG-14 7a) | yes | Guests |
-| `guests.guest.unmerge` | none | none yet (future: Manager, Property Owner) | yes | Guests |
+| `guests.guest.merge` | M | Manager, Property Owner | yes | Guests |
+| `guests.guest.unmerge` | M | Manager, Property Owner | yes | Guests |
 | `pos.sale.view` | M, FD, CA, AC | Manager, Front Desk, POS Cashier, Accountant, Property Owner | | POS |
 | `pos.sale.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | POS |
 | `pos.sale.cancel_paid` | M | Manager | yes | POS |
@@ -269,8 +269,8 @@ switched `approval_required` off in `PUT /stock-count-settings` (audited, `inven
 | `POST /platform/roles/{id}/preview` | `platform.role.manage` | The impact of a pending change; writes nothing (Phase 3b) |
 | `GET /reservations/export` | `front_desk.reservation.export` | CSV of reservations by check-in date (step 10c); `from`, `to` (YYYY-MM-DD, at most 366 days); recorded (`data_exported`) |
 | `GET /guests/{id}/history` | `guests.guest.view_history` | A guest's history (G3): registrations with where from, each change with before/after, renames and look-alike overrides with their reasons. Managers only (GU1) |
-| `POST /guests/{id}/merge`, `POST /guests/{id}/merge-preview`, `POST /guests/duplicates` | `guests.guest.merge` | Elevated (reason). A merge marks the guest merged (`merged_into_id`) and moves no record (A7, contract M1). Held by no role yet |
-| `POST /guests/{id}/unmerge` | `guests.guest.unmerge` | Elevated (reason); restores what the merge filled when untouched since. Held by no role yet |
+| `POST /guests/{id}/merge`, `POST /guests/{id}/merge-preview`, `POST /guests/duplicates` | `guests.guest.merge` | Elevated (reason). A merge marks the guest merged (`merged_into_id`) and moves no record (A7, contract M1). Manager and Property Owner (granted by `SeedGuestMergeGrants`, approved by Alleth, HAG-14 item 7) |
+| `POST /guests/{id}/unmerge` | `guests.guest.unmerge` | Elevated (reason); restores what the merge filled when untouched since. Manager and Property Owner |
 | `GET /guests/export` | `guests.guest.export` | CSV of guests by registration date (step 10c); no government ID numbers (X3) |
 | `GET /invoices/export` | `finance.invoice.export` | CSV of invoice lines by invoice date (step 10c) |
 | `GET /finance/collections/export` | `finance.collections.export` | CSV of Collected / Refunded / Net Collected per hotel day (step 10c), from `Collections` |
