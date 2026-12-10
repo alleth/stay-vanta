@@ -46,7 +46,7 @@ export default function MyOvertime({ propertyId, tz }) {
 
   if (!canFile && !canView) return null
   // A read-only subscription narrows staff.overtime.file away: show the controls disabled, not gone.
-  const showWrite = canFile || (readOnly && canView)
+  const showWrite = !user?.support && (canFile || (readOnly && canView))
   const counts = data?.counts_by_status
 
   return (
