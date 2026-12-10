@@ -245,6 +245,11 @@ class InvoicesTable extends Table
                 if ($locked->status !== 'settled') {
                     throw new RuntimeException('Only a settled invoice can be refunded; this one is still open.');
                 }
+                if ($locked->voided_at !== null) {
+                    throw new RuntimeException(
+                        'This invoice was voided and replaced by #' . $locked->replaced_by_invoice_id . '.',
+                    );
+                }
                 $refundable = $this->refundable($locked);
                 if ($amount > $refundable) {
                     throw new RuntimeException(sprintf(
@@ -453,6 +458,172 @@ class InvoicesTable extends Table
                 return $locked;
             },
         );
+    }
+
+    /**
+     * What an invoice's settlement actually took from the guest, net of the money since given back
+     * (Void & Reissue `N`, VN4/VN6): the cash at its settlement (the balance paid, deposits excluded
+     * because they were collected on their own day) less every refund on it. It may be negative.
+     */
+    public function netCashCollected(Invoice $invoice): float
+    {
+        $events = $this->events();
+        $paid = $events->find()->where([
+            'invoice_id' => $invoice->id,
+            'event_type IN' => [InvoiceEventsTable::SETTLED, InvoiceEventsTable::SETTLED_ON_CREATION],
+        ]);
+        $paidRow = $paid->select(['s' => $paid->func()->sum('amount')])->disableHydration()->first();
+        $refunds = $events->find()->where([
+            'invoice_id' => $invoice->id,
+            'event_type IN' => InvoiceEventsTable::REFUND_TYPES,
+        ]);
+        $refundRow = $refunds->select(['s' => $refunds->func()->sum('amount')])->disableHydration()->first();
+
+        return round((float)($paidRow['s'] ?? 0) + (float)($refundRow['s'] ?? 0), 2);
+    }
+
+    /**
+     * The invoice row, locked, for the void requests (the lock comes after the reservation's).
+     */
+    public function lockedForVoid(int $id): Invoice
+    {
+        return $this->lockById($id);
+    }
+
+    /**
+     * Approve a void: mark the settled invoice (#A) voided and open its replacement (#B) in one
+     * transaction (Void & Reissue V1, V2, VN4, VN9, VN14). The one writer of the settled row's void
+     * columns. Lock order: the reservation, the request, #A, then #B (the receipt series is taken
+     * later, when #B settles). `$decide` runs on the locked request and #A, throws when the actor
+     * may not approve, and returns the approval basis.
+     *
+     * #B carries #A's active lines (each with its source link), takes over the deposits applied to
+     * #A, and gets one credit line for the cash #A collected net of refunds, so that settling it
+     * collects (or, in VR2, refunds) only the difference. #A is never edited otherwise: its lines,
+     * SI/OR and history stay, and its numbers are marked cancelled.
+     *
+     * @param callable(\App\Model\Entity\InvoiceVoidRequest, \App\Model\Entity\Invoice): string $decide
+     * @return array{request: \App\Model\Entity\InvoiceVoidRequest, voided: \App\Model\Entity\Invoice, replacement: \App\Model\Entity\Invoice, basis: string}
+     * @throws \RuntimeException When the request or the invoice is not in a state to approve.
+     */
+    public function voidAndReplace(EventContext $context, int $requestId, callable $decide): array
+    {
+        return $this->getConnection()->transactional(function () use ($context, $requestId, $decide): array {
+            $requests = TableRegistry::getTableLocator()->get('InvoiceVoidRequests');
+            $first = $requests->get($requestId);
+            $original = $this->get($first->invoice_id);
+            // 1. The reservation, as check-out and Post room charge take it first.
+            if ($original->reservation_id !== null) {
+                TableRegistry::getTableLocator()->get('Reservations')->find('all', withDeleted: true)
+                    ->where(['Reservations.id' => $original->reservation_id])->epilog('FOR UPDATE')->first();
+            }
+            // 2. The request, 3. the settled invoice.
+            /** @var \App\Model\Entity\InvoiceVoidRequest $request */
+            $request = $requests->find()->where(['id' => $requestId])->epilog('FOR UPDATE')->firstOrFail();
+            $voided = $this->lockById((int)$request->invoice_id);
+            if ($request->status !== InvoiceVoidRequestsTable::PENDING) {
+                throw new RuntimeException('This void request was already decided.');
+            }
+            if ($voided->status !== 'settled' || $voided->voided_at !== null) {
+                throw new RuntimeException('This invoice is not a settled invoice that can be voided.');
+            }
+            $basis = $decide($request, $voided);
+
+            $guestId = (int)$voided->guest_id;
+            if ($this->exists(['property_id' => $voided->property_id, 'guest_id' => $guestId, 'status' => 'open'])) {
+                throw new RuntimeException(
+                    'This guest has another open invoice. Settle it first, then approve this void.',
+                );
+            }
+
+            // 4. The replacement, then its lines, deposits and credit.
+            $replacement = $this->open($context, (int)$voided->property_id, $guestId, $voided->reservation_id);
+            $replacement->set('replaces_invoice_id', $voided->id, ['guard' => false]);
+            $this->saveOrFail($replacement);
+            $copied = $this->InvoiceLines->find('active')
+                ->where(['InvoiceLines.invoice_id' => $voided->id])->orderBy(['InvoiceLines.id' => 'ASC'])
+                ->all()->toList();
+            foreach ($copied as $line) {
+                $this->insertLine(
+                    $replacement,
+                    (string)$line->description,
+                    (float)$line->amount,
+                    (string)$line->source_type,
+                    (int)$line->source_id,
+                );
+            }
+            $reapplied = 0;
+            $deposits = $this->deposits();
+            foreach (
+                $deposits->find()->where(['applied_invoice_id' => $voided->id, 'state' => DepositsTable::APPLIED])
+                    ->orderBy(['id' => 'ASC'])->all() as $deposit
+            ) {
+                $deposits->reapply($context, $deposit, $voided, $replacement);
+                $reapplied++;
+            }
+            $cash = $this->netCashCollected($voided);
+            if ($cash !== 0.0) {
+                $this->insertLine(
+                    $replacement,
+                    'Cash collected on invoice #' . $voided->id,
+                    -$cash,
+                    'void_credit',
+                    (int)$voided->id,
+                );
+            }
+            $this->retotal($replacement, false);
+
+            // 5. The settled invoice: pointers and cancelled numbers only.
+            $now = DateTime::now();
+            $voided->set('voided_at', $now, ['guard' => false]);
+            $voided->set('voided_by_request_id', $request->id, ['guard' => false]);
+            $voided->set('replaced_by_invoice_id', $replacement->id, ['guard' => false]);
+            if ($voided->invoice_number !== null && $voided->invoice_number !== '') {
+                $voided->set('si_cancelled_at', $now, ['guard' => false]);
+            }
+            if ($voided->or_number !== null && $voided->or_number !== '') {
+                $voided->set('or_cancelled_at', $now, ['guard' => false]);
+            }
+            $this->saveOrFail($voided);
+
+            // 6. The request.
+            $request->set('status', InvoiceVoidRequestsTable::APPROVED, ['guard' => false]);
+            $request->set('open_flag', null, ['guard' => false]);
+            $request->set('decided_by', $context->actorId, ['guard' => false]);
+            $request->set('decided_at', $now, ['guard' => false]);
+            $request->set('approval_basis', $basis, ['guard' => false]);
+            $request->set('decision_reason', $context->reason, ['guard' => false]);
+            $request->set('replacement_invoice_id', $replacement->id, ['guard' => false]);
+            $request->set('version', (int)$request->version + 1, ['guard' => false]);
+            $requests->saveOrFail($request, ['atomic' => false]);
+
+            // 7. The ledger.
+            $events = $this->events();
+            $difference = (float)$request->intended_difference;
+            $events->record($context, InvoiceEventsTable::VOID_APPROVED, $voided, [
+                'changes' => ['request_id' => $request->id, 'approval_basis' => $basis],
+                'columns' => ['difference' => $difference, 'approval_basis' => $basis],
+            ]);
+            $events->record($context, InvoiceEventsTable::VOIDED, $voided, [
+                'changes' => [
+                    'replaced_by' => $replacement->id,
+                    'si_cancelled' => $voided->si_cancelled_at !== null,
+                    'or_cancelled' => $voided->or_cancelled_at !== null,
+                ],
+                'columns' => ['difference' => $difference, 'approval_basis' => $basis],
+            ]);
+            $events->record($context, InvoiceEventsTable::REISSUED_FROM, $replacement, [
+                'changes' => [
+                    'replaces' => $voided->id,
+                    'lines_copied' => count($copied),
+                    'deposits_reapplied' => $reapplied,
+                    'cash_credit' => -$cash,
+                ],
+                'columns' => ['difference' => $difference, 'approval_basis' => $basis, 'total_after' => $replacement->total],
+            ]);
+
+            return ['request' => $request, 'voided' => $voided, 'replacement' => $replacement, 'basis' => $basis];
+        });
     }
 
     /**

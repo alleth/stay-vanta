@@ -401,6 +401,37 @@ class DepositsTable extends Table
     }
 
     /**
+     * Move a deposit applied to a voided invoice onto its replacement (Void & Reissue, VN4): the guest
+     * does not pay it twice and the balance due logic holds. No money moves; the deposit stays applied.
+     * The caller (InvoicesTable::voidAndReplace()) holds both invoice locks.
+     *
+     * @throws \App\Model\Finance\DepositRefusedException When it is not applied to the voided invoice.
+     */
+    public function reapply(EventContext $context, Deposit $deposit, Invoice $from, Invoice $to): Deposit
+    {
+        return $this->getConnection()->transactional(
+            function () use ($context, $deposit, $from, $to): Deposit {
+                $locked = $this->lock($deposit);
+                if ($locked->state !== self::APPLIED || (int)$locked->applied_invoice_id !== (int)$from->id) {
+                    throw new DepositRefusedException('This deposit is not applied to the voided invoice.');
+                }
+                $locked->set('applied_invoice_id', $to->id);
+                $this->saveOrFail($locked, ['atomic' => false]);
+                $this->events()->record($context, DepositEventsTable::REAPPLIED, $locked, [
+                    'changes' => ['applied_invoice_id' => [$from->id, $to->id]],
+                    'columns' => [
+                        'amount' => (float)$locked->amount,
+                        'reservation_id' => $locked->reservation_id,
+                        'invoice_id' => $to->id,
+                    ],
+                ]);
+
+                return $locked;
+            },
+        );
+    }
+
+    /**
      * Settle a deposit when its reservation is cancelled: `$refund` goes back
      * (cash out, with its method) and the rest is kept (retained). A deposit
      * already applied to the guest's open invoice is released from it in the

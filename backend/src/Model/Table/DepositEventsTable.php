@@ -39,6 +39,9 @@ class DepositEventsTable extends Table
     /** A wrong entry cancelled by a Manager (G8): it counts on no day, and no money moved. */
     public const VOIDED = 'voided';
 
+    /** An applied deposit moved from a voided invoice to its replacement (Void & Reissue): no money moves. */
+    public const REAPPLIED = 'reapplied';
+
     /** Cash out: what Collections counts as Refunded. */
     public const REFUND_TYPES = [self::REFUNDED_ON_CANCEL, self::REFUNDED];
 
@@ -50,6 +53,7 @@ class DepositEventsTable extends Table
         self::TRANSFERRED,
         self::REFUNDED,
         self::VOIDED,
+        self::REAPPLIED,
     ];
 
     public const REQUIRES_REASON = [self::REFUNDED, self::VOIDED];

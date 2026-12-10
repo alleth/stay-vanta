@@ -81,7 +81,7 @@ trait ApiScenarioTrait
         'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions', 'Deposits',
         'DepositDateRules', 'ReservationRules', 'TimeSettings', 'PayPeriodSchedules', 'TimeBreaks', 'TimeEntries', 'Timesheets',
         'HousekeepingTasks', 'HousekeepingSettings', 'WorkOrders', 'StockCounts', 'StockCountLines', 'StockCountSettings',
-        'Suppliers', 'PurchaseOrders', 'PurchaseOrderLines', 'PurchaseOrderCounters', 'PurchasingSettings',
+        'Suppliers', 'PurchaseOrders', 'PurchaseOrderLines', 'PurchaseOrderCounters', 'PurchasingSettings', 'InvoiceVoidRequests',
     ];
 
     /**

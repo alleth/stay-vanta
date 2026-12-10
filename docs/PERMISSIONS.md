@@ -82,6 +82,9 @@ several properties.
 | `finance.invoice.settle` | M, FD, AC | Manager, Front Desk, Accountant | | Finance |
 | `finance.invoice.reverse` | M, AC | Manager, Accountant | yes | Finance |
 | `finance.invoice.refund` | M, AC | Manager, Accountant | yes | Finance |
+| `finance.invoice.void_request` | none | none yet (future: Manager, Accountant, Property Owner; grants wait for Alleth and VR2) | | Finance |
+| `finance.invoice.void_approve` | none | none yet (future: Manager, Property Owner; never the Accountant) | yes | Finance |
+| `finance.invoice.void_view` | none | none yet (future: Manager, Accountant, Property Owner) | | Finance |
 | `finance.receipt_series.manage` | M, AC | Manager, Accountant | | Finance |
 | `finance.collections.export` | M, AC | Manager, Accountant, Property Owner | | Finance |
 | `finance.invoice.export` | M, AC | Manager, Accountant | | Finance |
@@ -162,7 +165,7 @@ several properties.
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 | `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-88 permissions: 3 platform, 85 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+91 permissions: 3 platform, 88 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
 Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
 migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
 `staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
@@ -194,6 +197,10 @@ only, P15); the approval is then flagged `self_approved`. Quantities only: nothi
 | `POST /invoices/{id}/settle` | `finance.invoice.settle` | Locked, recorded once; a second settle is 400 |
 | `POST /reservations/{id}/reverse-room-charge` | `finance.invoice.reverse` | Front Desk's Reverse room charge: needs `reason`; open invoice only |
 | `POST /invoices/{id}/lines/{lineId}/reverse` | `finance.invoice.reverse` | Needs `reason`; open invoices only (build step 6) |
+| `POST /invoices/{id}/void-request` | `finance.invoice.void_request` | Needs `reason` (15+ characters), `intended_total`, `intended_difference`; a settled room-charge invoice with no request pending (Void & Reissue VN1). Held by no role yet |
+| `POST /invoices/{id}/void-withdraw` | `finance.invoice.void_request` | Needs `reason` (5+); only the person who asked |
+| `GET /invoice-voids` | `finance.invoice.void_view` (or `void_approve`) | Pending and history; each row says what the caller could do (`my_basis`) |
+| `POST /invoice-voids/{id}/approve`, `POST /invoice-voids/{id}/reject` | `finance.invoice.void_approve` | Elevated (reason; 15+ and `confirm_self_approval` when approving your own). Approve voids the invoice and opens its replacement in one transaction; the order is HIGHER, then PEER (after 3 days if a higher approver exists), then self (flagged). Held by no role yet |
 | `POST /invoices/{id}/refund` | `finance.invoice.refund` | Needs `reason`, `amount`, `method`; settled invoices only, up to what was paid (applied deposits included) less earlier refunds; a repeated `refund_key` is 409 (build step 7c) |
 | `POST/PATCH/PUT/DELETE /receipt-series…` | `finance.receipt_series.manage` | |
 | `POST /reservations/{id}/deposits` (and `deposit` on `POST /reservations`) | `finance.deposit.record` | Online or Direct Booking, booked or checked in; booklets registered; never more than the quoted total; a repeated `deposit_key` is 409. Not kept in read-only |

@@ -1003,3 +1003,32 @@ Reading it:
   would leave the total below the deposits applied (also refuses a POS cancel, or a negative line,
   that would). Lines are never
   deleted: folios now show reversals (`Reversed: …`, negative) where lines used to disappear.
+- **Void & Reissue (VR1, finance.invoice.void_*)** — a settled room-charge invoice is never reopened:
+  it is voided and replaced. **Held by no role yet** (grants wait for the settle-difference slice VR2
+  and Alleth). The original (#A) keeps its lines, SI/OR (marked cancelled), history and the day it was
+  Collected; the replacement (#B) is an ordinary open invoice for the same guest and reservation that
+  carries #A's active lines (each with its source link), takes over the deposits applied to #A
+  (`reapplied`) and one credit line "Cash collected on invoice #A" for what #A's settlement took net
+  of refunds. Refunds against #A are refused after the void ("voided and replaced by #B").
+  - `POST /api/invoices/{id}/void-request` `{reason, intended_total, intended_difference}` —
+    `finance.invoice.void_request`; reason 15+ characters after trimming. 201 `{void_request}`. 400:
+    open or already voided invoice, not a room-charge invoice, a request already pending.
+  - `POST /api/invoices/{id}/void-withdraw` `{reason}` — the requester only (reason 5+).
+  - `GET /api/invoice-voids[?status=pending|all]` — `finance.invoice.void_view` or `void_approve`;
+    `{void_requests: [{id, invoice, status, requested_by, requested_at, reason, intended_total,
+    intended_difference, age_days, decided_by, decided_at, approval_basis, decision_reason,
+    replacement_invoice_id, my_basis, blocked_by, waits_for}]}`; the last three only on pending rows.
+    `my_basis` is HIGHER, PEER, PEER_AFTER_WAIT, SELF_APPROVED_NO_HIGHER_APPROVER or `none`.
+  - `POST /api/invoice-voids/{id}/approve` `{reason, confirm_self_approval?}` —
+    `finance.invoice.void_approve` (elevated). **Who:** a HIGHER approver (a person whose permissions
+    are a strict superset of the requester's), else a PEER (only when no higher approver holds
+    approval, or the request waited 3 days: PEER_AFTER_WAIT), else the requester when nobody else at
+    the property can (flagged; reason 15+ and `confirm_self_approval: true`). The Platform Owner never
+    approves. 403 otherwise. One transaction: lock the reservation, the request, #A, then open #B;
+    400 when the guest has another open invoice or the request was already decided. 200
+    `{void_request, voided: {id, invoice_number}, replacement: {id, total, status}}`.
+  - `POST /api/invoice-voids/{id}/reject` `{reason}` (5+) — an approver with a valid basis; the
+    requester withdraws instead.
+  - `GET /api/invoices` rows carry `void_state` (`none`, `voided`, `replacement`, `pending`);
+    `GET /api/invoices/{id}` adds `void: {state, replaced_by, replaces, request,
+    original_or_number, original_or_cancelled, original_si_cancelled}`.

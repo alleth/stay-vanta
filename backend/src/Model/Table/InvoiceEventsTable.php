@@ -43,6 +43,17 @@ class InvoiceEventsTable extends Table
      * policy share, recorded in `changes`), with its method (from 7c-2).
      */
     public const REFUNDED_ON_CANCEL = 'refunded_on_cancel';
+    /** Void & Reissue (VR1): a settled invoice is asked to be voided (request, with the reason and intended totals). */
+    public const VOID_REQUESTED = 'void_requested';
+    /** The approver's decision, with the approval basis; the void itself follows as `voided`. */
+    public const VOID_APPROVED = 'void_approved';
+    public const VOID_REJECTED = 'void_rejected';
+    public const VOID_WITHDRAWN = 'void_withdrawn';
+    /** On the original: it is voided and replaced; nothing on it was edited. */
+    public const VOIDED = 'voided';
+    /** On the replacement: where it came from, its copied lines and the cash credit. */
+    public const REISSUED_FROM = 'reissued_from';
+
     /** Cash out: what Collections counts as Refunded. */
     public const REFUND_TYPES = [self::REFUNDED, self::REFUNDED_ON_CANCEL];
 
@@ -56,9 +67,23 @@ class InvoiceEventsTable extends Table
         self::REFUND_RECORDED,
         self::REFUNDED,
         self::REFUNDED_ON_CANCEL,
+        self::VOID_REQUESTED,
+        self::VOID_APPROVED,
+        self::VOID_REJECTED,
+        self::VOID_WITHDRAWN,
+        self::VOIDED,
+        self::REISSUED_FROM,
     ];
 
-    public const REQUIRES_REASON = [self::LINE_REVERSED, self::REFUNDED];
+    public const REQUIRES_REASON = [
+        self::LINE_REVERSED,
+        self::REFUNDED,
+        self::VOID_REQUESTED,
+        self::VOID_APPROVED,
+        self::VOID_REJECTED,
+        self::VOID_WITHDRAWN,
+        self::VOIDED,
+    ];
 
     public const REASON_GRACE = [];
 
