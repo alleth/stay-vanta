@@ -54,14 +54,14 @@ class InvoiceVoidsApiTest extends TestCase
         $this->otherPropertyId = $this->createProperty('Other Voiding Inn');
         $this->ownerToken = $this->makeUser(null, 'owner', "vr-owner-{$this->tag}@example.test");
         $this->adminToken = $this->makeUser($this->propertyId, 'admin', "vr-admin-{$this->tag}@example.test");
-        // The Manager preset now holds the void permissions (VR5), so the test people are built from it:
-        // the requester and the peer hold the Manager's set, the higher person the Property Owner's (a strict
-        // superset), the lower person a subset. The built-in Manager (adminToken) is a peer of the requester.
+        // The Manager preset now holds the void permissions (VR5), so the test people are built from it: the
+        // requester and the peer hold the Manager's set less the refund, the higher person the whole Manager set
+        // (a strict superset, like the built-in Manager, who is also higher), the lower person a subset.
         $manager = Permissions::ROLE_GRANTS['admin'];
-        $owner = Permissions::ROLE_GRANTS['property_owner'];
-        $this->requesterToken = $this->holder($this->propertyId, 'requester', $manager);
-        $this->higherToken = $this->holder($this->propertyId, 'higher', $owner);
-        $this->peerToken = $this->holder($this->propertyId, 'peer', $manager);
+        $short = array_values(array_diff($manager, [Permissions::FINANCE_INVOICE_REFUND]));
+        $this->requesterToken = $this->holder($this->propertyId, 'requester', $short);
+        $this->higherToken = $this->holder($this->propertyId, 'higher', $manager);
+        $this->peerToken = $this->holder($this->propertyId, 'peer', $short);
         $this->lowerToken = $this->holder($this->propertyId, 'lower', [Permissions::FINANCE_INVOICE_VOID_APPROVE]);
         $this->otherToken = $this->holder($this->otherPropertyId, 'other', $manager);
         $this->roomId = $this->insertRow('Rooms', [
@@ -302,11 +302,8 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertSame('HIGHER', $this->getTableLocator()->get('InvoiceVoidRequests')->get($request)->approval_basis);
 
         // Without the higher person, in a new stay: a peer decides, the requester still may not.
-        $this->getTableLocator()->get('PropertyMemberships')->updateAll(
-            ['ended_at' => DateTime::now()],
-            ['user_id' => $this->userIdFor($this->higherToken)],
-        );
         $second = $this->settledInvoice('Wen Diaz')['invoice'];
+        $this->endMemberships([$this->higherToken, $this->adminToken]);
         $request2 = $this->requested($second);
         $this->approve($request2, $this->requesterToken);
         $this->assertResponseCode(403);
@@ -797,7 +794,7 @@ class InvoiceVoidsApiTest extends TestCase
      */
     private function approverWhoSettles(): string
     {
-        return $this->holder($this->propertyId, 'approver', Permissions::ROLE_GRANTS['property_owner']);
+        return $this->holder($this->propertyId, 'approver', Permissions::ROLE_GRANTS['admin']);
     }
 
     /**
