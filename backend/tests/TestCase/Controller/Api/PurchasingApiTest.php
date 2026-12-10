@@ -97,7 +97,7 @@ class PurchasingApiTest extends TestCase
         return (int)$this->getTableLocator()->get('PurchaseOrders')->get($orderId)->version;
     }
 
-    private function status(int $orderId): string
+    private function orderStatus(int $orderId): string
     {
         return (string)$this->getTableLocator()->get('PurchaseOrders')->get($orderId)->status;
     }
@@ -383,7 +383,7 @@ class PurchasingApiTest extends TestCase
         $this->assertResponseCode(400, 'a reason is required');
         $this->act($this->adminToken, $cancelled, 'cancel', ['reason' => 'Supplier out of stock']);
         $this->assertResponseOk($this->body());
-        $this->assertSame('cancelled', $this->status($cancelled));
+        $this->assertSame('cancelled', $this->orderStatus($cancelled));
 
         $id = $this->approvedOrder();
         $this->act($this->adminToken, $id, 'close', ['reason' => 'Nothing came']);
@@ -396,7 +396,7 @@ class PurchasingApiTest extends TestCase
         $this->assertResponseCode(403, 'the Storekeeper cannot close');
         $this->act($this->adminToken, $id, 'close', ['reason' => 'Soda discontinued']);
         $this->assertResponseOk($this->body());
-        $this->assertSame('closed', $this->status($id));
+        $this->assertSame('closed', $this->orderStatus($id));
         $closed = $this->getTableLocator()->get('PurchaseOrderEvents')->find()
             ->where(['purchase_order_id' => $id, 'event_type' => 'closed_short'])->firstOrFail();
         $this->assertSame('Soda discontinued', $closed->reason);
@@ -424,7 +424,7 @@ class PurchasingApiTest extends TestCase
         ]);
         $this->assertResponseOk($this->body());
         $this->assertSame(15.0, $this->quantity($this->rice));
-        $this->assertSame('approved', $this->status($id), 'a short order is closed by a person');
+        $this->assertSame('approved', $this->orderStatus($id), 'a short order is closed by a person');
         $this->assertSame('Item retired', $this->getTableLocator()->get('PurchaseOrderLines')->get($lines[$this->soda])->unavailable_reason);
         $this->act($this->adminToken, $id, 'close', ['reason' => 'Soda retired']);
         $this->assertResponseOk($this->body());
@@ -449,7 +449,7 @@ class PurchasingApiTest extends TestCase
         $this->assertResponseCode(403, 'only the submitter recalls');
         $this->act($this->storeToken, $id, 'recall');
         $this->assertResponseOk($this->body());
-        $this->assertSame('draft', $this->status($id));
+        $this->assertSame('draft', $this->orderStatus($id));
         $this->callAs($this->storeToken, 'PUT', "/api/purchase-orders/$id", [
             'version' => $this->version($id),
             'lines' => [['item_id' => $this->rice, 'quantity' => 8]],
@@ -464,7 +464,7 @@ class PurchasingApiTest extends TestCase
         $this->assertResponseCode(400, 'a reason is required');
         $this->act($this->adminToken, $id, 'reject', ['reason' => 'Too much rice']);
         $this->assertResponseOk($this->body());
-        $this->assertSame('rejected', $this->status($id));
+        $this->assertSame('rejected', $this->orderStatus($id));
         $this->act($this->adminToken, $id, 'submit');
         $this->assertResponseCode(400, 'a rejected order is never reopened');
 
