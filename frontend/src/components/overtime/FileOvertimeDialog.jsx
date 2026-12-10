@@ -35,11 +35,13 @@ export default function FileOvertimeDialog({ propertyId, seed, onBehalf = false,
   // First read (no date: the server answers with today) then each date change.
   useEffect(() => {
     let live = true
-    if (!day) return undefined
+    // On someone's behalf nothing is looked up until a person is chosen (the lookup is theirs, not the filer's).
+    if (!day || (onBehalf && !person)) return undefined
+    const key = `${day}|${person}`
     overtimeDay(propertyId, day, onBehalf && person ? Number(person) : undefined)
       .then((d) => {
         if (!live) return
-        setInfo(d)
+        setInfo({ ...d, key })
         setLoadErr(null)
         // The server's hotel date is the truth: fix a seed taken from the device.
         if (!prefill && !synced.current && day !== d.today) { synced.current = true; setDay(d.today) }
@@ -54,9 +56,10 @@ export default function FileOvertimeDialog({ propertyId, seed, onBehalf = false,
   const min = info?.earliest_date
   const max = today ? (planned ? addDays(today, 1) : today) : undefined
   const canPlan = today && day >= today && day <= addDays(today, 1)
-  const locked = !!info?.period_locked
-  // Until a person is chosen the lookup is the filer's own: use it for the rules, not for hints about someone.
-  const about = !onBehalf || !!person
+  // Only an answer for this exact day and person counts: a slower old one is ignored.
+  const fresh = info?.key === `${day}|${person}`
+  const locked = fresh && !!info?.period_locked
+  const about = fresh
   const already = about ? (info?.filed ?? null) : null
 
   const { run, busy, err, setErr } = useSubmit(async () => {
@@ -97,7 +100,7 @@ export default function FileOvertimeDialog({ propertyId, seed, onBehalf = false,
           {err && <Alert variant="danger">{err}</Alert>}
           {dupe && (
             <p className="mb-3 text-sm">
-              {OT_WORDS.alreadyFiled}{' '}
+              {onBehalf ? OT_WORDS.alreadyFiledFor : OT_WORDS.alreadyFiled}{' '}
               <button type="button" className="underline" onClick={() => onOpen?.(dupe)}>See it</button>
             </p>
           )}
@@ -113,7 +116,7 @@ export default function FileOvertimeDialog({ propertyId, seed, onBehalf = false,
           )}
           <Form.Group className="mb-3">
             <Form.Label htmlFor="ot-day">Day</Form.Label>
-            <Form.Control id="ot-day" type="date" required value={day} min={min} max={max} disabled={!info}
+            <Form.Control id="ot-day" type="date" required value={day} min={min} max={max} disabled={!info || (onBehalf && !person)}
               onChange={(e) => { if (!e.target.value) return; setDay(e.target.value); setDupe(null); setErr(null); if (kind === 'planned' && today && e.target.value < today) setKind('worked') }} />
             {info && about && Number(info.worked_hours) > 0 && (
               <p className="mt-1 mb-0 text-xs text-muted">{onBehalf ? 'They' : 'You'} worked {hoursText(info.worked_hours)} on this day.</p>
@@ -125,7 +128,7 @@ export default function FileOvertimeDialog({ propertyId, seed, onBehalf = false,
               <p className="mt-1 mb-0 text-xs text-muted">{OT_WORDS.alreadyFiled}{' '}
                 <button type="button" className="underline" onClick={() => onOpen?.(already.id)}>See it</button></p>
             )}
-            {locked && <p className="mt-1 mb-0 text-xs text-muted">{OT_WORDS.periodLocked}</p>}
+            {locked && <p className="mt-1 mb-0 text-xs text-muted">{onBehalf ? OT_WORDS.periodLockedManager : OT_WORDS.periodLocked}</p>}
           </Form.Group>
           <Form.Group className="mb-3">
             <Form.Label htmlFor="ot-hours">Hours</Form.Label>
@@ -159,13 +162,13 @@ export default function FileOvertimeDialog({ propertyId, seed, onBehalf = false,
             </Form.Group>
           )}
           {info && (
-            <p className="mb-0 text-sm text-muted">{info.requires_approval ? OT_WORDS.willBeDecided : OT_WORDS.willAutoApprove}</p>
+            <p className="mb-0 text-sm text-muted">{info.requires_approval ? OT_WORDS.willBeDecided : (onBehalf ? OT_WORDS.willAutoApproveFor : OT_WORDS.willAutoApprove)}</p>
           )}
           {info && day && <span className="sr-only">{formatDay(day)}</span>}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" type="button" onClick={onHide} disabled={busy}>Back</Button>
-          <Button type="submit" busy={busy} busyText="Filing…" disabled={!info || locked || !!already}>File</Button>
+          <Button type="submit" busy={busy} busyText="Filing…" disabled={!fresh || locked || !!already}>File</Button>
         </Modal.Footer>
       </Form>
     </Modal>
