@@ -90,6 +90,8 @@ export default function Operations() {
     ? () => navigate('/staff?tab=time') : null
   const openApprovals = can(P.STAFF_TIMESHEET_APPROVE) && canOpen(navItem('/staff'), { scope, can })
     ? () => navigate('/staff?tab=time&view=timesheets&status=submitted') : null
+  const openOvertime = can(P.STAFF_OVERTIME_APPROVE) && can(P.STAFF_OVERTIME_VIEW_ALL) && canOpen(navItem('/staff'), { scope, can })
+    ? () => navigate('/staff?tab=time&view=overtime&status=pending') : null
   const jumpTo = (ref) => {
     ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     ref.current?.focus({ preventScroll: true })
@@ -154,7 +156,7 @@ export default function Operations() {
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
             onOpenTime={openTime} onOpenApprovals={openApprovals}
-            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders} onOpenCounts={openCounts} onOpenVoids={openVoids} onOpenVoidReview={openVoidReview} onOpenOrders={openOrders}
+            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders} onOpenCounts={openCounts} onOpenVoids={openVoids} onOpenVoidReview={openVoidReview} onOpenOrders={openOrders} onOpenOvertime={openOvertime}
             onPickInventory={() => jumpTo(inventoryRef)}
             onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })

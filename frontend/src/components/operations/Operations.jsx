@@ -180,7 +180,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders, onOpenOvertime }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -195,6 +195,7 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'holds', group: 'today', n: a.holds_expired, sev: 'warning', text: (n) => `${plural(n, 'hold')} past ${n === 1 ? 'its' : 'their'} time`, hint: 'Front Desk', onClick: onOpenHolds },
     // Plain text for anyone who can't open POS (a custom role, for example).
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
+    { key: 'overtime', group: 'today', n: a.overtime_waiting?.count, sev: 'warning', text: (n) => `${plural(n, 'overtime request')} waiting for approval${a.overtime_waiting?.oldest_days > 0 ? `, oldest ${plural(a.overtime_waiting.oldest_days, 'day')}` : ''}`, hint: 'Staff', onClick: onOpenOvertime },
     { key: 'sheets', group: 'today', n: a.timesheets_to_approve, sev: 'warning', text: (n) => `${plural(n, 'timesheet')} waiting for approval`, hint: 'Staff', onClick: onOpenApprovals },
     { key: 'openshift', group: 'now', n: a.open_past_clockouts, sev: 'danger', text: (n) => `${plural(n, 'shift')} still open from earlier`, hint: 'Staff', onClick: onOpenTime },
     // Rooms R3: null (no view permission) shows nothing; no link when the tab can't be opened.
@@ -238,9 +239,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders, onOpenOvertime }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders, onOpenOvertime })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -845,7 +846,20 @@ function purchaseText(e) {
   return `${head}${e.supplier ? ` · ${e.supplier}` : ''}${extra}${reason}`
 }
 
+// Overtime: hours only. The exceptions reach the feed; filing and withdrawing stay in the request's history.
+const OT_FEED = { filed_on_behalf: 'filed on behalf of', approved: 'approved', approved_automatically: 'approved automatically', declined: 'declined', revoked: 'revoked' }
+function overtimeText(e) {
+  const hours = Number(e.hours)
+  const day = e.work_date ? new Date(`${e.work_date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
+  const what = `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  if (e.event === 'filed_on_behalf') return `Overtime filed on ${e.staff}'s behalf · ${day} · ${what}${reason}`
+  if (e.event === 'approved_automatically') return `Overtime approved automatically (approval is off) · ${e.staff} · ${day} · ${what}${e.responsible ? ` · filed by ${e.responsible}` : ''}`
+  return `Overtime ${OT_FEED[e.event]?.split(' ')[0] ?? e.event} · ${e.staff} · ${day} · ${what}${reason}`
+}
+
 function activityText(e) {
+  if (e.type === 'overtime') return overtimeText(e)
   if (e.type === 'purchase_order') return purchaseText(e)
   if (e.type === 'stock_count') return countText(e)
   if (e.type === 'housekeeping' || e.type === 'work_order') return roomsText(e)
