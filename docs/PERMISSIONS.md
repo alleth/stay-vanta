@@ -50,8 +50,8 @@ Approved 2026-10-03. They explain the catalog; follow them when you add to it.
 Holders: **PO** = Platform Owner (`owner`), **M** = Manager (`admin`), **FD** = Front Desk Staff
 (`receptionist`), **HK** Housekeeping, **MT** Maintenance, **CA** Cashier (the catalog's "POS Cashier"),
 **SK** Storekeeper, **AC** Accountant, **OW** Property Owner (`property_owner`). **The Property Owner holds
-everything M holds plus `staff.manager.oversee`**, derived in code from the Manager's set, so a row listing
-M also means the Property Owner and only the marker row lists OW. Because it is a strict superset of the
+everything M holds plus `staff.manager.oversee` and `inventory.purchasing.configure`**, derived in code from the
+Manager's set, so a row listing M also means the Property Owner and only those two rows list OW. Because it is a strict superset of the
 Manager, a Manager can never manage or assign it (`StaffHierarchy`). Until step 10b the Platform Owner also held 24 hotel permissions (marked †) only
 because those endpoints had no check, or checked `owner, admin` (F3, `BACKLOG.md`). Since 10b the
 platform flag grants only what PO holds below: the platform, the properties' records and their
@@ -131,6 +131,14 @@ several properties.
 | `inventory.count.approve` | M | Manager | | Inventory |
 | `inventory.count.view_history` | M | Manager, Property Owner | | Inventory |
 | `inventory.count.configure` | M | Manager | yes | Inventory |
+| `inventory.purchasing.view` | M, SK | Manager, Storekeeper, Property Owner | | Inventory |
+| `inventory.purchasing.order` | M, SK | Manager, Storekeeper, Property Owner | | Inventory |
+| `inventory.purchasing.approve` | M | Manager, Property Owner | yes | Inventory |
+| `inventory.purchasing.receive` | M, SK | Manager, Storekeeper, Property Owner | | Inventory |
+| `inventory.purchasing.cancel` | M | Manager, Property Owner | yes | Inventory |
+| `inventory.purchasing.view_history` | M | Manager, Property Owner | | Inventory |
+| `inventory.purchasing.configure` | OW | Property Owner | yes | Inventory |
+| `inventory.supplier.manage` | M | Manager, Property Owner | | Inventory |
 | `settings.property.view` | PO, M, FD, HK, MT, CA, SK, AC | every property role | | Settings |
 | `settings.configuration.view` | M, FD | Manager, Front Desk, Property Owner | | Settings |
 | `settings.room.manage` | M | Manager | | Settings |
@@ -154,7 +162,7 @@ several properties.
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 | `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-80 permissions: 3 platform, 77 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+88 permissions: 3 platform, 85 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
 Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
 migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
 `staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
@@ -164,6 +172,12 @@ Alleth with HAG-14 item 6) are granted by the migration `SeedStockCountGrants`: 
 view, start and submit. The Property Owner holds whatever the Manager holds (it is derived), so it holds all six too.
 Approving is never your own count (the person who started, counted or submitted it), unless the Manager has
 switched `approval_required` off in `PUT /stock-count-settings` (audited, `inventory.count.configure`).
+The eight purchasing permissions (A3, contract `specs/purchasing-contract.md` draft 2, approved by Alleth with
+HAG-14 item 7b) are granted by the migration `SeedPurchasingGrants`: the Manager seven (all but `configure`), the
+Storekeeper view, order and receive, the Property Owner all eight. `approve`, `cancel` and `configure` are elevated.
+Nobody approves a purchase order they created, edited or submitted (403), unless the Property Owner has switched
+`approval_required` off in `PUT /purchasing-settings` (audited, `inventory.purchasing.configure`, Property Owner
+only, P15); the approval is then flagged `self_approved`. Quantities only: nothing in purchasing touches money.
 
 ## Endpoint map
 
@@ -246,6 +260,14 @@ switched `approval_required` off in `PUT /stock-count-settings` (audited, `inven
 | `POST /stock-counts/{id}/approve`, `/reject`, `/void` | `inventory.count.approve` | **Approve is never your own count** (403) unless the switch is off; `reasons` travel with the approve call; reject and void need a `reason`. Posts one stock movement per variance |
 | `GET /stock-counts/{id}/history` | `inventory.count.view_history` | Who counted, approved or sent it back, and why |
 | `PUT /stock-count-settings` | `inventory.count.configure` | Needs `reason`; recorded in `config_changes` (`stock_count_settings`) |
+| `GET /suppliers`, `GET /purchase-orders`, `/purchase-orders/{id}`, `GET /purchasing-settings` | `inventory.purchasing.view` | Inventory. Another property's supplier or order is 404 |
+| `POST /suppliers`, `PUT /suppliers/{id}`, `DELETE /suppliers/{id}` | `inventory.supplier.manage` | Audited in `config_changes` (`supplier`); delete needs `reason` and is refused once the supplier has orders (deactivate instead) |
+| `POST /purchase-orders`, `PUT /purchase-orders/{id}`, `POST /purchase-orders/{id}/submit`, `/recall`, `/copy` | `inventory.purchasing.order` | Edit a draft only (`version`, 409 stale); recall is the submitter's, before a decision; copy makes a rejected order a new draft |
+| `POST /purchase-orders/{id}/approve`, `/reject` | `inventory.purchasing.approve` | **Never an order you created, edited or submitted** (403) unless `approval_required` is off; reject needs `reason` |
+| `POST /purchase-orders/{id}/receive` | `inventory.purchasing.receive` | Approved orders only; over-receipt refused; one `record()` per line; a repeated `key` stocks nothing |
+| `POST /purchase-orders/{id}/cancel`, `/close` | `inventory.purchasing.cancel` | Need `reason`. Cancel only before anything is received; close ends a part-received order short |
+| `GET /purchase-orders/{id}/history` | `inventory.purchasing.view_history` | Who ordered, approved, received, cancelled, and why |
+| `PUT /purchasing-settings` | `inventory.purchasing.configure` | Property Owner only; needs `reason`; recorded in `config_changes` (`purchasing_settings`) |
 | `GET /room-rates`, `/promo-rates`, `/booking-sources`, `/extra-charges` | `settings.configuration.view` | Read by the booking form |
 | `POST/PATCH/PUT /room-rates…` | `settings.room_rate.manage` | |
 | `POST/PATCH/PUT/DELETE /promo-rates…` | `settings.promo_rate.manage` | |
@@ -305,8 +327,10 @@ The Platform Owner and support sessions are not affected.
   deactivate or reactivate a fellow Manager through the API; that is now refused (403).
 - **Record state.** A settled reservation is locked; a booking with a downpayment can't be edited.
   Nobody gets past these.
-- **Separation of duties** (future: expenses, purchase orders, timesheets) compares the actor
-  with the record, so it's never a permission.
+- **Separation of duties** (purchase orders since A3; future: expenses, timesheets) compares the actor
+  with the record, so it's never a permission. Nobody approves a purchase order they created, edited or
+  submitted (read from `purchase_order_events`), unless the Property Owner has switched
+  `approval_required` off (P15).
 - **Queries about roles** (staff counts in Operations, Managers on the Platform dashboard and
   Subscribers) are reports, and move to memberships in Phase 2.
 

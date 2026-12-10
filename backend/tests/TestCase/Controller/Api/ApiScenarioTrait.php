@@ -81,6 +81,7 @@ trait ApiScenarioTrait
         'BookingSources', 'RoomRates', 'Rooms', 'PropertyMemberships', 'SupportSessions', 'Deposits',
         'DepositDateRules', 'ReservationRules', 'TimeSettings', 'PayPeriodSchedules', 'TimeBreaks', 'TimeEntries', 'Timesheets',
         'HousekeepingTasks', 'HousekeepingSettings', 'WorkOrders', 'StockCounts', 'StockCountLines', 'StockCountSettings',
+        'Suppliers', 'PurchaseOrders', 'PurchaseOrderLines', 'PurchaseOrderCounters', 'PurchasingSettings',
     ];
 
     /**
@@ -90,7 +91,7 @@ trait ApiScenarioTrait
     private const LEDGER_TABLES = [
         'activity_index', 'food_order_events', 'stock_movements', 'invoice_events', 'reservation_events', 'config_changes',
         'access_events', 'guest_events', 'room_events', 'deposit_events', 'time_entry_events', 'timesheet_events',
-        'housekeeping_events', 'work_order_events', 'stock_count_events',
+        'housekeeping_events', 'work_order_events', 'stock_count_events', 'purchase_order_events', 'purchase_order_receipts',
     ];
 
     protected function createProperty(string $name): int

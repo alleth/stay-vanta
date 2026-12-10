@@ -395,6 +395,71 @@ Reading it:
   - `GET /api/operations/today` gains `attention.counts_to_approve` and `attention.open_count_since` (`null`
     without `inventory.count.approve`); the Activity feed gains `{type: "stock_count", event: approved|rejected|voided,
     count_id, counter, lines_total, variance_lines, self_approved, reason, actor, at}`.
+- **Purchasing** (Inventory A3, contract `specs/purchasing-contract.md` draft 2, approved by Alleth with HAG-14 item
+  7b). Suppliers, purchase orders, approval and receiving. **Quantities only**: no price, total or payable; nothing
+  reaches Finance. A receipt never writes a quantity: it posts one stock movement per line through
+  `StockMovementsTable::record()`. Every change locks the order, checks, changes and records a
+  `purchase_order_events` row in one transaction; a repeat is refused (409 stale `version`, 400 past that step)
+  and records nothing. Another property's supplier or order is 404. Read-only subscriptions and support sessions
+  may only look. Ledger: `docs/EVENTS.md`.
+  - `GET /api/suppliers[?active=1]` (`inventory.purchasing.view`) → `{suppliers: [{id, name, contact_person, phone,
+    email, address, note, active, order_count, version}]}`, live suppliers by name (inactive ones included unless
+    `active=1`).
+  - `POST /api/suppliers {name, contact_person?, phone?, email?, address?, note?, active?}`
+    (`inventory.supplier.manage`) → 201 `{supplier}`; 422 `{errors}` (name required, valid email); 400 for a name
+    another live supplier of the property has. `PUT /api/suppliers/{id} {version, ...fields, active?}` → `{supplier}`
+    (409 stale, 400 unchanged); deactivate with `active: false`. `DELETE /api/suppliers/{id} {reason}` → `{ok}`: a
+    soft delete, 400 without a reason and **400 once any purchase order names the supplier** (deactivate instead:
+    its contact details stay for the audit trail). Every change is a `config_changes` row (`supplier`).
+  - `GET /api/purchase-orders[?status=all|draft|submitted|approved|received|closed|rejected|cancelled&supplier_id=&open=1&page=]`
+    (`inventory.purchasing.view`) → `{purchase_orders, counts_by_status, total, page}` (50 a page, newest first).
+    An order: `{id, number, label ("Purchase order 000123"), supplier: {id, name}, status, expected_on, note,
+    lines_total, lines_received (lines fully received), created_by, created_at, last_edited_by, submitted_by,
+    submitted_at, decided_by, decided_at, decision_note, closed_by, closed_at, copied_from_id, self_approved,
+    version}` (people `{id, name}`; `self_approved` is `null` until approved, then `true` when the preparer approved
+    it with the switch off, else `false`).
+  - `GET /api/purchase-orders/{id}` → `{purchase_order, lines, receipts}`. The order adds `can_edit, can_approve,
+    blocked_reason` ("You prepared this order, so someone else must approve it." when the caller may approve but
+    prepared it), `can_recall, can_receive, can_cancel, can_close, can_copy`. A line: `{id, item_id, item_name,
+    item_deleted, unit, tracking_type, quantity_ordered, quantity_received, unavailable_reason, note, version}`. A
+    receipt: `{id, received_by, received_at, delivery_note, lines: [{line_id, quantity, movement_id}]}`, newest first.
+  - `POST /api/purchase-orders {supplier_id, expected_on?, note?, lines: [{item_id, quantity, note?}]}`
+    (`inventory.purchasing.order`) → 201 `{purchase_order, lines, receipts}`: a `draft`, numbered from the
+    property's counter under a lock. 400 for an inactive or unknown supplier, an item of another property, a
+    deleted item, an item held as sub-items (order those), a quantity of 0 or less, or one item twice.
+  - `PUT /api/purchase-orders/{id} {version, supplier_id?, expected_on?, note?, lines?}`
+    (`inventory.purchasing.order`): a draft only (400 otherwise); `lines` replaces the list. Its author becomes a
+    preparer.
+  - `POST /api/purchase-orders/{id}/submit {version}` (`inventory.purchasing.order`): a draft with a line, an
+    active supplier and orderable items. `/recall {version, reason?}`: the submitter only (403 for anyone else),
+    back to draft before a decision. `/copy` → 201: a `rejected` order into a new draft (`copied_from_id`; lines
+    of deleted items left out).
+  - `POST /api/purchase-orders/{id}/approve {version, reason?}` (`inventory.purchasing.approve`; `reason` is an
+    optional note) · `/reject {version, reason}` (reason required). **403 for anyone who created, edited or
+    submitted the order** unless `approval_required` is off (then the `approved` event says `self_approved`).
+  - `POST /api/purchase-orders/{id}/receive {version, key, delivery_note?, note?, lines: [{line_id, quantity,
+    unavailable_reason?}]}` (`inventory.purchasing.receive`; the approver may receive) → `{purchase_order, lines,
+    receipts, repeat}`. An `approved` order only. One `record()` per line with a quantity (direction in,
+    `reference_type` `purchase_order_line`, reason "Purchase order 000123[, delivery <note>]", a reusable raises
+    owned and shelf), all or nothing. 400 for more than is still due (over-receipt: record an excess as a separate
+    stock adjustment), for nothing received, or for a deleted item's line with a quantity: mark that line
+    `unavailable_reason` (only a deleted item's line) and the rest is received. When every line is in, the order is
+    `received`. **`key` is required** (up to 64 characters, new for each receipt): a repeat answers 200 with the
+    order and `repeat: true` and stocks nothing. 409 "Stock changed while receiving. Try again." on a deadlock.
+  - `POST /api/purchase-orders/{id}/cancel {version, reason}` (`inventory.purchasing.cancel`): a draft, submitted or
+    approved order with nothing received (400 after a receipt). `/close {version, reason}`: ends an approved order
+    short once something was received or marked unavailable (otherwise cancel it).
+  - `GET /api/purchase-orders/{id}/history` (`inventory.purchasing.view_history`) → `{history: [{id, event, at,
+    actor_id, actor, actor_role, actor_role_name, reason, changes, request_id}]}`, newest first.
+  - `GET|PUT /api/purchasing-settings` → `{purchasing_settings: {approval_required, version}}`; `PUT
+    {approval_required, reason, version?}` (`inventory.purchasing.configure`, **Property Owner only**, reason
+    required, 409 stale, 400 unchanged) is a `config_changes` row (`purchasing_settings`). Default `true`: someone
+    other than the preparer must approve.
+  - `GET /api/operations/today` gains `attention.orders_to_approve` (`null` without
+    `inventory.purchasing.approve`) and `attention.orders_awaiting_delivery: {count, oldest_expected_on}` (`null`
+    without `inventory.purchasing.view`); the Activity feed gains `{type: "purchase_order", event:
+    approved|rejected|cancelled|received|closed_short, order_id, number, label, supplier, lines_total,
+    lines_received, self_approved, reason, actor, at}`.
 
 ## Front Desk
 - `GET|POST /api/rooms[?status=occupied|available][?service_status=in_service|maintenance|out_of_service]`
