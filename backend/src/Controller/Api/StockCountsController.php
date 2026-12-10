@@ -68,6 +68,7 @@ class StockCountsController extends AppController
         $ids = array_map(fn($c) => (int)$c->id, $rows);
         $lineStats = $this->lineStats($ids);
         $rejections = $this->latestRejections($rows);
+        $selfApprovals = $this->selfApprovals($rows);
         $names = $this->namesOf($this->peopleOf($rows));
         $categories = $this->categoryNames($rows);
         $required = $this->fetchTable('StockCountSettings')->approvalRequired($propertyId);
@@ -81,6 +82,7 @@ class StockCountsController extends AppController
                 $categories,
                 $required,
                 $rejections[(int)$count->id] ?? null,
+                $selfApprovals[(int)$count->id] ?? null,
             );
         }
 
@@ -773,6 +775,7 @@ class StockCountsController extends AppController
             $this->categoryNames([$count]),
             $this->fetchTable('StockCountSettings')->approvalRequired($propertyId),
             $rejection,
+            $this->selfApprovals([$count])[$id] ?? null,
         ));
         $this->set('lines', $this->shapeLines($count, $rows));
         $this->viewBuilder()->setOption('serialize', ['count', 'lines']);
@@ -794,6 +797,7 @@ class StockCountsController extends AppController
         array $categories,
         bool $approvalRequired,
         ?string $rejectionReason,
+        ?bool $selfApproved = null,
     ): array {
         $person = fn(mixed $id): ?array => $id === null ? null : ['id' => (int)$id, 'name' => $names[(int)$id] ?? null];
         $out = [
@@ -814,6 +818,7 @@ class StockCountsController extends AppController
             'lines_counted' => $stats['counted'],
             'approval_required' => $approvalRequired,
             'rejection_reason' => $count->get('status') === Counts::OPEN ? $rejectionReason : null,
+            'self_approved' => $count->get('status') === Counts::APPROVED ? ($selfApproved ?? false) : null,
             'version' => (int)$count->get('version'),
             'created' => TimeEntriesTable::iso($count->get('created')),
             'modified' => TimeEntriesTable::iso($count->get('modified')),
@@ -970,6 +975,35 @@ class StockCountsController extends AppController
         $out = [];
         foreach ($rows as $r) {
             $out[(int)$r->count_id] ??= (string)$r->reason;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Whether each approved count was approved by someone who counted it (the
+     * switch was off), read from the `approved` event: no stored column.
+     *
+     * @param list<\Cake\Datasource\EntityInterface> $counts Counts.
+     * @return array<int, bool> Count id => self approved.
+     */
+    private function selfApprovals(array $counts): array
+    {
+        $ids = [];
+        foreach ($counts as $c) {
+            if ($c->get('status') === Counts::APPROVED) {
+                $ids[] = (int)$c->get('id');
+            }
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $rows = $this->fetchTable('StockCountEvents')->find()->select(['count_id', 'changes'])
+            ->where(['count_id IN' => $ids, 'event_type' => Events::APPROVED])
+            ->orderBy(['id' => 'DESC'])->all();
+        $out = [];
+        foreach ($rows as $r) {
+            $out[(int)$r->count_id] ??= (bool)(((array)$r->changes)['self_approved'] ?? false);
         }
 
         return $out;
