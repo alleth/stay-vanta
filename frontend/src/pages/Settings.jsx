@@ -26,6 +26,7 @@ import RolesPanel from '../components/settings/RolesPanel'
 import DepositRules from '../components/settings/DepositRules'
 import HoldRules from '../components/settings/HoldRules'
 import PayPeriodSettings from '../components/settings/PayPeriodSettings'
+import CountSettings from '../components/settings/CountSettings'
 
 // Settings (build step 9): the property's configuration — rooms, room rates,
 // promo rates, extra charges and booking sources — and the change log that
@@ -386,6 +387,12 @@ export default function Settings() {
           {can(P.SETTINGS_PAYROLL_VIEW) && (
             <Tab eventKey="pay-period" title="Pay period & breaks">
               <PayPeriodSettings propertyId={propertyId} canEdit={can(P.SETTINGS_PAYROLL_EDIT)} canSeeLog={canSeeLog} />
+            </Tab>
+          )}
+
+          {can(P.INVENTORY_COUNT_VIEW) && (
+            <Tab eventKey="inventory" title="Inventory">
+              <CountSettings propertyId={propertyId} canEdit={can(P.INVENTORY_COUNT_CONFIGURE)} />
             </Tab>
           )}
 

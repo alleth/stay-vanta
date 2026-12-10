@@ -17,6 +17,7 @@ import {
 } from '../api/inventory'
 import ReasonModal from '../components/ReasonModal'
 import ConfigHistory from '../components/settings/ConfigHistory'
+import CountsTab from '../components/stockcounts/CountsTab'
 
 const KINDS = ['food_stock', 'hygiene', 'linen', 'utensil', 'other']
 
@@ -57,7 +58,7 @@ export default function Inventory() {
   // Operations' stock cards open this page filtered: ?stock=out|low&type=consumable|reusable (UI-009).
   const [params, setParams] = useSearchParams()
   const stock = ['out', 'low'].includes(params.get('stock')) ? params.get('stock') : null
-  const [view, setView] = useState(params.get('type') === 'reusable' ? 'reusable' : 'consumable') // consumable | reusable
+  const [view, setView] = useState(() => (can(P.INVENTORY_COUNT_VIEW) && params.get('tab') === 'counts' ? 'counts' : params.get('type') === 'reusable' ? 'reusable' : 'consumable')) // consumable | reusable | counts
   const [expanded, setExpanded] = useState(() => new Set()) // parent items with sub-items open
 
   // The Consumables/Reusables table is server-paginated and searchable (the
@@ -93,7 +94,7 @@ export default function Inventory() {
   }, [propertyId])
 
   const loadItems = useCallback(async () => {
-    if (!propertyId) return
+    if (!propertyId || view === 'counts') return
     setItemsLoading(true)
     try {
       const params = { tracking_type: view, page: itemsPage, limit: ITEMS_PER_PAGE }
@@ -188,7 +189,7 @@ export default function Inventory() {
             Every in/out movement records the acting receptionist.
           </small>
         </div>
-        {(canManageCategories || canManageItems) && (
+        {view !== 'counts' && (canManageCategories || canManageItems) && (
           <div className="flex flex-wrap gap-2">
             {canManageCategories && (
               <>
@@ -211,7 +212,7 @@ export default function Inventory() {
 
       {error && <Alert variant="danger">{error}</Alert>}
 
-      {stock && (
+      {stock && view !== 'counts' && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <Badge bg={stock === 'out' ? 'danger' : 'warning'}>
             {stock === 'out' ? 'Out of stock' : 'Low stock'}
@@ -222,7 +223,7 @@ export default function Inventory() {
       )}
 
       <ButtonGroup className="mb-4">
-        {[['consumable', 'Consumables'], ['reusable', 'Reusables']].map(([val, label]) => (
+        {[['consumable', 'Consumables'], ['reusable', 'Reusables'], ...(can(P.INVENTORY_COUNT_VIEW) ? [['counts', 'Counts']] : [])].map(([val, label]) => (
           <Button
             key={val}
             variant={view === val ? 'primary' : 'outline-secondary'}
@@ -233,7 +234,9 @@ export default function Inventory() {
         ))}
       </ButtonGroup>
 
-      {loading ? (
+      {view === 'counts' ? (
+        <CountsTab propertyId={propertyId} initialId={Number(params.get('count')) || null} />
+      ) : loading ? (
         <SkeletonTable rows={6} />
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

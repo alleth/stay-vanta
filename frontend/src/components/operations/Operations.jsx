@@ -179,7 +179,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -201,6 +201,9 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'toclean', group: 'today', n: a.rooms_to_clean, sev: 'warning', text: (n) => `${plural(n, 'room')} to clean`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
     { key: 'toinspect', group: 'today', n: a.rooms_to_inspect, sev: 'info', text: (n) => `${plural(n, 'room')} waiting for inspection`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
     { key: 'openwo', group: 'today', n: a.open_work_orders, sev: 'info', text: (n) => `${plural(n, 'open work order')}`, hint: 'Work orders', onClick: onOpenWorkOrders },
+    // Stock counts: null (no approve permission) shows nothing.
+    { key: 'tocount', group: 'today', n: a.counts_to_approve, sev: 'warning', text: (n) => `${plural(n, 'stock count')} waiting for approval`, hint: 'Inventory', onClick: onOpenCounts },
+    { key: 'opencount', group: 'today', n: a.counts_to_approve > 0 || !a.open_count_since ? 0 : 1, sev: 'info', text: () => `Stock count open since ${new Date(a.open_count_since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, hint: 'Inventory', onClick: onOpenCounts },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
   ]
   return items.filter((i) => i.n > 0)
@@ -228,9 +231,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -799,7 +802,20 @@ function roomsText(e) {
   return `${WO_TEXT[e.event] ?? `Work order ${e.event}`} · ${where} · ${e.title ?? 'work order'}${reason}`
 }
 
+// Stock counts: only the exceptions reach the feed (routine steps stay in the count's history).
+const COUNT_TEXT = { approved: 'Count approved', rejected: 'Count rejected', voided: 'Count voided' }
+function countText(e) {
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  const head = COUNT_TEXT[e.event] ?? `Count ${e.event}`
+  if (e.event === 'approved') {
+    const n = Number(e.variance_lines) || 0
+    return `${head} · ${plural(n, 'change')}${e.counter?.name ? ` · ${e.counter.name} counted` : ''}${e.self_approved ? ' · self-approved' : ''}${reason}`
+  }
+  return `${head}${reason}`
+}
+
 function activityText(e) {
+  if (e.type === 'stock_count') return countText(e)
   if (e.type === 'housekeeping' || e.type === 'work_order') return roomsText(e)
   if (e.type === 'access') return accessText(e)
   if (e.type === 'room') return roomText(e)

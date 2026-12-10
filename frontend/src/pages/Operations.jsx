@@ -100,6 +100,10 @@ export default function Operations() {
   const openHousekeeping = frontDesk && can(P.ROOMS_HOUSEKEEPING_VIEW) ? () => navigate('/front-desk?tab=housekeeping') : null
   const openWorkOrders = frontDesk && can(P.ROOMS_WORKORDER_VIEW) ? () => navigate('/front-desk?tab=workorders') : null
 
+  // Stock counts: only for people who may approve and open Inventory.
+  const openCounts = can(P.INVENTORY_COUNT_APPROVE) && canOpen(navItem('/inventory'), { scope, can })
+    ? () => navigate('/inventory?tab=counts') : null
+
   // A KPI figure or attention line jumps to the list behind it.
   const pickGuests = (key) => {
     setGuestTab(key)
@@ -142,7 +146,7 @@ export default function Operations() {
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
             onOpenTime={openTime} onOpenApprovals={openApprovals}
-            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders}
+            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders} onOpenCounts={openCounts}
             onPickInventory={() => jumpTo(inventoryRef)}
             onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
