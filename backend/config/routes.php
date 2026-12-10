@@ -312,6 +312,29 @@ return function (RouteBuilder $routes): void {
         }
         $builder->get('/stock-count-settings', ['controller' => 'StockCountSettings', 'action' => 'view']);
         $builder->put('/stock-count-settings', ['controller' => 'StockCountSettings', 'action' => 'edit']);
+        // Inventory: purchasing (A3). Suppliers, purchase orders (quantities only), receiving into stock.
+        $builder->get('/suppliers', ['controller' => 'Suppliers', 'action' => 'index']);
+        $builder->post('/suppliers', ['controller' => 'Suppliers', 'action' => 'add']);
+        $builder->put('/suppliers/{id}', ['controller' => 'Suppliers', 'action' => 'edit'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->delete('/suppliers/{id}', ['controller' => 'Suppliers', 'action' => 'delete'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/purchase-orders', ['controller' => 'PurchaseOrders', 'action' => 'index']);
+        $builder->post('/purchase-orders', ['controller' => 'PurchaseOrders', 'action' => 'add']);
+        $builder->get('/purchase-orders/{id}', ['controller' => 'PurchaseOrders', 'action' => 'view'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->put('/purchase-orders/{id}', ['controller' => 'PurchaseOrders', 'action' => 'edit'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->get('/purchase-orders/{id}/history', ['controller' => 'PurchaseOrders', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        foreach (['submit', 'recall', 'approve', 'reject', 'cancel', 'close', 'copy', 'receive'] as $orderAction) {
+            $builder->post(
+                '/purchase-orders/{id}/' . $orderAction,
+                ['controller' => 'PurchaseOrders', 'action' => $orderAction],
+            )->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
+        $builder->get('/purchasing-settings', ['controller' => 'PurchasingSettings', 'action' => 'view']);
+        $builder->put('/purchasing-settings', ['controller' => 'PurchasingSettings', 'action' => 'edit']);
         // Rooms R2: work orders (a repair or problem to fix, for a room or a common area).
         $builder->get('/work-orders/assignees', ['controller' => 'WorkOrders', 'action' => 'assignees']);
         $builder->get('/work-orders', ['controller' => 'WorkOrders', 'action' => 'index']);

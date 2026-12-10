@@ -244,7 +244,7 @@ Configuration (build step 9, approved 2026-10-04 as C1–C9 plus impact classes)
 for every configuration table: room rates, promo rates, booking sources, extra charges, rooms,
 receipt booklets, menu items (with their recipe and options), inventory categories, property
 records. Subject `entity_id` with `entity_type` (`room_rate`, `promo_rate`, `booking_source`,
-`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`, `stock_count_settings`); the
+`extra_charge`, `room`, `receipt_series`, `menu_item`, `inventory_category`, `property`, `deposit_date_rule`, `reservation_rule`, `time_settings`, `pay_period`, `housekeeping_settings`, `stock_count_settings`, `supplier`, `purchasing_settings`); the
 activity-index row's subject type is the entity type. Typed columns: `entity_type`, `entity_id`,
 `impact`. `changes`: `{after: …}` on creation, `{before: …}` on deletion, `{field: {before,
 after}}` on an update (a menu item's `recipe`, `options` and `option_prices` included). Snapshot:
@@ -649,6 +649,43 @@ approve it (403) unless `approval_required` is off: that setting (default on) is
 variance reasons (`damaged`, `expired`, `spoiled`, `lost`, `found`, `miscount`, `other`) are entered by the approver,
 with the approve call.
 
+### purchase_order_events (`PurchaseOrderEvents`)
+
+Inventory, Purchasing A3 (contract `specs/purchasing-contract.md` draft 2, approved by Alleth with HAG-14 item 7b).
+Subject `purchase_order_id`; `request_key` is a real column on a `received` event (unique per order: a repeated
+receipt is answered and stocks nothing, P14). **Quantities only**: no price, no total, nothing that reaches Finance.
+**A receipt never writes a quantity**: it posts one ordinary `stock_movements` row per line through
+`StockMovementsTable::record()` (direction in, `reference_type = 'purchase_order_line'`, `reference_id` = the line,
+the receiver on the movement; a reusable raises owned and shelf), and one append-only `purchase_order_receipts` row
+per line (`quantity`, `movement_id`, `event_id`, `delivery_note`, `received_by`, `received_at`), so ordered vs
+received is a sum of real columns. Written by `PurchaseOrdersController` under a lock on the order row, then its
+lines in ascending id, then their items in ascending id (a deadlock with a sale answers 409 and posts nothing).
+Snapshot: `{purchase_order_id, number, supplier_id, created_by}`. **Indexed for Operations → Activity**: `approved`,
+`rejected`, `cancelled`, `received`, `closed_short`, as lines `{type: 'purchase_order', event, order_id, number,
+label, supplier, lines_total, lines_received, self_approved, reason, actor, at}`; drafting steps are in the order's
+history. Suppliers are configuration: `config_changes` entity `supplier`.
+
+| Event type | Requires reason | Reason grace | Recorded when |
+|---|---|---|---|
+| `created` | | | A draft was created (`changes.number`, `supplier_id`, `lines`; `copied_from` and `left_out_deleted_items` when copied from a rejected order) |
+| `edited` | | | A draft's supplier, expected date, note or lines changed (before/after; `lines` before and after in full). Its author becomes a preparer |
+| `submitted` | | | The draft went for approval |
+| `recalled` | | | The submitter took it back to draft before a decision (reason optional) |
+| `approved` | | | The order may be received; lines frozen (`approval_required`, `self_approved`; the optional note as `reason`) (feed) |
+| `rejected` | yes | | The approver turned it down; it is copied, never reopened (feed) |
+| `cancelled` | yes | | Called off before anything was received (feed) |
+| `received` | | | Goods arrived (`changes.lines`: line, item, quantity, `movement_id`; `unavailable` lines marked with their reason; `delivery_note`, `note`, `received_by_preparer`; `status` when every line is in) (feed) |
+| `closed_short` | yes | | An approved order ended with lines short (`changes.short`) (feed) |
+
+Rules: a repeated action is refused (409 on a stale version, 400 on an order already past that step) and records
+nothing. The person who created, edited (any `edited` event) or submitted an order cannot approve it (403) unless
+`approval_required` is off: that setting (default on, Property Owner only, `inventory.purchasing.configure`) is a
+`config_changes` row (entity `purchasing_settings`, reason required) and every self-approved order is flagged on its
+`approved` event. Over-receipt is refused (an excess is a separate stock adjustment with its reason). A line whose
+item was deleted after approval is marked unavailable (reason) in a receipt; the order then ends `closed_short`. A
+draft's lines may be changed or removed (the `edited` event keeps every before and after); from submission on they
+are never changed, and orders, receipts and events are never deleted.
+
 ## Retention (final review G5)
 
 Approved 2026-10-09 as P1–P6. `App\Privacy\RetentionRoutine` (`bin/cake retention [--dry-run]
@@ -661,7 +698,8 @@ request id and which fields changed all stay.
 | `access_device_details` | `access_events.user_agent`, `client_address` | 12 months (A11) |
 | `guest_contact_values` | phone, email, address, nationality in `guest_events.changes` (keys kept) | 24 months (P1) |
 
-Not cleared: guest names (P2), current guest records (P3, a separate proposal), Senior/PWD names and
+Not cleared: supplier contact values in `config_changes` (kept for the audit trail, purchasing Q8, Alleth,
+HAG-14 item 7b), guest names (P2), current guest records (P3, a separate proposal), Senior/PWD names and
 ID numbers (P4: tax records; the retention period is to be confirmed with the accountant), staff
 identity. A cleared event's `redacted_at` says when, telling "recorded and later cleared" from
 "never recorded". This is the one sanctioned change to an append-only ledger: the routine writes

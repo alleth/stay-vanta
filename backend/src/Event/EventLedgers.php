@@ -39,5 +39,7 @@ final class EventLedgers
         'WorkOrderEvents' => 'work_order',
         // Inventory: stock counts (checking the shelf against the system).
         'StockCountEvents' => 'stock_count',
+        // Inventory: purchase orders (A3; quantities only).
+        'PurchaseOrderEvents' => 'purchase_order',
     ];
 }

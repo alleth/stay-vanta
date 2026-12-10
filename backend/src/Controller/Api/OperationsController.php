@@ -12,6 +12,8 @@ use App\Model\Table\DepositEventsTable;
 use App\Model\Table\HousekeepingEventsTable;
 use App\Model\Table\HousekeepingTasksTable;
 use App\Model\Table\InvoiceEventsTable;
+use App\Model\Table\PurchaseOrderEventsTable;
+use App\Model\Table\PurchaseOrdersTable;
 use App\Model\Table\ReservationEventsTable;
 use App\Model\Table\ReservationsTable;
 use App\Model\Table\StockCountEventsTable;
@@ -187,6 +189,14 @@ class OperationsController extends AppController
                     : null,
                 'open_count_since' => $this->can(Permissions::INVENTORY_COUNT_APPROVE)
                     ? TimeEntriesTable::iso($this->fetchTable('StockCounts')->attention($propertyId)['open_since'])
+                    : null,
+                // Purchasing (A3): display only. Orders waiting for an approver, and approved
+                // orders not yet fully received with the earliest expected date.
+                'orders_to_approve' => $this->can(Permissions::INVENTORY_PURCHASING_APPROVE)
+                    ? $this->fetchTable('PurchaseOrders')->attention($propertyId)['to_approve']
+                    : null,
+                'orders_awaiting_delivery' => $this->can(Permissions::INVENTORY_PURCHASING_VIEW)
+                    ? $this->ordersAwaitingDelivery($propertyId)
                     : null,
                 'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
                 'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
@@ -804,6 +814,8 @@ class OperationsController extends AppController
                     ['event_table' => 'work_order_events', 'event_type IN' => WorkOrderEventsTable::FEED_TYPES],
                     // Stock counts: a rejected, a voided and an approved count; the routine steps stay out.
                     ['event_table' => 'stock_count_events', 'event_type IN' => StockCountEventsTable::FEED_TYPES],
+                    // Purchasing (A3): decisions and receipts; drafting and submitting stay out.
+                    ['event_table' => 'purchase_order_events', 'event_type IN' => PurchaseOrderEventsTable::FEED_TYPES],
                 ],
             ])
             ->orderBy(['occurred_at' => 'DESC'])
@@ -837,7 +849,12 @@ class OperationsController extends AppController
         $housekeepingEventIds = [];
         $workOrderEventIds = [];
         $stockCountEventIds = [];
+        $purchaseEventIds = [];
         foreach ($rows as $row) {
+            if ($row['event_table'] === 'purchase_order_events') {
+                $purchaseEventIds[] = (int)$row['event_id'];
+                continue;
+            }
             if ($row['event_table'] === 'stock_count_events') {
                 $stockCountEventIds[] = (int)$row['event_id'];
                 continue;
@@ -905,6 +922,7 @@ class OperationsController extends AppController
         $housekeepingLines = $this->roomsFeedLines('HousekeepingEvents', 'housekeeping', $housekeepingEventIds);
         $workOrderLines = $this->roomsFeedLines('WorkOrderEvents', 'work_order', $workOrderEventIds);
         $stockCountLines = $this->stockCountFeedLines($stockCountEventIds);
+        $purchaseLines = $this->purchaseFeedLines($purchaseEventIds);
         $movements = $movementIds === [] ? [] : $this->fetchTable('StockMovements')->find()
             ->contain([
                 'InventoryItems' => ['fields' => ['id', 'name', 'unit']],
@@ -937,6 +955,12 @@ class OperationsController extends AppController
                         'unit' => $m->inventory_item?->unit,
                         'reason' => $m->reason,
                     ];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'purchase_order_events') {
+                if (isset($purchaseLines[(int)$row['event_id']])) {
+                    $events[] = $purchaseLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -1376,6 +1400,85 @@ class OperationsController extends AppController
         }
 
         return $lines;
+    }
+
+    /**
+     * Approved orders not yet fully received, and the earliest expected date
+     * among them (Purchasing A3, display only).
+     *
+     * @return array{count: int, oldest_expected_on: ?string}
+     */
+    private function ordersAwaitingDelivery(int $propertyId): array
+    {
+        /** @var \App\Model\Table\PurchaseOrdersTable $orders */
+        $orders = $this->fetchTable('PurchaseOrders');
+        $attention = $orders->attention($propertyId);
+
+        return [
+            'count' => $attention['awaiting'],
+            'oldest_expected_on' => $attention['oldest_expected_on']?->format('Y-m-d'),
+        ];
+    }
+
+    /**
+     * Feed lines for purchase orders (A3): an order approved, rejected,
+     * cancelled, closed short, or goods received. Each shows who did it, the
+     * order's number and supplier, how many lines and how many are fully
+     * received, whether the approver had prepared it (the Property Owner's
+     * switch) and why. Quantities only, never money.
+     *
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function purchaseFeedLines(array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable('PurchaseOrderEvents')->find()->where(['id IN' => $eventIds])->all()->toList();
+        $orderIds = array_values(array_unique(array_map(fn($e) => (int)$e->purchase_order_id, $events)));
+        $orders = $this->fetchTable('PurchaseOrders')->find()->select(['id', 'number', 'supplier_id'])
+            ->where(['id IN' => $orderIds])->all()->indexBy('id')->toArray();
+        $supplierIds = array_values(array_unique(array_map(fn($o) => (int)$o->supplier_id, $orders)));
+        $suppliers = $supplierIds === [] ? [] : $this->fetchTable('Suppliers')->find()->select(['id', 'name'])
+            ->where(['id IN' => $supplierIds])->all()->combine('id', 'name')->toArray();
+        $query = $this->fetchTable('PurchaseOrderLines')->find();
+        $stats = $query->select([
+            'purchase_order_id',
+            'total' => $query->func()->count('*'),
+            'received' => $query->expr('SUM(CASE WHEN quantity_received >= quantity_ordered THEN 1 ELSE 0 END)'),
+        ])->where(['purchase_order_id IN' => $orderIds])->groupBy(['purchase_order_id'])
+            ->disableHydration()->all()->indexBy('purchase_order_id')->toArray();
+        $actors = array_values(array_unique(array_filter(array_map(fn($e) => $e->actor_id, $events))));
+        $names = $actors === [] ? [] : $this->fetchTable('Users')->find()->select(['id', 'name'])
+            ->where(['id IN' => $actors])->all()->combine('id', 'name')->toArray();
+
+        $out = [];
+        foreach ($events as $e) {
+            $order = $orders[(int)$e->purchase_order_id] ?? null;
+            if ($order === null) {
+                continue;
+            }
+            $s = $stats[(int)$order->id] ?? ['total' => 0, 'received' => 0];
+            $out[(int)$e->id] = [
+                'type' => 'purchase_order',
+                'id' => 'purchase-order-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'order_id' => (int)$order->id,
+                'number' => (int)$order->number,
+                'label' => PurchaseOrdersTable::label((int)$order->number),
+                'supplier' => $suppliers[(int)$order->supplier_id] ?? null,
+                'lines_total' => (int)$s['total'],
+                'lines_received' => (int)$s['received'],
+                'self_approved' => $e->event_type === PurchaseOrderEventsTable::APPROVED
+                    ? (bool)($e->changes['self_approved'] ?? false) : null,
+                'reason' => $e->reason,
+            ];
+        }
+
+        return $out;
     }
 
     /**
