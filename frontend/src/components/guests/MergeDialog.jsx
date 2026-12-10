@@ -154,7 +154,7 @@ export default function MergeDialog({ propertyId, from: startFrom, into: startIn
       <Modal.Body>
         {!into
           ? <Pick from={from} propertyId={propertyId} onPick={setInto} />
-          : <Review from={from} into={into} onSwap={swap} onDone={(s) => onMerged(s)} />}
+          : <Review key={`${from.id}-${into.id}`} from={from} into={into} onSwap={swap} onDone={(s) => onMerged(s)} />}
       </Modal.Body>
       <Modal.Footer>
         {into && !startInto && <Button variant="secondary" onClick={() => setInto(null)}>Back</Button>}
