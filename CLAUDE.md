@@ -654,7 +654,7 @@ would make the key attacker-controlled.
   **Settled invoices never change** (refused with a 400): money given back is `refund()`, an event
   only (Manager `POST /invoices/{id}/refund`, `finance.invoice.refund`, reason + method; or the
   downpayment refund on cancel), never more than `refundable()`, recorded exactly once (an
-  `idempotency_key` from the dialog; a repeat is 409). Settling is idempotent. **The one exception is the void of Void & Reissue** (approved by Alleth; `specs/void-reissue-contract.md`): the invoice is not edited, it gains a `voided` event and the void pointers set only by `InvoicesTable::voidAndReplace()`, and a replacement invoice is opened. Manual reversal:
+  `idempotency_key` from the dialog; a repeat is 409). Settling is idempotent. **The one exception is the void of Void & Reissue** (approved by Alleth; events in `docs/EVENTS.md`, permissions in `docs/PERMISSIONS.md`): the invoice is not edited, it gains a `voided` event and the void pointers set only by `InvoicesTable::voidAndReplace()` (its SI/OR numbers are marked cancelled, never removed), and a replacement invoice is opened. Manual reversal:
   `POST /invoices/{id}/lines/{lineId}/reverse` (`finance.invoice.reverse`, Manager, reason).
   Catalog: `docs/EVENTS.md`. **Discounts are always itemized as their own negative lines** naming who got
   them, never folded into a net figure. VAT (12%, already included in prices) is derived for
