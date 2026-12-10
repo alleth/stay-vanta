@@ -1004,8 +1004,9 @@ Reading it:
   that would). Lines are never
   deleted: folios now show reversals (`Reversed: …`, negative) where lines used to disappear.
 - **Void & Reissue (VR1, finance.invoice.void_*)** — a settled room-charge invoice is never reopened:
-  it is voided and replaced. **Held by no role yet** (grants wait for the settle-difference slice VR2
-  and Alleth). The original (#A) keeps its lines, SI/OR (marked cancelled), history and the day it was
+  it is voided and replaced. **Granted (VR5, migration `SeedVoidReissueGrants`):** Manager and Property Owner hold request,
+  approve (elevated) and view; the Accountant holds request and view, never approve. A Property Owner with
+  no one of the same or a higher tier able to approve may approve their own void, flagged, with a reason. The original (#A) keeps its lines, SI/OR (marked cancelled), history and the day it was
   Collected; the replacement (#B) is an ordinary open invoice for the same guest and reservation that
   carries #A's active lines (each with its source link), takes over the deposits applied to #A
   (`reapplied`) and one credit line "Cash collected on invoice #A" for what #A's settlement took net

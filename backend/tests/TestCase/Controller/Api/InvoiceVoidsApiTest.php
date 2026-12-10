@@ -54,15 +54,16 @@ class InvoiceVoidsApiTest extends TestCase
         $this->otherPropertyId = $this->createProperty('Other Voiding Inn');
         $this->ownerToken = $this->makeUser(null, 'owner', "vr-owner-{$this->tag}@example.test");
         $this->adminToken = $this->makeUser($this->propertyId, 'admin', "vr-admin-{$this->tag}@example.test");
-        $request = [
-            Permissions::FINANCE_INVOICE_VOID_REQUEST, Permissions::FINANCE_INVOICE_VOID_VIEW,
-            Permissions::FINANCE_INVOICE_VOID_APPROVE,
-        ];
-        $this->requesterToken = $this->holder($this->propertyId, 'requester', $request);
-        $this->higherToken = $this->holder($this->propertyId, 'higher', [...$request, Permissions::FINANCE_INVOICE_VIEW]);
-        $this->peerToken = $this->holder($this->propertyId, 'peer', $request);
+        // The Manager preset now holds the void permissions (VR5), so the test people are built from it: the
+        // requester and the peer hold the Manager's set less the refund, the higher person the whole Manager set
+        // (a strict superset, like the built-in Manager, who is also higher), the lower person a subset.
+        $manager = Permissions::ROLE_GRANTS['admin'];
+        $short = array_values(array_diff($manager, [Permissions::FINANCE_INVOICE_REFUND]));
+        $this->requesterToken = $this->holder($this->propertyId, 'requester', $short);
+        $this->higherToken = $this->holder($this->propertyId, 'higher', $manager);
+        $this->peerToken = $this->holder($this->propertyId, 'peer', $short);
         $this->lowerToken = $this->holder($this->propertyId, 'lower', [Permissions::FINANCE_INVOICE_VOID_APPROVE]);
-        $this->otherToken = $this->holder($this->otherPropertyId, 'other', [...$request, Permissions::FINANCE_INVOICE_VIEW]);
+        $this->otherToken = $this->holder($this->otherPropertyId, 'other', $manager);
         $this->roomId = $this->insertRow('Rooms', [
             'property_id' => $this->propertyId, 'room_number' => 'V-1', 'room_type' => 'Deluxe', 'status' => 'available',
         ]);
@@ -180,17 +181,22 @@ class InvoiceVoidsApiTest extends TestCase
             ->orderBy(['id' => 'ASC'])->all()->extract('event_type')->toList();
     }
 
-    public function testNoBuiltInRoleHoldsTheVoidPermissionsYet(): void
+    public function testManagerAndAccountantHoldTheVoidPermissionsAndFrontDeskDoesNot(): void
     {
         $invoice = $this->settledInvoice();
-        foreach (["/api/invoices/{$invoice['invoice']}/void-request"] as $url) {
-            $this->callAs($this->adminToken, 'POST', $url, [
-                'reason' => 'A long enough reason here', 'intended_total' => 1, 'intended_difference' => 0,
-            ]);
-            $this->assertResponseCode(403);
-        }
-        $this->callAs($this->adminToken, 'GET', '/api/invoice-voids');
+        $desk = $this->makeUser($this->propertyId, 'receptionist', "vr-desk-{$this->tag}@example.test");
+        $this->callAs($desk, 'POST', "/api/invoices/{$invoice['invoice']}/void-request", [
+            'reason' => 'A long enough reason here', 'intended_total' => 1,
+        ]);
         $this->assertResponseCode(403);
+        $this->callAs($desk, 'GET', '/api/invoice-voids');
+        $this->assertResponseCode(403);
+        $this->callAs($this->adminToken, 'GET', '/api/invoice-voids');
+        $this->assertResponseOk();
+        $accountant = Permissions::ROLE_GRANTS['accountant'];
+        $this->assertContains(Permissions::FINANCE_INVOICE_VOID_REQUEST, $accountant);
+        $this->assertContains(Permissions::FINANCE_INVOICE_VOID_VIEW, $accountant);
+        $this->assertNotContains(Permissions::FINANCE_INVOICE_VOID_APPROVE, $accountant);
     }
 
     public function testARequestNeedsAReasonAndASettledRoomChargeInvoice(): void
@@ -296,11 +302,8 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertSame('HIGHER', $this->getTableLocator()->get('InvoiceVoidRequests')->get($request)->approval_basis);
 
         // Without the higher person, in a new stay: a peer decides, the requester still may not.
-        $this->getTableLocator()->get('PropertyMemberships')->updateAll(
-            ['ended_at' => DateTime::now()],
-            ['user_id' => $this->userIdFor($this->higherToken)],
-        );
         $second = $this->settledInvoice('Wen Diaz')['invoice'];
+        $this->endMemberships([$this->higherToken, $this->adminToken]);
         $request2 = $this->requested($second);
         $this->approve($request2, $this->requesterToken);
         $this->assertResponseCode(403);
@@ -311,13 +314,8 @@ class InvoiceVoidsApiTest extends TestCase
 
     public function testSelfApprovalIsTheLastResortAndFlagged(): void
     {
-        foreach ([$this->higherToken, $this->peerToken, $this->lowerToken] as $token) {
-            $this->getTableLocator()->get('PropertyMemberships')->updateAll(
-                ['ended_at' => DateTime::now()],
-                ['user_id' => $this->userIdFor($token)],
-            );
-        }
         $id = $this->settledInvoice()['invoice'];
+        $this->endMemberships([$this->higherToken, $this->peerToken, $this->lowerToken, $this->adminToken]);
         $request = $this->requested($id);
         $this->approve($request, $this->requesterToken);
         $this->assertResponseCode(400, 'confirmation is required');
@@ -796,11 +794,20 @@ class InvoiceVoidsApiTest extends TestCase
      */
     private function approverWhoSettles(): string
     {
-        return $this->holder($this->propertyId, 'approver', [
-            Permissions::FINANCE_INVOICE_VOID_REQUEST, Permissions::FINANCE_INVOICE_VOID_VIEW,
-            Permissions::FINANCE_INVOICE_VOID_APPROVE, Permissions::FINANCE_INVOICE_VIEW,
-            Permissions::FINANCE_INVOICE_SETTLE, Permissions::OPERATIONS_TODAY_VIEW,
-        ]);
+        return $this->holder($this->propertyId, 'approver', Permissions::ROLE_GRANTS['admin']);
+    }
+
+    /**
+     * @param list<string> $tokens
+     */
+    private function endMemberships(array $tokens): void
+    {
+        foreach ($tokens as $token) {
+            $this->getTableLocator()->get('PropertyMemberships')->updateAll(
+                ['ended_at' => DateTime::now()],
+                ['user_id' => $this->userIdFor($token)],
+            );
+        }
     }
 
     private function review(string $token): array
@@ -860,10 +867,7 @@ class InvoiceVoidsApiTest extends TestCase
     {
         $approver = $this->approverWhoSettles();
         $b = $this->approvedBy($approver);
-        $this->getTableLocator()->get('PropertyMemberships')->updateAll(
-            ['ended_at' => DateTime::now()],
-            ['user_id' => $this->userIdFor($this->adminToken)],
-        );
+        $this->endMemberships([$this->adminToken, $this->requesterToken, $this->higherToken, $this->peerToken]);
         $this->settleReplacement($b, $approver);
         $this->assertResponseOk($this->body());
         $review = $this->review($approver);
@@ -873,13 +877,8 @@ class InvoiceVoidsApiTest extends TestCase
 
     public function testSelfApprovalsAndAnUnexpectedDifferenceAreListed(): void
     {
-        foreach ([$this->higherToken, $this->peerToken, $this->lowerToken] as $token) {
-            $this->getTableLocator()->get('PropertyMemberships')->updateAll(
-                ['ended_at' => DateTime::now()],
-                ['user_id' => $this->userIdFor($token)],
-            );
-        }
         $id = $this->settledInvoice()['invoice'];
+        $this->endMemberships([$this->higherToken, $this->peerToken, $this->lowerToken, $this->adminToken]);
         $request = $this->requested($id);
         $this->approve($request, $this->requesterToken, [
             'confirm_self_approval' => true, 'reason' => 'Nobody else can approve this correction today',
@@ -887,7 +886,7 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertResponseOk($this->body());
         $b = (int)$this->responseJson()['replacement']['id'];
         $this->addToReplacement($b, 300);
-        $this->settleReplacement($b);
+        $this->settleReplacement($b, $this->requesterToken);
         $this->assertResponseOk($this->body());
         $review = $this->review($this->requesterToken);
         $this->assertSame(1, $review['counts']['SELF_APPROVED']);
@@ -920,7 +919,8 @@ class InvoiceVoidsApiTest extends TestCase
         $this->callAs($approver, 'GET', '/api/operations/today');
         $this->assertSame(1, $this->responseJson()['operations']['attention']['voids_to_review']);
         // The counts are for those who hold the permissions.
-        $this->callAs($this->adminToken, 'GET', '/api/operations/today');
+        $desk = $this->makeUser($this->propertyId, 'receptionist', "vr-desk2-{$this->tag}@example.test");
+        $this->callAs($desk, 'GET', '/api/operations/today');
         $this->assertNull($this->responseJson()['operations']['attention']['voids_to_approve']);
     }
 
