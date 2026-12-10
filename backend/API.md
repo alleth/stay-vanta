@@ -772,10 +772,10 @@ Reading it:
   Owner** only, once granted; elevated; not in read-only or support access) → `{time_settings}`. Off means a filed request is
   approved automatically, flagged and attributed to the filer (OT2); requests already pending stay pending. 422 when
   `requires_approval` isn't true or false; 400 no reason or it already reads so; 409 stale overtime `version`; a Manager is 403.
-  Recorded in `config_changes` (`overtime_setting`). OT1 adds the six overtime permissions (held by no role yet; grants are
-  OT4) and the tables `overtime_requests`, `overtime_events` and `timesheet_overtime_snapshots`; the filing endpoints come with OT2.
+  Recorded in `config_changes` (`overtime_setting`). OT1 adds the six overtime permissions (granted in OT4, migration `SeedOvertimeGrants`)
+  and the tables `overtime_requests`, `overtime_events` and `timesheet_overtime_snapshots`; the filing endpoints come with OT2.
 - **Overtime filing (OT2; contract `specs/overtime-filing-design-review.md` sections 13 and 14).** Hours only: nothing here
-  is money. Held by no role yet (grants are OT4). **Row**: `{id, staff: {id, name}, work_date, hours, kind (worked|planned), note,
+  is money. Granted in OT4: every property role files and views its own; the Manager decides, sees everyone's and files on behalf; the Property Owner alone holds the approval switch. **Row**: `{id, staff: {id, name}, work_date, hours, kind (worked|planned), note,
   status (pending|approved|declined|withdrawn|revoked|expired), decided_by: {id, name}|null, decided_at, decision_reason,
   auto_approved, filed_by: {id, name}|null (only when filed for someone), refiled_from_id, worked_hours, over_threshold_hours|null,
   version, can_withdraw, can_approve, can_decline, can_revoke, blocked_reason}`. The `can_*` flags and `blocked_reason` are

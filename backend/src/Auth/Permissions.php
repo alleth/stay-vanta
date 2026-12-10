@@ -314,6 +314,9 @@ final class Permissions
         self::SETTINGS_CONFIGURATION_VIEW,
         self::STAFF_TIME_CLOCK,
         self::STAFF_TIME_VIEW,
+        // Overtime (OT4): everyone who clocks files and sees their own requests.
+        self::STAFF_OVERTIME_FILE,
+        self::STAFF_OVERTIME_VIEW,
     ];
 
     /**
@@ -342,6 +345,8 @@ final class Permissions
         self::SETTINGS_PROPERTY_VIEW,
         self::STAFF_TIME_CLOCK,
         self::STAFF_TIME_VIEW,
+        self::STAFF_OVERTIME_FILE,
+        self::STAFF_OVERTIME_VIEW,
     ];
 
     /**
@@ -373,6 +378,11 @@ final class Permissions
         self::STAFF_TIME_VIEW_ALL,
         self::STAFF_TIME_CORRECT,
         self::STAFF_TIMESHEET_APPROVE,
+        // Overtime (OT4): the Manager sees everyone's requests, decides them and files for someone who
+        // forgot. `settings.overtime.edit` (the approval switch) is not here: the Property Owner holds it.
+        self::STAFF_OVERTIME_VIEW_ALL,
+        self::STAFF_OVERTIME_APPROVE,
+        self::STAFF_OVERTIME_FILE_ON_BEHALF,
         self::SETTINGS_PAYROLL_VIEW,
         self::SETTINGS_PAYROLL_EDIT,
         self::FRONT_DESK_RESERVATION_BACKDATE,
@@ -454,6 +464,8 @@ final class Permissions
             self::STAFF_MANAGER_OVERSEE,
             // P15 (A3): only the Property Owner may let a preparer approve their own order.
             self::INVENTORY_PURCHASING_CONFIGURE,
+            // Overtime (OT4): only the Property Owner may switch overtime approval off.
+            self::SETTINGS_OVERTIME_EDIT,
         ],
         'housekeeping' => [
             self::ROOMS_ROOM_VIEW,

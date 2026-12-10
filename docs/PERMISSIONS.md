@@ -50,8 +50,8 @@ Approved 2026-10-03. They explain the catalog; follow them when you add to it.
 Holders: **PO** = Platform Owner (`owner`), **M** = Manager (`admin`), **FD** = Front Desk Staff
 (`receptionist`), **HK** Housekeeping, **MT** Maintenance, **CA** Cashier (the catalog's "POS Cashier"),
 **SK** Storekeeper, **AC** Accountant, **OW** Property Owner (`property_owner`). **The Property Owner holds
-everything M holds plus `staff.manager.oversee` and `inventory.purchasing.configure`**, derived in code from the
-Manager's set, so a row listing M also means the Property Owner and only those two rows list OW. Because it is a strict superset of the
+everything M holds plus `staff.manager.oversee`, `inventory.purchasing.configure` and `settings.overtime.edit`**, derived in code from the
+Manager's set, so a row listing M also means the Property Owner and only those three rows list OW. Because it is a strict superset of the
 Manager, a Manager can never manage or assign it (`StaffHierarchy`). Until step 10b the Platform Owner also held 24 hotel permissions (marked †) only
 because those endpoints had no check, or checked `owner, admin` (F3, `BACKLOG.md`). Since 10b the
 platform flag grants only what PO holds below: the platform, the properties' records and their
@@ -155,7 +155,7 @@ several properties.
 | `settings.payroll.view` | M | Manager, Property Owner | | Settings |
 | `settings.payroll.edit` | M | Manager | yes | Settings |
 | `settings.housekeeping.manage` | M | Manager | yes | Settings |
-| `settings.overtime.edit` | none | none yet (future: the Property Owner only, never the Manager set; OT4 grant, approved by Alleth with HAG-14 item 8a) | yes | Settings |
+| `settings.overtime.edit` | OW | Property Owner only, never the Manager set (approved by Alleth with HAG-14 item 8a) | yes | Settings |
 | `staff.account.view` | PO, M | Manager, Property Owner | | Staff |
 | `staff.account.manage` | PO, M | Manager | | Staff |
 | `staff.access_history.view` | M | Manager, Property Owner | | Staff |
@@ -164,11 +164,11 @@ several properties.
 | `staff.time.view_all` | M | Manager, Property Owner | | Staff |
 | `staff.time.correct` | M | Manager | yes | Staff |
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
-| `staff.overtime.file` | none | none yet (future: every property role that clocks; own requests only; OT4) | | Staff |
-| `staff.overtime.view` | none | none yet (future: every property role; own requests only; OT4) | | Staff |
-| `staff.overtime.view_all` | none | none yet (future: Manager, Property Owner; OT4) | | Staff |
-| `staff.overtime.approve` | none | none yet (future: Manager, Property Owner; never your own request; OT4) | | Staff |
-| `staff.overtime.file_on_behalf` | none | none yet (future: Manager, Property Owner; never for yourself; reason; OT4) | | Staff |
+| `staff.overtime.file` | M, FD, HK, MT, CA, SK, AC | every property role; own requests only | | Staff |
+| `staff.overtime.view` | M, FD, HK, MT, CA, SK, AC | every property role; own requests only | | Staff |
+| `staff.overtime.view_all` | M | Manager, Property Owner | | Staff |
+| `staff.overtime.approve` | M | Manager, Property Owner; never your own request | | Staff |
+| `staff.overtime.file_on_behalf` | M | Manager, Property Owner; never for yourself; reason | | Staff |
 | `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
 97 permissions: 3 platform, 94 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
@@ -222,8 +222,8 @@ only, P15); the approval is then flagged `self_approved`. Quantities only: nothi
 | `PATCH /reservation-rules` | `settings.reservation_rule.manage` | Needs `reason`; recorded in `config_changes`. Not kept in read-only |
 | `GET /time-settings` | `settings.payroll.view` | Break settings and the pay period (Time keeping T1) |
 | `PUT /time-settings` | `settings.payroll.edit` | Needs `reason`; recorded in `config_changes` (`time_settings`, `pay_period`). Not kept in read-only |
-| `PUT /time-settings/overtime-approval` | `settings.overtime.edit` | Whether overtime needs approval (default on); needs `reason`; the Property Owner only once granted; recorded in `config_changes` (`overtime_setting`). Not kept in read-only. The filing window and daily threshold are saved by `PUT /time-settings` (`settings.payroll.edit`) |
-| `GET /overtime` | `staff.overtime.view` (own) or `staff.overtime.view_all` (everyone's) | Hours only. With only `view`, your own; someone else's `staff_id` is 403. Held by no role yet (grants are OT4) |
+| `PUT /time-settings/overtime-approval` | `settings.overtime.edit` | Whether overtime needs approval (default on); needs `reason`; the Property Owner only; recorded in `config_changes` (`overtime_setting`). Not kept in read-only. The filing window and daily threshold are saved by `PUT /time-settings` (`settings.payroll.edit`) |
+| `GET /overtime` | `staff.overtime.view` (own) or `staff.overtime.view_all` (everyone's) | Hours only. With only `view`, your own; someone else's `staff_id` is 403.  |
 | `GET /overtime/day` | `staff.overtime.file` | Your own day. Another person's day (`staff_id`) needs `staff.overtime.file_on_behalf` or `staff.overtime.view_all` (`staff.overtime.view` never reaches another person); another property's person is 404 |
 | `POST /overtime`, `POST /overtime/{id}/withdraw` | `staff.overtime.file` | Your own request only. Not in read-only |
 | `POST /overtime/file-on-behalf` | `staff.overtime.file_on_behalf` | Never for yourself; needs `reason`. Not in read-only |

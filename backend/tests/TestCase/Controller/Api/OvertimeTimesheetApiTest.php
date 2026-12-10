@@ -318,8 +318,9 @@ class OvertimeTimesheetApiTest extends TestCase
         $a = $this->call($approver, 'GET', '/api/operations/today')['operations']['attention'];
         $this->assertSame(2, $a['overtime_waiting']['count']);
         $this->assertSame(2, $a['overtime_waiting']['oldest_days']);
-        // Managers and desk staff hold no overtime grant yet (OT4): null, not zero.
-        $this->assertNull($this->call($this->adminToken, 'GET', '/api/operations/today')['operations']['attention']['overtime_waiting']);
+        // A Manager decides overtime too; Front Desk Staff does not: null, not zero.
+        $m = $this->call($this->adminToken, 'GET', '/api/operations/today')['operations']['attention']['overtime_waiting'];
+        $this->assertSame(2, $m['count']);
         $this->assertNull($this->call($this->deskToken, 'GET', '/api/operations/today')['operations']['attention']['overtime_waiting']);
     }
 
