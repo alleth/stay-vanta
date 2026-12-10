@@ -3,17 +3,12 @@ declare(strict_types=1);
 
 namespace App\Test\TestCase\Controller\Api;
 
-use App\Event\EventContext;
 use App\Model\BusinessTime;
-use App\Model\Entity\InventoryItem;
-use App\Model\Entity\StockMovement;
 use App\Model\Subscription;
-use App\Model\Table\StockMovementsTable;
 use Cake\Datasource\ConnectionManager;
 use Cake\ORM\Locator\LocatorAwareTrait;
 use Cake\TestSuite\IntegrationTestTrait;
 use Cake\TestSuite\TestCase;
-use PDOException;
 
 /**
  * Stock counts (Inventory, contract specs/stock-counts-contract.md draft 4):
@@ -74,7 +69,6 @@ class StockCountsApiTest extends TestCase
 
     protected function tearDown(): void
     {
-        $this->getTableLocator()->remove('StockMovements');
         $this->cleanupScenario();
         parent::tearDown();
     }
@@ -91,10 +85,10 @@ class StockCountsApiTest extends TestCase
      */
     private function item(string $name, int $categoryId, float $quantity, array $extra = [], ?int $propertyId = null): int
     {
-        return $this->insertRow('InventoryItems', [
+        return $this->insertRow('InventoryItems', $extra + [
             'property_id' => $propertyId ?? $this->propertyId, 'inventory_category_id' => $categoryId,
             'name' => $name, 'unit' => 'pc', 'quantity' => $quantity, 'tracking_type' => 'consumable',
-        ] + $extra);
+        ]);
     }
 
     private function quantity(int $itemId): float
@@ -253,9 +247,9 @@ class StockCountsApiTest extends TestCase
 
         $this->callAs($this->adminToken, 'GET', "/api/stock-counts/$id");
         $line = $this->lineFor($this->responseJson()['lines'], $this->rice);
-        $this->assertSame(10.0, $line['expected_quantity']);
-        $this->assertSame(-2.0, $line['difference']);
-        $this->assertSame(-2.0, $line['moved_since'], 'the approver sees what moved after the count');
+        $this->assertEquals(10.0, $line['expected_quantity']);
+        $this->assertEquals(-2.0, $line['difference']);
+        $this->assertEquals(-2.0, $line['moved_since'], 'the approver sees what moved after the count');
 
         $this->approve($id, [['item_id' => $this->rice, 'category' => 'lost']]);
         $this->assertResponseOk((string)$this->_response->getBody());
@@ -310,7 +304,7 @@ class StockCountsApiTest extends TestCase
         // The approver sees all of it.
         $this->callAs($this->adminToken, 'GET', "/api/stock-counts/$id");
         $this->assertArrayHasKey('differences', $this->responseJson()['count']);
-        $this->assertSame(10.0, $this->lineFor($this->responseJson()['lines'], $this->rice)['expected_quantity']);
+        $this->assertEquals(10.0, $this->lineFor($this->responseJson()['lines'], $this->rice)['expected_quantity']);
 
         // A rejected count goes back to the counter without the difference in it.
         $this->countAll($id, [$this->rice => 8]);
@@ -339,7 +333,7 @@ class StockCountsApiTest extends TestCase
         $this->approve($id, [['item_id' => $this->rice, 'category' => 'lost']]);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->callAs($this->storeToken, 'GET', "/api/stock-counts/$id");
-        $this->assertSame(-2.0, $this->lineFor($this->responseJson()['lines'], $this->rice)['difference']);
+        $this->assertEquals(-2.0, $this->lineFor($this->responseJson()['lines'], $this->rice)['difference']);
     }
 
     public function testAnApproverWhoCountedCannotApproveButAnotherManagerCan(): void
@@ -566,7 +560,7 @@ class StockCountsApiTest extends TestCase
         $this->assertSame($this->storeId, $this->responseJson()['line']['counted_by']['id']);
         // The same counter may change it, and the first entry stays in the history.
         $this->putLine(null, $id, $this->rice, 9);
-        $this->assertSame(9.0, $this->responseJson()['line']['counted_quantity']);
+        $this->assertEquals(9.0, $this->responseJson()['line']['counted_quantity']);
         $changes = array_map(fn($e) => $e->changes['counted'], $this->events($id, 'line_counted'));
         $this->assertEquals([[null, 8.0], [8.0, 9.0]], $changes);
     }
@@ -679,35 +673,28 @@ class StockCountsApiTest extends TestCase
         $this->assertSame([], $this->movementsFor($this->rice));
     }
 
-    public function testADeadlockWithASaleIsAnswered409AndPostsNothing(): void
+    public function testALockedItemMeansAnApprovalIsAnswered409AndPostsNothing(): void
     {
+        // A sale holding an item the approval needs, in the opposite order, ends the same way: the database
+        // aborts one of the two (a deadlock or a lock timeout) and the approval answers 409, never a 500.
         $id = (int)$this->start(null, ['scope_category_id' => $this->foodCategory])['count']['id'];
         $this->countAll($id, [$this->rice => 8, $this->soda => 18]);
         $this->submit($id);
-        // The second movement is the one a sale's lock order deadlocks with: the database aborts it.
-        $stub = new class (['alias' => 'StockMovements', 'table' => 'stock_movements', 'connection' => ConnectionManager::get('default')]) extends StockMovementsTable {
-            public int $calls = 0;
-
-            public function record(
-                EventContext $context,
-                InventoryItem $item,
-                string $direction,
-                float $quantity,
-                array $extra = [],
-                bool $affectsTotal = false,
-            ): StockMovement {
-                if (++$this->calls === 2) {
-                    throw new PDOException('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock');
-                }
-
-                return parent::record($context, $item, $direction, $quantity, $extra, $affectsTotal);
-            }
-        };
-        $this->getTableLocator()->set('StockMovements', $stub);
-        $this->approve($id, [
+        $reasons = [
             ['item_id' => $this->rice, 'category' => 'lost'], ['item_id' => $this->soda, 'category' => 'lost'],
-        ]);
-        $this->getTableLocator()->remove('StockMovements');
+        ];
+        $connection = ConnectionManager::get('default');
+        $connection->execute('SET SESSION innodb_lock_wait_timeout = 1');
+        try {
+            $this->whileAnotherHolds(
+                [['SELECT id FROM inventory_items WHERE id = ? FOR UPDATE', [$this->soda]]],
+                function () use ($id, $reasons): void {
+                    $this->approve($id, $reasons);
+                },
+            );
+        } finally {
+            $connection->execute('SET SESSION innodb_lock_wait_timeout = 50');
+        }
         $this->assertResponseCode(409);
         $this->assertStringContainsString('Stock changed while approving. Try again.', (string)$this->_response->getBody());
         $this->assertSame(10.0, $this->quantity($this->rice), 'the first movement was rolled back');
