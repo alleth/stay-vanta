@@ -1055,5 +1055,10 @@ Reading it:
     for `void_approve` holders, `open_replacements` for `void_view`; null otherwise. The activity feed shows
     `void_requested` and `voided` invoice lines (with `approval_basis`).
   - `GET /api/invoices` rows carry `void_pending` (a request is pending, on a replacement too) and `void_state` (`none`, `voided`, `replacement`, `pending`);
-    `GET /api/invoices/{id}` adds `void: {state, pending, replaced_by, replaces, request,
-    original_or_number, original_or_cancelled, original_si_cancelled}`.
+    `GET /api/invoices/{id}` adds `void: {state, pending, can_withdraw, replaced_by, replaces, request,
+    original_or_number, original_or_cancelled, original_si_cancelled}`. `request` is `{id, status}` for a viewer
+    who holds neither `void_view` nor `void_approve` and did not ask for the void; for those who do (and for
+    the requester) it also carries `approval_basis`, `reason`, `intended_difference` and `requested_by_me`.
+    `can_withdraw` is true only for the requester while the request is pending (and they hold `void_request`);
+    screens show Withdraw from it. The Operations feed (`activity`, which carries `reason` and `approval_basis`
+    on void lines) needs `operations.staff.view`, which Front Desk Staff do not hold.
