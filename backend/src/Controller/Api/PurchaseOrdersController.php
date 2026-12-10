@@ -288,8 +288,10 @@ class PurchaseOrdersController extends AppController
     {
         $this->request->allowMethod('post');
         $this->authorize(Permissions::INVENTORY_PURCHASING_APPROVE);
-        $required = $this->fetchTable('PurchasingSettings')->approvalRequired($this->requiredPropertyId());
-        $this->transition($id, function (EntityInterface $order) use ($required): array {
+        $this->requiredPropertyId();
+        $this->transition($id, function (EntityInterface $order): array {
+            // Read under the order lock, so a switch change saved meanwhile is what applies (P15).
+            $required = $this->fetchTable('PurchasingSettings')->approvalRequired((int)$order->get('property_id'));
             if ($order->get('status') !== Orders::SUBMITTED) {
                 throw new BadRequestException('Only a submitted order can be approved.');
             }
