@@ -282,6 +282,11 @@ class DepositsTable extends Table
                 ) {
                     throw new DepositRefusedException('That guest was not found at this property.');
                 }
+                // A guest merged into another takes no new deposit (A7, M11 d); locked against a merge.
+                if ($guestId !== null) {
+                    $locator->get('Guests')->find()->where(['Guests.id' => $guestId])->epilog('FOR UPDATE')->first();
+                    $locator->get('Guests')->assertActive($guestId);
+                }
                 if ($key !== null && $this->exists(['property_id' => $propertyId, 'duplicate_request_key' => $key])) {
                     throw new DuplicateDepositException('This deposit was already recorded.');
                 }
