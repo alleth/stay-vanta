@@ -241,13 +241,13 @@ class OvertimeTimesheetApiTest extends TestCase
 
         $dry = OvertimeExpiry::run($this->propertyId, true);
         $this->assertSame(1, $dry['expired']);
-        $this->assertSame('pending', $this->status($old));
+        $this->assertSame('pending', $this->statusOf($old));
 
         $this->assertSame(1, OvertimeExpiry::run($this->propertyId)['expired']);
-        $this->assertSame('expired', $this->status($old));
-        $this->assertSame('pending', $this->status($recent));
-        $this->assertSame('approved', $this->status($approved));
-        $this->assertSame('pending', $this->status($planned));
+        $this->assertSame('expired', $this->statusOf($old));
+        $this->assertSame('pending', $this->statusOf($recent));
+        $this->assertSame('approved', $this->statusOf($approved));
+        $this->assertSame('pending', $this->statusOf($planned));
         $events = $this->getTableLocator()->get('OvertimeEvents')->find()
             ->where(['overtime_request_id' => $old])->all()->toList();
         $this->assertCount(1, $events);
@@ -260,7 +260,7 @@ class OvertimeTimesheetApiTest extends TestCase
         $this->assertSame(1, $this->getTableLocator()->get('OvertimeEvents')->find()
             ->where(['overtime_request_id' => $old])->count());
         // An expired request is not in the way of the day any more.
-        $this->assertNotContains($this->status($old), ['pending', 'approved']);
+        $this->assertNotContains($this->statusOf($old), ['pending', 'approved']);
     }
 
     public function testTheFeedShowsTheFiveExceptionsAndNotTheRoutineSteps(): void
@@ -340,7 +340,7 @@ class OvertimeTimesheetApiTest extends TestCase
         return $token;
     }
 
-    private function status(int $id): string
+    private function statusOf(int $id): string
     {
         return (string)$this->getTableLocator()->get('OvertimeRequests')->get($id)->status;
     }
