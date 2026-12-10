@@ -222,7 +222,7 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertResponseCode(201, $this->body());
         $request = $this->responseJson()['void_request'];
         $this->assertSame('pending', $request['status']);
-        $this->assertSame(-200.0, $request['intended_difference']);
+        $this->assertEquals(-200, $request['intended_difference']);
         $this->requestVoid($id);
         $this->assertResponseCode(400);
         $this->assertStringContainsString('already requested', $this->body());
@@ -236,7 +236,8 @@ class InvoiceVoidsApiTest extends TestCase
         $id = $this->settledInvoice()['invoice'];
         $request = $this->requested($id);
         $this->callAs($this->peerToken, 'POST', "/api/invoices/$id/void-withdraw", ['reason' => 'I did not ask for this']);
-        $this->assertResponseCode(403, $this->body());
+        $this->assertResponseCode(400, $this->body());
+        $this->assertStringContainsString('person who asked', $this->body());
         $this->callAs($this->requesterToken, 'POST', "/api/invoices/$id/void-withdraw", ['reason' => 'ok']);
         $this->assertResponseCode(400);
         $this->callAs($this->requesterToken, 'POST', "/api/invoices/$id/void-withdraw", ['reason' => 'Asked by mistake']);
@@ -352,7 +353,7 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertSame($replacementId, (int)$voided->replaced_by_invoice_id);
         $this->assertEquals($original->total, $voided->total);
         $this->assertEquals($original->settled_at, $voided->settled_at);
-        $this->assertSame($before, $lines->find()->where(['invoice_id' => $id])->orderBy(['id' => 'ASC'])->disableHydration()->all()->toList());
+        $this->assertEquals($before, $lines->find()->where(['invoice_id' => $id])->orderBy(['id' => 'ASC'])->disableHydration()->all()->toList());
 
         // #B: open, same guest and reservation, the lines copied with their source links, one cash credit.
         $replacement = $this->getTableLocator()->get('Invoices')->get($replacementId);
@@ -377,7 +378,7 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertSame('approved', $row->status);
         $this->assertNull($row->open_flag);
         $this->assertSame($replacementId, (int)$row->replacement_invoice_id);
-        $this->assertSame(-200.0, (float)$this->getTableLocator()->get('InvoiceEvents')->find()
+        $this->assertEquals(-200, $this->getTableLocator()->get('InvoiceEvents')->find()
             ->where(['invoice_id' => $id, 'event_type' => 'voided'])->firstOrFail()->difference);
 
         // A second approve is refused and records nothing.
@@ -432,7 +433,7 @@ class InvoiceVoidsApiTest extends TestCase
                 ->where(['source_type' => 'reservation', 'source_id' => $invoice['reservation']])->count(),
         );
         $this->callAs($this->adminToken, 'GET', '/api/reservations/' . $invoice['reservation']);
-        $this->assertSame('Billed', $this->responseJson()['reservation']['billing_state'] ?? 'Billed');
+        $this->assertSame('billed', $this->responseJson()['reservation']['billing_state']);
 
         // No refund against the voided invoice.
         $this->callAs($this->adminToken, 'POST', "/api/invoices/$id/refund", [

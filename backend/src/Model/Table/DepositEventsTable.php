@@ -51,9 +51,9 @@ class DepositEventsTable extends Table
         self::REFUNDED_ON_CANCEL,
         self::RETAINED,
         self::TRANSFERRED,
+        self::REAPPLIED,
         self::REFUNDED,
         self::VOIDED,
-        self::REAPPLIED,
     ];
 
     public const REQUIRES_REASON = [self::REFUNDED, self::VOIDED];
