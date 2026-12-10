@@ -1634,6 +1634,10 @@ class ReservationsController extends AppController
                 throw new BadRequestException('It holds no deposit: edit or cancel it instead.');
             }
 
+            // A rebook is a new reservation naming the guest (A7, M11 a).
+            if ($old->guest_id) {
+                $this->fetchTable('Guests')->assertActive((int)$old->guest_id);
+            }
             $reverses = $this->hasPostedCharges($old);
             $old->set('status', 'cancelled');
             $old->set('cancelled_at', new DateTime());
@@ -2904,6 +2908,8 @@ class ReservationsController extends AppController
         if ($guest === null) {
             return false;
         }
+        // A guest merged into another takes no new booking (A7, M11 a and g).
+        $guests->assertActive($guestId);
 
         $filled = [];
         foreach (['nationality', 'address', 'contact_number', 'email'] as $field) {

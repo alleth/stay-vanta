@@ -163,6 +163,10 @@ class FoodOrdersTable extends Table
         }
 
         $this->assertOwnReferences($payload, $propertyId);
+        // A guest merged into another gets no new sale; a charge to a room on an existing stay still posts (A7, M11 c, M12).
+        if (!empty($payload['guest_id']) && ($payload['payment_status'] ?? 'unpaid') !== 'charge_to_room') {
+            TableRegistry::getTableLocator()->get('Guests')->assertActive((int)$payload['guest_id']);
+        }
         // A repeat is answered before the rules that may have changed since the
         // first copy (the guest checked out); checked again in the transaction.
         $requestKey = $payload['request_key'] ?? null;
