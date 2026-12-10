@@ -34,7 +34,7 @@ function ItemPicker({ propertyId, taken, onAdd }) {
       <div className="mt-2 space-y-2">
         {(shown ?? []).map((it) => {
           const added = taken.has(it.id)
-          const blocked = it.has_sub_items && !it.holds_own_stock
+          const blocked = it.has_children && Number(it.quantity) === 0
           return (
             <div key={it.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
               <div className="min-w-0">
