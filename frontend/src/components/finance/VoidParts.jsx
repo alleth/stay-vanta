@@ -59,7 +59,6 @@ export function VoidSection({ invoice, readOnly, onChanged }) {
   const [withdrawing, setWithdrawing] = useState(false)
   const v = invoice.void
   if (!v) return null
-  const seesDetail = can(P.FINANCE_INVOICE_VOID_VIEW) || can(P.FINANCE_INVOICE_VOID_APPROVE)
   const settled = invoice.status === 'settled'
   const canAsk = can(P.FINANCE_INVOICE_VOID_REQUEST) && settled && v.state === 'none' && !v.pending
   return (
@@ -85,13 +84,13 @@ export function VoidSection({ invoice, readOnly, onChanged }) {
       {v.pending && (
         <Alert variant="info" className="mb-0">
           <div>Void requested. Waiting for an approver.</div>
-          {seesDetail && v.request?.reason && <div className="mt-1 text-sm">“{v.request.reason}”</div>}
-          {v.request?.id && can(P.FINANCE_INVOICE_VOID_REQUEST) && (
+          {v.request?.reason && <div className="mt-1 text-sm">“{v.request.reason}”</div>}
+          {v.request?.id && v.can_withdraw && (
             <div className="mt-2"><Button size="sm" variant="outline-secondary" disabled={readOnly} onClick={() => setWithdrawing(true)}>Withdraw</Button></div>
           )}
         </Alert>
       )}
-      {seesDetail && v.request && v.request.status === 'approved' && (
+      {v.request?.reason != null && v.request.status === 'approved' && (
         <div className="rounded-lg border border-line p-3 text-sm">
           <div className="font-medium">{basisDone(v.request.approval_basis)}</div>
           {v.request.reason && <div className="text-muted">Reason: “{v.request.reason}”</div>}
