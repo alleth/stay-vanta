@@ -24,13 +24,16 @@ export const OT_WORDS = {
   willAutoApprove: 'Approval is switched off for this property: this will be approved automatically and recorded as yours.',
   planned: 'Planned: the hours that count are the ones you actually work, up to this.',
   periodLocked: 'Ask a manager to reopen the timesheet first.',
+  periodLockedManager: 'Reopen the timesheet first.',
+  alreadyFiledFor: 'Overtime is already filed for this day.',
+  willAutoApproveFor: 'Approval is switched off for this property: this will be approved automatically and recorded as theirs.',
   empty: 'You have not filed any overtime.',
   notice: (row) => ({ kind: 'success', text: `Overtime filed for ${dayShort(row.work_date)}: ${hoursText(row.hours)}` }),
   withdrawn: () => ({ kind: 'success', text: 'Request withdrawn' }),
 }
 
 // What happened to a request, with who and when ("Approved by Maria · 10 Dec").
-export function outcomeText(r, tz) {
+export function outcomeText(r, tz, mine = true) {
   const when = r.decided_at ? ` · ${dayShort(tz ? hotelDate(r.decided_at, tz) : r.decided_at.slice(0, 10))}` : ''
   const why = r.decision_reason ? `: “${r.decision_reason}”` : ''
   if (r.status === 'approved') {
@@ -38,7 +41,7 @@ export function outcomeText(r, tz) {
   }
   if (r.status === 'declined') return `Declined by ${r.decided_by?.name ?? 'a manager'}${why}`
   if (r.status === 'revoked') return `Revoked by ${r.decided_by?.name ?? 'a manager'}${why}`
-  if (r.status === 'withdrawn') return 'Withdrawn by you'
+  if (r.status === 'withdrawn') return mine ? 'Withdrawn by you' : `Withdrawn by ${r.staff?.name ?? 'them'}`
   if (r.status === 'expired') return 'Expired before it was decided'
   return null
 }
