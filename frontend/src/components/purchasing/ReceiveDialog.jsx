@@ -44,14 +44,14 @@ export default function ReceiveDialog({ order, lines, onClose, onReceived }) {
       delivery_note: delivery.trim() || undefined,
       note: note.trim() || undefined,
       lines: open.map((l) => (unavail[l.id] !== undefined
-        ? { line_id: l.id, quantity: 0, unavailable_reason: unavail[l.id].trim() }
+        ? { line_id: l.id, unavailable_reason: unavail[l.id].trim() }
         : { line_id: l.id, quantity: entered(l) })),
     }
     const res = await receiveOrder(order, body)
     if (res.repeat) notify(PO_NOTICES.repeat())
     onReceived(res)
     return { res, n: body.lines.filter((x) => x.quantity > 0).length }
-  }, { notice: (r) => (r.res.repeat ? null : PO_NOTICES.received(r.n)) })
+  }, { notice: (r) => (r.res.repeat ? null : r.n === 0 ? { kind: 'success', text: 'Marked unavailable' } : PO_NOTICES.received(r.n)) })
 
   const receiving = open.filter((l) => unavail[l.id] === undefined && entered(l) > 0)
   return (
@@ -108,12 +108,11 @@ export default function ReceiveDialog({ order, lines, onClose, onReceived }) {
               Receiving {receiving.length} {receiving.length === 1 ? 'line' : 'lines'}: {receiving.map((l) => `${l.item_name} ${fmtQty(entered(l))} ${l.unit ?? ''}`.trim()).join(', ')}. This adds stock.
             </p>
           )}
-          {unavailableMarked.length > 0 && !anyQty && <p className="mt-2 mb-0 text-sm text-muted">Enter a quantity for at least one line to receive.</p>}
           {unavailableMarked.length > 0 && <p className="mt-2 mb-0 text-sm text-muted">{unavailableMarked.length} marked unavailable; they count as short if the purchase order is closed.</p>}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Back</Button>
-          <Button type="submit" busy={busy} busyText="Receiving…" disabled={invalid || !anyQty}>Receive</Button>
+          <Button type="submit" busy={busy} busyText="Receiving…" disabled={invalid || (!anyQty && unavailableMarked.length === 0)}>Receive</Button>
         </Modal.Footer>
       </Form>
     </Modal>
