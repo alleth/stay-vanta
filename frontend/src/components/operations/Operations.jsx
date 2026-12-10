@@ -180,7 +180,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -208,6 +208,9 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'openreplace', group: 'today', n: a.open_replacements, sev: 'info', text: (n) => `${plural(n, 'replacement invoice')} not settled yet`, hint: 'Finance', onClick: onOpenVoids },
     { key: 'tocount', group: 'today', n: a.counts_to_approve, sev: 'warning', text: (n) => `${plural(n, 'stock count')} waiting for approval`, hint: 'Inventory', onClick: onOpenCounts },
     { key: 'opencount', group: 'today', n: a.counts_to_approve > 0 || !a.open_count_since ? 0 : 1, sev: 'info', text: () => `Stock count open since ${new Date(a.open_count_since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, hint: 'Inventory', onClick: onOpenCounts },
+    // Purchasing: null (no permission) shows nothing.
+    { key: 'toapprove', group: 'today', n: a.orders_to_approve, sev: 'warning', text: (n) => `${plural(n, 'purchase order')} waiting for approval`, hint: 'Inventory', onClick: onOpenOrders },
+    { key: 'awaiting', group: 'today', n: a.orders_awaiting_delivery?.count, sev: 'info', text: (n) => `${plural(n, 'purchase order')} awaiting delivery${a.orders_awaiting_delivery?.oldest_expected_on ? `, oldest due ${new Date(`${a.orders_awaiting_delivery.oldest_expected_on}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}`, hint: 'Inventory', onClick: onOpenOrders },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
   ]
   return items.filter((i) => i.n > 0)
@@ -235,9 +238,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -832,7 +835,18 @@ function countText(e) {
   return `${head}${reason}`
 }
 
+// Purchasing: only the exceptions reach the feed (routine steps stay in each order's history).
+const PO_TEXT = { approved: 'Purchase order approved', rejected: 'Purchase order rejected', cancelled: 'Purchase order cancelled', received: 'Purchase order received', closed_short: 'Purchase order closed short' }
+function purchaseText(e) {
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  const num = e.number ? ` ${String(e.number).padStart(6, '0')}` : ''
+  const head = `${PO_TEXT[e.event] ?? `Purchase order ${e.event}`}${num}`
+  const extra = e.event === 'received' ? ` · ${plural(Number(e.lines_total) || 0, 'line')}` : e.event === 'approved' && e.self_approved ? ' · self-approved' : ''
+  return `${head}${e.supplier ? ` · ${e.supplier}` : ''}${extra}${reason}`
+}
+
 function activityText(e) {
+  if (e.type === 'purchase_order') return purchaseText(e)
   if (e.type === 'stock_count') return countText(e)
   if (e.type === 'housekeeping' || e.type === 'work_order') return roomsText(e)
   if (e.type === 'access') return accessText(e)
