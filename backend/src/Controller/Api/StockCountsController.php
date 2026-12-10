@@ -150,7 +150,7 @@ class StockCountsController extends AppController
                         );
                     }
                     $categoryIds = $scope === null ? null : $this->categoryScope($propertyId, $scope);
-                    $items = $this->leafItems($propertyId, $categoryIds);
+                    $items = $this->countableItems($propertyId, $categoryIds);
                     if ($items === []) {
                         throw new BadRequestException('There are no items to count in this scope.');
                     }
@@ -733,19 +733,20 @@ class StockCountsController extends AppController
     }
 
     /**
-     * The live items to count: those with no live sub-items (C6), in scope.
+     * The live items to count (C6, draft 5): those with no live sub-items, plus a parent that
+     * still holds stock of its own (its sub-items are counted on their own lines), in scope.
      *
      * @param list<int>|null $categoryIds Categories in scope; null = the whole property.
      * @return list<int>
      */
-    private function leafItems(int $propertyId, ?array $categoryIds): array
+    private function countableItems(int $propertyId, ?array $categoryIds): array
     {
         $query = $this->fetchTable('InventoryItems')->find()->select(['InventoryItems.id'])
             ->where([
                 'InventoryItems.property_id' => $propertyId,
                 'InventoryItems.deleted_at IS' => null,
-                'NOT EXISTS (SELECT 1 FROM inventory_items ci'
-                . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL)',
+                '(InventoryItems.quantity <> 0 OR NOT EXISTS (SELECT 1 FROM inventory_items ci'
+                . ' WHERE ci.parent_id = InventoryItems.id AND ci.deleted_at IS NULL))',
             ])->orderBy(['InventoryItems.id' => 'ASC']);
         if ($categoryIds !== null) {
             $query->where(['InventoryItems.inventory_category_id IN' => $categoryIds]);

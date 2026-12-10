@@ -361,8 +361,8 @@ Reading it:
     created, modified}` (people are `{id, name}`). `differences` (lines whose count differs) is **left out, not
     null**, for anyone who cannot approve until the count is approved.
   - `POST /api/stock-counts {scope_category_id?, note?}` → 201 `{count, lines}`. Makes a line for every live item
-    in scope (a category and its sub-categories, or the whole property); an item with live sub-items gets no
-    line, its sub-items are counted one by one. 409 while another count is open or submitted, 400 with no items.
+    in scope (a category and its sub-categories, or the whole property); an item with live sub-items gets a line only while it
+    still holds stock of its own (draft 5), and its sub-items are counted one by one. 409 while another count is open or submitted, 400 with no items.
   - `GET /api/stock-counts/{id}` → `{count, lines}`, all lines in one response. A line: `{item_id, item_name,
     item_deleted, unit, category, tracking_type, counted_quantity, counted_by, counted_at, note, version}`;
     for anyone who can approve, or once approved, also `expected_quantity, difference, reason_category,
