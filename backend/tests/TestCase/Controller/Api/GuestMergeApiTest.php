@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Auth\RoleDefinitions;
 use App\Event\EventContext;
 use App\Model\BusinessTime;
+use App\Model\Subscription;
 use App\Model\Table\GuestEventsTable;
 use App\Privacy\RetentionRoutine;
 use Cake\Database\Connection;
@@ -26,6 +27,7 @@ use Cake\TestSuite\TestCase;
 class GuestMergeApiTest extends TestCase
 {
     use ApiScenarioTrait;
+    use HoldsALockTrait;
     use IntegrationTestTrait;
     use LocatorAwareTrait;
 
@@ -442,6 +444,12 @@ class GuestMergeApiTest extends TestCase
             'payment_status' => 'charge_to_room', 'guest_id' => $retired,
         ]);
         $this->assertResponseCode(201, (string)$this->_response->getBody());
+        // A paid sale for the guest of a stay that is in house still goes through too (same exception as the invoice).
+        $this->callAs($this->deskToken, 'POST', '/api/food-orders', [
+            'items' => [['description' => 'Water', 'price' => 50, 'quantity' => 1]],
+            'payment_status' => 'paid', 'payment_method' => 'cash', 'guest_id' => $retired,
+        ]);
+        $this->assertResponseCode(201, (string)$this->_response->getBody());
         // Post room charge, check-out and settle carry on.
         $this->callAs($this->deskToken, 'POST', '/api/reservations/' . $stay['id'] . '/post-room-charge');
         $this->assertResponseOk((string)$this->_response->getBody());
@@ -506,6 +514,91 @@ class GuestMergeApiTest extends TestCase
         $this->merge($a2, $b2);
         $this->assertResponseCode(400);
         $this->assertNull($this->mergedInto($a2));
+    }
+
+    public function testCollectionFiguresAreTheSameBeforeAndAfterAMerge(): void
+    {
+        $retired = $this->guest('Cy Dela Cruz');
+        $survivor = $this->guest('Cy Dela Cruz');
+        $now = DateTime::now();
+        $this->insertRow('Invoices', [
+            'property_id' => $this->propertyId, 'guest_id' => $retired, 'total' => 1000, 'status' => 'settled', 'settled_at' => $now,
+        ]);
+        $this->insertRow('Invoices', [
+            'property_id' => $this->propertyId, 'guest_id' => $survivor, 'total' => 300, 'status' => 'open',
+        ]);
+        $read = function (): array {
+            $this->callAs($this->adminToken, 'GET', '/api/finance/collections');
+            $this->assertResponseOk((string)$this->_response->getBody());
+
+            return $this->responseJson()['collection'];
+        };
+        $before = $read();
+        $this->assertEquals(1000, $before['total']);
+        $this->assertEquals(300, $before['outstanding']['total']);
+        $this->merge($retired, $survivor);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertEquals($before, $read(), 'a merge changes no money figure');
+        $this->callAs($this->mergerToken, 'POST', "/api/guests/$retired/unmerge", [
+            'reason' => 'Two different people after all',
+        ]);
+        $this->assertEquals($before, $read(), 'nor does an unmerge');
+    }
+
+    public function testAMergeWaitsForTheOtherMergeHoldingTheSameGuest(): void
+    {
+        // Another request is moving B into C (uncommitted) while we try A into B: ours waits for B,
+        // re-reads it after its locks (M5) and is refused because B is no longer a survivor-able guest.
+        $a = $this->guest('Dee Tan');
+        $b = $this->guest('Dee Tan');
+        $c = $this->guest('Dee Tan');
+        $this->whileAnotherHolds(
+            [['UPDATE guests SET merged_into_id = ? WHERE id = ?', [$c, $b]]],
+            function () use ($a, $b): void {
+                $this->merge($a, $b);
+            },
+        );
+        $this->assertResponseCode(400);
+        $this->assertNull($this->mergedInto($a), 'the second merge changed nothing');
+        $this->assertSame($this->mergedInto($b), $c);
+        $this->assertSame([], $this->events($a));
+    }
+
+    public function testMergeUnmergeAndTheFinderAreRefusedInReadOnlyAndInASupportSession(): void
+    {
+        $a = $this->guest('Eli Sy');
+        $b = $this->guest('Eli Sy');
+        $this->merge($a, $b);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $c = $this->guest('Fay Go');
+        $d = $this->guest('Fay Go');
+
+        // A support session is read-only: the platform owner holds none of the three.
+        $this->callAs($this->ownerToken, 'POST', '/api/platform/support-sessions', [
+            'property_id' => $this->propertyId, 'reason' => 'Checking a merge question',
+        ]);
+        $this->assertResponseCode(201);
+        $this->merge($c, $d, [], $this->ownerToken);
+        $this->assertResponseCode(403);
+        $this->callAs($this->ownerToken, 'POST', "/api/guests/$a/unmerge", ['reason' => 'Checking a merge question']);
+        $this->assertResponseCode(403);
+        $this->callAs($this->ownerToken, 'POST', '/api/guests/duplicates', []);
+        $this->assertResponseCode(403);
+
+        // A hotel in its read-only period keeps its views but loses all three.
+        $this->usePhase(Subscription::MODE_READ_ONLY);
+        $this->getTableLocator()->get('Properties')->updateAll(
+            ['subscription_expires_at' => BusinessTime::today()->subDays(10)->format('Y-m-d')],
+            ['id' => $this->propertyId],
+        );
+        $this->merge($c, $d);
+        $this->assertResponseCode(403);
+        $this->callAs($this->mergerToken, 'POST', "/api/guests/$a/unmerge", ['reason' => 'Checking a merge question']);
+        $this->assertResponseCode(403);
+        $this->callAs($this->mergerToken, 'POST', '/api/guests/duplicates', []);
+        $this->assertResponseCode(403);
+        $this->assertNull($this->mergedInto($c));
+        $this->assertSame($this->mergedInto($a), $b);
     }
 
     public function testTheCandidateFinderListsLookAlikePairsAndNeverAMergedGuest(): void

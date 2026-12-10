@@ -83,7 +83,11 @@ class PermissionsTest extends TestCase
         }
         $owner = Permissions::ROLE_GRANTS['property_owner'];
         $this->assertSame([], array_diff($manager, $owner), 'the Property Owner holds everything the Manager holds');
-        $this->assertSame([Permissions::STAFF_MANAGER_OVERSEE], array_values(array_diff($owner, $manager)));
+        // Beyond the Manager: the tier marker, and the purchasing switch (A3 P15).
+        $this->assertSame(
+            [Permissions::STAFF_MANAGER_OVERSEE, Permissions::INVENTORY_PURCHASING_CONFIGURE],
+            array_values(array_diff($owner, $manager)),
+        );
         $this->assertNotContains(Permissions::STAFF_MANAGER_OVERSEE, $manager);
         $this->assertNotContains(Permissions::STAFF_MANAGER_OVERSEE, Permissions::ROLE_GRANTS['receptionist']);
         $this->assertContains(Permissions::STAFF_MANAGER_OVERSEE, Permissions::ELEVATED);
@@ -100,6 +104,37 @@ class PermissionsTest extends TestCase
             );
         }
         $this->assertContains(Permissions::FINANCE_INVOICE_REFUND, Permissions::ROLE_GRANTS['accountant']);
+    }
+
+    /**
+     * Purchasing (A3, HAG-14 item 7b): the Property Owner holds all eight, the
+     * Manager all but the switch that lets a preparer approve (P15), the
+     * Storekeeper views, orders and receives, Front Desk nothing.
+     */
+    public function testPurchasingGrantsFollowTheApproval(): void
+    {
+        $purchasing = array_values(array_filter(
+            Permissions::ALL,
+            fn($p) => str_starts_with($p, 'inventory.purchasing.') || $p === Permissions::INVENTORY_SUPPLIER_MANAGE,
+        ));
+        $this->assertCount(8, $purchasing);
+        $this->assertSame([], array_values(array_diff($purchasing, Permissions::ROLE_GRANTS['property_owner'])));
+        $this->assertSame(
+            [Permissions::INVENTORY_PURCHASING_CONFIGURE],
+            array_values(array_diff($purchasing, Permissions::ROLE_GRANTS['admin'])),
+        );
+        $this->assertSame(
+            [
+                Permissions::INVENTORY_PURCHASING_VIEW,
+                Permissions::INVENTORY_PURCHASING_ORDER,
+                Permissions::INVENTORY_PURCHASING_RECEIVE,
+            ],
+            array_values(array_intersect($purchasing, Permissions::ROLE_GRANTS['storekeeper'])),
+        );
+        $this->assertSame([], array_values(array_intersect($purchasing, Permissions::ROLE_GRANTS['receptionist'])));
+        foreach (['approve', 'cancel', 'configure'] as $action) {
+            $this->assertContains('inventory.purchasing.' . $action, Permissions::ELEVATED);
+        }
     }
 
     public function testAnUnknownOrMissingRoleHoldsNothing(): void

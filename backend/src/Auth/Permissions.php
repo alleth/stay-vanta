@@ -99,6 +99,14 @@ final class Permissions
     public const INVENTORY_COUNT_APPROVE = 'inventory.count.approve';
     public const INVENTORY_COUNT_VIEW_HISTORY = 'inventory.count.view_history';
     public const INVENTORY_COUNT_CONFIGURE = 'inventory.count.configure';
+    public const INVENTORY_PURCHASING_VIEW = 'inventory.purchasing.view';
+    public const INVENTORY_PURCHASING_ORDER = 'inventory.purchasing.order';
+    public const INVENTORY_PURCHASING_APPROVE = 'inventory.purchasing.approve';
+    public const INVENTORY_PURCHASING_RECEIVE = 'inventory.purchasing.receive';
+    public const INVENTORY_PURCHASING_CANCEL = 'inventory.purchasing.cancel';
+    public const INVENTORY_PURCHASING_VIEW_HISTORY = 'inventory.purchasing.view_history';
+    public const INVENTORY_PURCHASING_CONFIGURE = 'inventory.purchasing.configure';
+    public const INVENTORY_SUPPLIER_MANAGE = 'inventory.supplier.manage';
 
     // Settings
     public const SETTINGS_PROPERTY_VIEW = 'settings.property.view';
@@ -193,6 +201,14 @@ final class Permissions
         self::INVENTORY_COUNT_APPROVE,
         self::INVENTORY_COUNT_VIEW_HISTORY,
         self::INVENTORY_COUNT_CONFIGURE,
+        self::INVENTORY_PURCHASING_VIEW,
+        self::INVENTORY_PURCHASING_ORDER,
+        self::INVENTORY_PURCHASING_APPROVE,
+        self::INVENTORY_PURCHASING_RECEIVE,
+        self::INVENTORY_PURCHASING_CANCEL,
+        self::INVENTORY_PURCHASING_VIEW_HISTORY,
+        self::INVENTORY_PURCHASING_CONFIGURE,
+        self::INVENTORY_SUPPLIER_MANAGE,
         self::SETTINGS_PROPERTY_VIEW,
         self::SETTINGS_CONFIGURATION_VIEW,
         self::SETTINGS_ROOM_MANAGE,
@@ -237,6 +253,9 @@ final class Permissions
         self::ROOMS_HOUSEKEEPING_VOID,
         self::ROOMS_WORKORDER_VOID,
         self::INVENTORY_COUNT_CONFIGURE,
+        self::INVENTORY_PURCHASING_APPROVE,
+        self::INVENTORY_PURCHASING_CANCEL,
+        self::INVENTORY_PURCHASING_CONFIGURE,
         self::GUESTS_GUEST_MERGE,
         self::GUESTS_GUEST_UNMERGE,
         self::STAFF_TIME_CORRECT,
@@ -363,6 +382,16 @@ final class Permissions
         self::INVENTORY_COUNT_APPROVE,
         self::INVENTORY_COUNT_VIEW_HISTORY,
         self::INVENTORY_COUNT_CONFIGURE,
+        // Purchasing (Inventory A3, approved 2026-12-10, HAG-14 item 7b): the Manager
+        // approves, never an order they prepared; quantities only. The switch that
+        // lets a preparer approve (P15) is the Property Owner's alone.
+        self::INVENTORY_PURCHASING_VIEW,
+        self::INVENTORY_PURCHASING_ORDER,
+        self::INVENTORY_PURCHASING_APPROVE,
+        self::INVENTORY_PURCHASING_RECEIVE,
+        self::INVENTORY_PURCHASING_CANCEL,
+        self::INVENTORY_PURCHASING_VIEW_HISTORY,
+        self::INVENTORY_SUPPLIER_MANAGE,
         self::GUESTS_GUEST_MERGE,
         self::GUESTS_GUEST_UNMERGE,
     ];
@@ -399,6 +428,8 @@ final class Permissions
         'property_owner' => [
             ...self::MANAGER,
             self::STAFF_MANAGER_OVERSEE,
+            // P15 (A3): only the Property Owner may let a preparer approve their own order.
+            self::INVENTORY_PURCHASING_CONFIGURE,
         ],
         'housekeeping' => [
             self::ROOMS_ROOM_VIEW,
@@ -434,6 +465,9 @@ final class Permissions
             self::INVENTORY_COUNT_VIEW,
             self::INVENTORY_COUNT_START,
             self::INVENTORY_COUNT_SUBMIT,
+            self::INVENTORY_PURCHASING_VIEW,
+            self::INVENTORY_PURCHASING_ORDER,
+            self::INVENTORY_PURCHASING_RECEIVE,
             ...self::EVERY_ROLE,
         ],
         'accountant' => [

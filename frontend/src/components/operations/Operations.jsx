@@ -754,6 +754,12 @@ function accessText(e) {
 
 // Guests (G3, GU4): "Renamed · Eve Santos → Eva Santos · “Legal name per passport”".
 function guestText(e) {
+  // A7: merges and unmerges name the other record.
+  const c = e.changes ?? {}
+  const why = e.reason ? ` · “${e.reason}”` : ''
+  if (e.event === 'merged_away') return `Guest merged · ${e.guest ?? 'guest'} into ${c.into?.name ?? 'another guest'}${why}`
+  if (e.event === 'merge_received') return `Guest merged in · ${c.from?.name ?? 'a guest'} into ${e.guest ?? 'guest'}${why}`
+  if (e.event === 'unmerged') return `Guest unmerged · ${e.guest ?? 'guest'}${c.from?.name ? ` from ${c.from.name}` : ''}${why}`
   const details = guestEventDetails(e).filter((l) => !l.startsWith('from '))
   return [`${guestEventLabel(e.event)} · ${e.guest ?? 'guest'}`, ...details].join(' · ') + (e.reason ? ` · “${e.reason}”` : '')
 }
