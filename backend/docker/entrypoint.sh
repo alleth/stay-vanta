@@ -11,6 +11,12 @@ if [ "${STAYVANTA_JOB:-}" = "retention" ]; then
   php bin/cake.php db_wait --timeout 90 --interval 3 || exit 1
   exec php bin/cake.php retention
 fi
+# `overtime_expiry` ends pending overtime requests past their filing window (OT3);
+# idempotent, so it may run as often as the schedule says.
+if [ "${STAYVANTA_JOB:-}" = "overtime_expiry" ]; then
+  php bin/cake.php db_wait --timeout 90 --interval 3 || exit 1
+  exec php bin/cake.php overtime_expire
+fi
 
 # Railway injects $PORT; fall back to 8080 for local `docker run`.
 PORT="${PORT:-8080}"
