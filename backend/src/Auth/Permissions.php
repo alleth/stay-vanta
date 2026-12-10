@@ -61,6 +61,8 @@ final class Permissions
     public const GUESTS_GUEST_MANAGE = 'guests.guest.manage';
     public const GUESTS_GUEST_EXPORT = 'guests.guest.export';
     public const GUESTS_GUEST_VIEW_HISTORY = 'guests.guest.view_history';
+    public const GUESTS_GUEST_MERGE = 'guests.guest.merge';
+    public const GUESTS_GUEST_UNMERGE = 'guests.guest.unmerge';
 
     // POS
     public const POS_SALE_VIEW = 'pos.sale.view';
@@ -159,6 +161,8 @@ final class Permissions
         self::GUESTS_GUEST_MANAGE,
         self::GUESTS_GUEST_EXPORT,
         self::GUESTS_GUEST_VIEW_HISTORY,
+        self::GUESTS_GUEST_MERGE,
+        self::GUESTS_GUEST_UNMERGE,
         self::POS_SALE_VIEW,
         self::POS_SALE_MANAGE,
         self::POS_SALE_CANCEL_PAID,
@@ -233,6 +237,8 @@ final class Permissions
         self::ROOMS_HOUSEKEEPING_VOID,
         self::ROOMS_WORKORDER_VOID,
         self::INVENTORY_COUNT_CONFIGURE,
+        self::GUESTS_GUEST_MERGE,
+        self::GUESTS_GUEST_UNMERGE,
         self::STAFF_TIME_CORRECT,
         self::FRONT_DESK_RESERVATION_BACKDATE,
         self::FRONT_DESK_RESERVATION_CORRECT,
@@ -357,6 +363,8 @@ final class Permissions
         self::INVENTORY_COUNT_APPROVE,
         self::INVENTORY_COUNT_VIEW_HISTORY,
         self::INVENTORY_COUNT_CONFIGURE,
+        self::GUESTS_GUEST_MERGE,
+        self::GUESTS_GUEST_UNMERGE,
     ];
 
     /**

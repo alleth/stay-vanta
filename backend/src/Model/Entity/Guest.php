@@ -16,6 +16,7 @@ use Cake\ORM\Entity;
  * @property string|null $contact_number
  * @property string|null $email
  * @property string $guest_type   local | foreign
+ * @property int|null $merged_into_id The survivor this guest was merged into (A7), else null; never mass-assigned
  */
 class Guest extends Entity
 {
