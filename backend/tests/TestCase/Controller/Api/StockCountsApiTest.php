@@ -249,7 +249,12 @@ class StockCountsApiTest extends TestCase
         $line = $this->lineFor($this->responseJson()['lines'], $this->rice);
         $this->assertEquals(10.0, $line['expected_quantity']);
         $this->assertEquals(-2.0, $line['difference']);
-        $this->assertEquals(-2.0, $line['moved_since'], 'the approver sees what moved after the count');
+        $debug = json_encode([
+            'line' => $this->getTableLocator()->get('StockCountLines')->find()->where(['count_id' => $id])->disableHydration()->all()->toList(),
+            'movements' => $this->getTableLocator()->get('StockMovements')->find()->where(['inventory_item_id' => $this->rice])->disableHydration()->all()->toList(),
+            'now' => gmdate('c'),
+        ]);
+        $this->assertEquals(-2.0, $line['moved_since'], 'the approver sees what moved after the count ' . $debug);
 
         $this->approve($id, [['item_id' => $this->rice, 'category' => 'lost']]);
         $this->assertResponseOk((string)$this->_response->getBody());
