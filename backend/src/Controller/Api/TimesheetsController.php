@@ -7,9 +7,11 @@ use App\Auth\Permissions;
 use App\Auth\StaffHierarchy;
 use App\Event\ReasonRequiredException;
 use App\Model\BusinessTime;
+use App\Model\Table\OvertimeRequestsTable;
 use App\Model\Table\TimeEntriesTable;
 use App\Model\Table\TimesheetEventsTable;
 use App\Model\Table\TimesheetsTable;
+use App\Time\OvertimeSheet;
 use App\Time\PayPeriods;
 use App\Time\Timekeeping;
 use Cake\Datasource\EntityInterface;
@@ -116,7 +118,7 @@ class TimesheetsController extends AppController
         $period = $this->periodAt($propertyId, $periodStart);
         $this->requireVisible($userId, $propertyId, $period);
 
-        $row = $this->rows($propertyId, [$period], [[$userId]])[0];
+        $row = $this->withOvertime($propertyId, $period, $this->rows($propertyId, [$period], [[$userId]])[0]);
         $entries = $this->fetchTable('TimeEntries')->find()->contain(['Breaks'])
             ->where([
                 'TimeEntries.property_id' => $propertyId,
@@ -197,6 +199,14 @@ class TimesheetsController extends AppController
         $sheets->getConnection()->transactional(
             function () use ($sheets, $propertyId, $userId, $period, $me, $context): void {
                 Timekeeping::lockPerson($userId);
+                // Lock order: person, their overtime requests, entries, timesheet.
+                $overtime = $this->fetchTable('OvertimeRequests')->find()->where([
+                    'property_id' => $propertyId,
+                    'staff_id' => $userId,
+                    'work_date >=' => $period['start'],
+                    'work_date <=' => $period['end'],
+                    'status IN' => OvertimeRequestsTable::ACTIVE,
+                ])->epilog('FOR UPDATE')->all()->toList();
                 $entries = $this->fetchTable('TimeEntries')->find()->contain(['Breaks'])
                     ->where([
                         'TimeEntries.property_id' => $propertyId,
@@ -217,6 +227,13 @@ class TimesheetsController extends AppController
                 $totals = Timekeeping::totals($entries, $context->now);
                 if ($totals['open'] > 0) {
                     throw new BadRequestException('An entry in this period is still open: close it first.');
+                }
+                foreach ($overtime as $request) {
+                    if ($request->status === OvertimeRequestsTable::PENDING) {
+                        throw new BadRequestException(
+                            'There is overtime waiting for a decision in this period: withdraw it or wait.',
+                        );
+                    }
                 }
                 $before = $sheet?->status;
                 $sheet ??= $sheets->newEmptyEntity();
@@ -243,6 +260,7 @@ class TimesheetsController extends AppController
                     'entry_count' => $totals['count'],
                     'on_behalf' => $me !== $userId,
                 ]);
+                OvertimeSheet::snapshot($sheet, $overtime);
             },
         );
 
@@ -461,6 +479,26 @@ class TimesheetsController extends AppController
     }
 
     /**
+     * The row with its `overtime` block (Q-OT6): approved hours from the
+     * snapshot once the timesheet is submitted, live before.
+     *
+     * @param array{start: string, end: string, schedule_effective_from: string|null} $period The period.
+     * @param array<string, mixed> $row The timesheet row.
+     * @return array<string, mixed>
+     */
+    private function withOvertime(int $propertyId, array $period, array $row): array
+    {
+        $userId = (int)$row['user_id'];
+        $sheet = $this->fetchTable('Timesheets')->find()->where([
+            'property_id' => $propertyId, 'user_id' => $userId, 'period_start' => $period['start'],
+        ])->first();
+        $frozen = $sheet !== null && in_array($sheet->status, TimesheetsTable::FROZEN, true);
+        $row['overtime'] = OvertimeSheet::block($propertyId, $userId, $period, $sheet, $frozen, DateTime::now());
+
+        return $row;
+    }
+
+    /**
      * The pay-period schedule of the property; 400 until a Manager sets one.
      */
     private function periodsOf(int $propertyId): PayPeriods
@@ -544,7 +582,11 @@ class TimesheetsController extends AppController
      */
     private function respondWithTimesheet(int $propertyId, array $period, int $userId): void
     {
-        $this->set('timesheet', $this->rows($propertyId, [$period], [[$userId]])[0]);
+        $this->set('timesheet', $this->withOvertime(
+            $propertyId,
+            $period,
+            $this->rows($propertyId, [$period], [[$userId]])[0],
+        ));
         $this->viewBuilder()->setOption('serialize', ['timesheet']);
     }
 

@@ -20,6 +20,7 @@ use App\Model\Table\ReservationsTable;
 use App\Model\Table\StockCountEventsTable;
 use App\Model\Table\TimeEntriesTable;
 use App\Model\Table\TimeEntryEventsTable;
+use App\Model\Table\OvertimeEventsTable;
 use App\Model\Table\TimesheetEventsTable;
 use App\Model\Table\WorkOrderEventsTable;
 use Cake\Http\Exception\BadRequestException;
@@ -217,6 +218,11 @@ class OperationsController extends AppController
                         ->count()
                     : null,
                 'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
+                // Overtime filing (OT3): requests waiting for a decision and the age in hotel days of
+                // the oldest; null without the right to decide them. Hours only.
+                'overtime_waiting' => $this->can(Permissions::STAFF_OVERTIME_APPROVE)
+                    ? $this->overtimeWaiting($propertyId)
+                    : null,
                 'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
                     ? $this->fetchTable('Timesheets')->find()
                         ->where(['property_id' => $propertyId, 'status' => 'submitted'])->count()
@@ -826,6 +832,8 @@ class OperationsController extends AppController
                     // timesheet step; clock-ins and breaks are never indexed.
                     ['event_table' => 'time_entry_events', 'event_type IN' => TimeEntryEventsTable::FEED_TYPES],
                     ['event_table' => 'timesheet_events', 'event_type IN' => TimesheetEventsTable::FEED_TYPES],
+                    // Overtime (OT3): filed on behalf, approved (by hand or automatically), declined, revoked.
+                    ['event_table' => 'overtime_events', 'event_type IN' => OvertimeEventsTable::FEED_TYPES],
                     // Rooms (R3): exceptions only. A failed inspection, a voided task or work
                     // order, an urgent report, a reopening, a room taken off sale from an order.
                     ['event_table' => 'housekeeping_events', 'event_type IN' => HousekeepingEventsTable::FEED_TYPES],
@@ -864,6 +872,7 @@ class OperationsController extends AppController
         $depositEventIds = [];
         $timeEventIds = [];
         $sheetEventIds = [];
+        $overtimeEventIds = [];
         $housekeepingEventIds = [];
         $workOrderEventIds = [];
         $stockCountEventIds = [];
@@ -891,6 +900,10 @@ class OperationsController extends AppController
             }
             if ($row['event_table'] === 'timesheet_events') {
                 $sheetEventIds[] = (int)$row['event_id'];
+                continue;
+            }
+            if ($row['event_table'] === 'overtime_events') {
+                $overtimeEventIds[] = (int)$row['event_id'];
                 continue;
             }
             if ($row['event_table'] === 'deposit_events') {
@@ -937,6 +950,7 @@ class OperationsController extends AppController
         $depositLines = $this->depositFeedLines($depositEventIds);
         $timeLines = $this->timeFeedLines('TimeEntryEvents', 'time_entry', $timeEventIds);
         $sheetLines = $this->timeFeedLines('TimesheetEvents', 'timesheet', $sheetEventIds);
+        $overtimeLines = $this->overtimeFeedLines($overtimeEventIds);
         $housekeepingLines = $this->roomsFeedLines('HousekeepingEvents', 'housekeeping', $housekeepingEventIds);
         $workOrderLines = $this->roomsFeedLines('WorkOrderEvents', 'work_order', $workOrderEventIds);
         $stockCountLines = $this->stockCountFeedLines($stockCountEventIds);
@@ -1009,6 +1023,12 @@ class OperationsController extends AppController
             if ($row['event_table'] === 'timesheet_events') {
                 if (isset($sheetLines[(int)$row['event_id']])) {
                     $events[] = $sheetLines[(int)$row['event_id']];
+                }
+                continue;
+            }
+            if ($row['event_table'] === 'overtime_events') {
+                if (isset($overtimeLines[(int)$row['event_id']])) {
+                    $events[] = $overtimeLines[(int)$row['event_id']];
                 }
                 continue;
             }
@@ -1600,6 +1620,73 @@ class OperationsController extends AppController
                 $line['task_id'] = (int)$e->task_id;
             }
             $lines[(int)$e->id] = $line;
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Overtime requests waiting for a decision: how many, and how many hotel days the oldest has
+     * waited (since it was filed). Display only.
+     *
+     * @return array{count: int, oldest_days: int|null}
+     */
+    private function overtimeWaiting(int $propertyId): array
+    {
+        $query = $this->fetchTable('OvertimeRequests')->find()
+            ->where(['property_id' => $propertyId, 'status' => 'pending']);
+        $count = $query->count();
+        $oldest = $count === 0 ? null : $this->fetchTable('OvertimeRequests')->find()
+            ->select(['created'])->where(['property_id' => $propertyId, 'status' => 'pending'])
+            ->orderBy(['created' => 'ASC', 'id' => 'ASC'])->first()?->get('created');
+        $days = null;
+        if ($oldest !== null) {
+            $filed = strtotime($oldest->setTimezone(BusinessTime::timezone())->format('Y-m-d'));
+            $days = max(0, (int)round((strtotime(BusinessTime::todayString()) - $filed) / 86400));
+        }
+
+        return ['count' => $count, 'oldest_days' => $days];
+    }
+
+    /**
+     * Feed lines for overtime (OT3, Q-OT5): `{type: 'overtime', event, staff, work_date, hours, reason,
+     * auto, actor}` for filed on behalf, approved, approved automatically, declined and revoked.
+     * An automatic approval has no actor; `responsible` names who filed it.
+     *
+     * @param list<int> $eventIds Event ids on this page.
+     * @return array<int, array<string, mixed>> Feed line per event id.
+     */
+    private function overtimeFeedLines(array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $events = $this->fetchTable('OvertimeEvents')->find()->where(['id IN' => $eventIds])->all()->toList();
+        $ids = [];
+        foreach ($events as $e) {
+            $ids[] = $e->actor_id;
+            $ids[] = $e->changes['responsible'] ?? null;
+        }
+        $ids = array_values(array_unique(array_filter($ids)));
+        $names = $ids === [] ? [] : $this->fetchTable('Users')->find()
+            ->select(['id', 'name'])->where(['id IN' => $ids])->all()->combine('id', 'name')->toArray();
+
+        $lines = [];
+        foreach ($events as $e) {
+            $responsible = $e->changes['responsible'] ?? null;
+            $lines[(int)$e->id] = [
+                'type' => 'overtime',
+                'id' => 'overtime-event-' . $e->id,
+                'at' => $e->occurred_at,
+                'actor' => $e->actor_id !== null ? ($names[$e->actor_id] ?? null) : null,
+                'event' => $e->event_type,
+                'staff' => $e->snapshot['staff_name'] ?? null,
+                'work_date' => $e->work_date->format('Y-m-d'),
+                'hours' => (float)$e->hours,
+                'reason' => $e->reason,
+                'auto' => $e->event_type === OvertimeEventsTable::APPROVED_AUTOMATICALLY,
+                'responsible' => $responsible !== null ? ($names[$responsible] ?? null) : null,
+            ];
         }
 
         return $lines;

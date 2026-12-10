@@ -709,7 +709,7 @@ staff_id, work_date, hours, filed_by}`. **Indexed for Operations → Activity**:
 `approved_automatically`, `declined`, `revoked`, as lines `{type: 'overtime', event, staff, work_date, hours, reason,
 auto, actor}`; filing, withdrawing and expiring are in the request's history. Settings are configuration: `config_changes`
 entity `overtime_setting`. The approved overtime at each timesheet submit is kept in the append-only
-`timesheet_overtime_snapshots` (by submission number). The events are written from OT2 on; OT1 adds the tables.
+`timesheet_overtime_snapshots` (by submission number). The events are written from OT2 on. `expired` is written by the system job `bin/cake overtime_expire` (OT3); the snapshots are written by a timesheet submit (OT3).
 
 | Event type | Requires reason | Reason grace | Recorded when |
 |---|---|---|---|

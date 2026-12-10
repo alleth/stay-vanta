@@ -805,7 +805,29 @@ Reading it:
   - `GET /api/overtime/{id}/history` (`staff.overtime.view` own, `view_all` any) → `{history: [{id, event, at, actor_id, actor,
     actor_role, actor_role_name, source, reason, changes, request_id}]}`, newest first.
   Lock order: the person's account row, then the request, then the timesheet. Another property's request is 404.
-  Not yet: the timesheet block, the expiry job, Activity lines and the Operations count (OT3).
+- **Overtime and the timesheet (OT3; Q-OT5, Q-OT6).** Hours only.
+  - `GET /api/timesheets/{user_id}/{period_start}` (and the `timesheet` of submit, approve and reopen) gains
+    `timesheet.overtime`: `{approved_hours, pending_hours, pending_count, declined_hours, unfiled_hint_hours, snapshot,
+    submit_blocked_by_overtime, auto_approved_hours, by_day: [{date, approved_hours, unfiled_hint_hours, auto_approved,
+    below_approved_overtime}]}`. Before submit it is live. Once the timesheet is submitted or approved, `approved_hours`,
+    `auto_approved_hours` and `by_day` come from the latest snapshot (`snapshot: true`); `pending_*` and `declined_hours`
+    stay live. `unfiled_hint_hours` (worked above the threshold, minus the day's pending and approved hours) is 0 when no
+    threshold is set; it is a hint, never a deduction. `below_approved_overtime` is a warning only: the approval stands.
+    `by_day` lists days that have approved hours, a hint or a warning.
+  - `POST /api/timesheets/{user_id}/{period_start}/submit` is refused with 400 while the person has a pending overtime request
+    in the period ("withdraw it or wait"), whoever submits; nothing is written. When it goes through, one
+    `timesheet_overtime_snapshots` row per approved request is written in the same transaction under the next
+    `submission_no` (the number of submits of that period; a resubmit after a reopen keeps the old rows and, with no approved
+    overtime left, writes none). Lock order: the person, their overtime requests, their entries, the timesheet row.
+  - `GET /api/operations/today` `attention.overtime_waiting`: `{count, oldest_days}` (pending requests; days since the oldest
+    was filed, hotel days), `null` without `staff.overtime.approve`.
+  - `GET /api/operations/activity` lines `{type: 'overtime', id, at, actor, event, staff, work_date, hours, reason, auto,
+    responsible}` for `filed_on_behalf`, `approved`, `approved_automatically` (no actor; `responsible` names the filer),
+    `declined` and `revoked`. Filing, withdrawing and expiring are not feed lines.
+  - **Expiry (system):** `bin/cake overtime_expire [--dry-run] [--property N]` (container job `STAYVANTA_JOB=overtime_expiry`)
+    expires a request still pending after the property's filing window, counted in hotel days from the later of the day it was
+    filed and the day it is for. Each is an `expired` event (`source = system`, no actor) in its own transaction; a second run
+    finds nothing. Nothing else ever expires a request. The job needs a Railway cron service (see the PR).
 - `GET /api/pay-periods[?from=YYYY-MM-DD&to=YYYY-MM-DD]` (`staff.time.view`) → `{configured, periods:
   [{start, end, schedule_effective_from}]}`: the periods the schedule cuts over the range (the
   period holding today when none is given); empty and `configured: false` until a schedule is set.
