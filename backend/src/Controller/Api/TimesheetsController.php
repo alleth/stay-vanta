@@ -260,7 +260,7 @@ class TimesheetsController extends AppController
                     'entry_count' => $totals['count'],
                     'on_behalf' => $me !== $userId,
                 ]);
-                OvertimeSheet::snapshot($sheet, $overtime);
+                OvertimeSheet::snapshot($sheet, $overtime, $context->now);
             },
         );
 

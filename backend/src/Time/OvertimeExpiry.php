@@ -43,7 +43,10 @@ final class OvertimeExpiry
             $checked++;
             $pid = (int)$candidate->property_id;
             $filingDays[$pid] ??= Overtime::settings($pid)['filing_days'];
-            if (!self::isDue($candidate, $filingDays[$pid], $today)) {
+            if (
+                !self::isDue($candidate, $filingDays[$pid], $today)
+                || self::frozen($candidate)
+            ) {
                 continue;
             }
             if ($dryRun) {
@@ -58,6 +61,7 @@ final class OvertimeExpiry
                         $row === null
                         || $row->status !== OvertimeRequestsTable::PENDING
                         || !self::isDue($row, $filingDays[$pid], $today)
+                        || self::frozen($row, true)
                     ) {
                         return false;
                     }
@@ -87,6 +91,22 @@ final class OvertimeExpiry
         }
 
         return ['expired' => $expired, 'checked' => $checked];
+    }
+
+    /**
+     * Whether the request's day is inside a submitted or approved period: nothing in it changes
+     * until a Manager reopens the timesheet.
+     *
+     * @param \Cake\Datasource\EntityInterface $row The request.
+     */
+    private static function frozen(EntityInterface $row, bool $lock = false): bool
+    {
+        return Timekeeping::frozenBy(
+            (int)$row->get('property_id'),
+            (int)$row->get('staff_id'),
+            $row->get('work_date')->format('Y-m-d'),
+            $lock,
+        ) !== null;
     }
 
     /**

@@ -269,26 +269,31 @@ class OvertimeTimesheetApiTest extends TestCase
         $row = $this->getTableLocator()->get('OvertimeRequests')->get($id);
         $events = $this->getTableLocator()->get('OvertimeEvents');
         $context = new EventContext($this->adminId, 'admin', $this->propertyId, 'test-' . uniqid(), reason: 'Covered a no-show');
+        $system = EventContext::system($this->propertyId, 'test');
         $columns = ['staff_id' => $this->deskId, 'work_date' => self::DAY, 'hours' => 1.0];
         $snapshot = ['staff_name' => 'Desk Person'];
-        $events->getConnection()->transactional(function () use ($events, $context, $row, $columns, $snapshot): void {
-            $events->record($context, 'filed_on_behalf', $row, ['columns' => $columns, 'snapshot' => $snapshot]);
-            $events->record($context, 'declined', $row, ['columns' => $columns, 'snapshot' => $snapshot]);
-            $events->record($context, 'withdrawn', $row, ['columns' => $columns, 'snapshot' => $snapshot]);
+        $events->getConnection()->transactional(function () use ($events, $context, $system, $row, $columns, $snapshot): void {
+            foreach (['filed', 'filed_on_behalf', 'approved', 'declined', 'withdrawn', 'revoked'] as $type) {
+                $events->record($context, $type, $row, ['columns' => $columns, 'snapshot' => $snapshot]);
+            }
             $events->record(
-                EventContext::system($this->propertyId, 'test'),
+                $system,
                 'approved_automatically',
                 $row,
                 ['columns' => $columns, 'changes' => ['responsible' => $this->deskId], 'snapshot' => $snapshot],
             );
+            $events->record($system, 'expired', $row, ['columns' => $columns, 'snapshot' => $snapshot]);
         });
 
         $r = $this->call($this->adminToken, 'GET', '/api/operations/activity');
         $this->assertResponseOk((string)$this->_response->getBody());
         $lines = array_values(array_filter($r['activity'], fn($l) => $l['type'] === 'overtime'));
-        $this->assertCount(3, $lines);
         $byEvent = array_column($lines, null, 'event');
-        $this->assertSame(['approved_automatically', 'declined', 'filed_on_behalf'], $this->sorted(array_keys($byEvent)));
+        $this->assertCount(5, $lines);
+        $this->assertSame(
+            ['approved', 'approved_automatically', 'declined', 'filed_on_behalf', 'revoked'],
+            $this->sorted(array_keys($byEvent)),
+        );
         $this->assertSame('Desk Person', $byEvent['declined']['staff']);
         $this->assertSame(self::DAY, $byEvent['declined']['work_date']);
         $this->assertEquals(1.0, $byEvent['declined']['hours']);
@@ -296,6 +301,7 @@ class OvertimeTimesheetApiTest extends TestCase
         $this->assertTrue($byEvent['approved_automatically']['auto']);
         $this->assertNull($byEvent['approved_automatically']['actor']);
         $this->assertNotNull($byEvent['approved_automatically']['responsible']);
+        $this->assertFalse($byEvent['approved']['auto']);
     }
 
     public function testOvertimeWaitingCountsForApproversOnlyAndNamesTheOldestAge(): void
@@ -315,6 +321,85 @@ class OvertimeTimesheetApiTest extends TestCase
         // Managers and desk staff hold no overtime grant yet (OT4): null, not zero.
         $this->assertNull($this->call($this->adminToken, 'GET', '/api/operations/today')['operations']['attention']['overtime_waiting']);
         $this->assertNull($this->call($this->deskToken, 'GET', '/api/operations/today')['operations']['attention']['overtime_waiting']);
+    }
+
+    public function testAResubmitWithTheSameApprovedRequestWritesTheNextSubmissionAndApproveReadsIt(): void
+    {
+        $id = $this->request('approved', 2.0);
+        $this->call($this->deskToken, 'POST', "/api/timesheets/{$this->deskId}/" . self::START . '/submit');
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $version = $this->call($this->adminToken, 'GET', "/api/timesheets/{$this->deskId}/" . self::START)['timesheet']['version'];
+        $this->call($this->adminToken, 'POST', "/api/timesheets/{$this->deskId}/" . self::START . '/reopen', [
+            'reason' => 'Fix a day', 'version' => $version,
+        ]);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->call($this->deskToken, 'POST', "/api/timesheets/{$this->deskId}/" . self::START . '/submit');
+        $this->assertResponseOk((string)$this->_response->getBody());
+
+        $rows = $this->getTableLocator()->get('TimesheetOvertimeSnapshots')->find()
+            ->where(['property_id' => $this->propertyId])->orderBy(['submission_no' => 'ASC'])->all()->toList();
+        $this->assertCount(2, $rows);
+        $this->assertSame([1, 2], array_map(fn($r) => (int)$r->submission_no, $rows));
+        $this->assertSame([$id, $id], array_map(fn($r) => (int)$r->overtime_request_id, $rows));
+
+        $version = $this->call($this->adminToken, 'GET', "/api/timesheets/{$this->deskId}/" . self::START)['timesheet']['version'];
+        $approved = $this->call($this->adminToken, 'POST', "/api/timesheets/{$this->deskId}/" . self::START . '/approve', [
+            'version' => $version,
+        ]);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertTrue($approved['timesheet']['overtime']['snapshot']);
+        $this->assertEquals(2.0, $approved['timesheet']['overtime']['approved_hours']);
+        $this->assertEquals($approved['timesheet']['overtime'], $this->overtime());
+    }
+
+    public function testAPlannedApprovalCountsOnlyWhatWasWorkedAboveTheThreshold(): void
+    {
+        // Pre-cleared 3 hours on a day with 2 hours over the threshold, and 2 on a day nobody worked.
+        $this->request('approved', 3.0, self::DAY, ['kind' => 'planned']);
+        $this->request('approved', 2.0, '2026-11-05', ['kind' => 'planned']);
+
+        $o = $this->overtime();
+        $this->assertEquals(2.0, $o['approved_hours']);
+        $this->assertCount(1, array_filter($o['by_day'], fn($d) => $d['approved_hours'] > 0));
+        $this->assertFalse($o['by_day'][0]['below_approved_overtime']);
+
+        $this->call($this->deskToken, 'POST', "/api/timesheets/{$this->deskId}/" . self::START . '/submit');
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $rows = $this->getTableLocator()->get('TimesheetOvertimeSnapshots')->find()
+            ->where(['property_id' => $this->propertyId])->all()->toList();
+        $this->assertCount(1, $rows);
+        $this->assertEquals(2.0, (float)$rows[0]->hours);
+
+        $version = $this->call($this->adminToken, 'GET', "/api/timesheets/{$this->deskId}/" . self::START)['timesheet']['version'];
+        $approved = $this->call($this->adminToken, 'POST', "/api/timesheets/{$this->deskId}/" . self::START . '/approve', [
+            'version' => $version,
+        ]);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertEquals(2.0, $approved['timesheet']['overtime']['approved_hours']);
+        $this->assertTrue($approved['timesheet']['overtime']['snapshot']);
+    }
+
+    public function testExpiryLeavesOverduePendingRequestsInASubmittedPeriodAlone(): void
+    {
+        // The period is submitted (the sheet is written directly: a pending request could not coexist with a submit).
+        $this->insertRow('Timesheets', [
+            'property_id' => $this->propertyId, 'user_id' => $this->deskId, 'period_start' => self::START,
+            'period_end' => self::END, 'status' => 'submitted', 'worked_minutes' => 600, 'paid_break_minutes' => 0,
+            'unpaid_break_minutes' => 0, 'entry_count' => 1, 'submitted_at' => '2026-11-16 00:00:00',
+            'submitted_by' => $this->deskId, 'version' => 1,
+        ]);
+        $id = $this->request('pending', 1.0, self::DAY, ['created' => $this->stamp(30)]);
+
+        $this->assertSame(0, OvertimeExpiry::run($this->propertyId, true)['expired']);
+        $this->assertSame(0, OvertimeExpiry::run($this->propertyId)['expired']);
+        $this->assertSame('pending', $this->statusOf($id));
+        $this->assertSame(0, $this->getTableLocator()->get('OvertimeEvents')->find()
+            ->where(['overtime_request_id' => $id])->count());
+
+        // Reopened: nothing holds it any more, so it expires.
+        $this->getTableLocator()->get('Timesheets')->updateAll(['status' => 'reopened'], ['property_id' => $this->propertyId]);
+        $this->assertSame(1, OvertimeExpiry::run($this->propertyId)['expired']);
+        $this->assertSame('expired', $this->statusOf($id));
     }
 
     /**

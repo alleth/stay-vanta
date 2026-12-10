@@ -40,8 +40,14 @@ final class OvertimeSheet
      * @param list<\Cake\Datasource\EntityInterface> $approved The period's approved requests.
      * @return int Rows written.
      */
-    public static function snapshot(EntityInterface $sheet, array $approved): int
+    public static function snapshot(EntityInterface $sheet, array $approved, DateTime $now): int
     {
+        $propertyId = (int)$sheet->get('property_id');
+        $userId = (int)$sheet->get('user_id');
+        $threshold = Overtime::settings($propertyId)['threshold_hours'];
+        $days = array_map(fn($r) => $r->get('work_date')->format('Y-m-d'), $approved);
+        $worked = Overtime::workedHours($propertyId, [$userId], $days, $now);
+        $written = 0;
         $snapshots = TableRegistry::getTableLocator()->get('TimesheetOvertimeSnapshots');
         $start = $sheet->get('period_start');
         $no = self::submissionNo(
@@ -50,19 +56,41 @@ final class OvertimeSheet
             substr((string)(is_object($start) ? $start->format('Y-m-d') : $start), 0, 10),
         );
         foreach ($approved as $request) {
+            $day = $request->get('work_date')->format('Y-m-d');
+            $hours = self::counted($request, $worked[$userId . '|' . $day] ?? 0.0, $threshold);
+            if ($hours <= 0) {
+                continue;
+            }
+            $written++;
             $snapshots->saveOrFail($snapshots->newEntity([
                 'property_id' => (int)$sheet->get('property_id'),
                 'timesheet_id' => (int)$sheet->get('id'),
                 'submission_no' => $no,
                 'staff_id' => (int)$request->get('staff_id'),
                 'work_date' => $request->get('work_date')->format('Y-m-d'),
-                'hours' => Overtime::hours($request->get('hours')),
+                'hours' => $hours,
                 'overtime_request_id' => (int)$request->get('id'),
                 'auto_approved' => (bool)$request->get('auto_approved'),
             ], ['accessibleFields' => ['*' => true]]), ['atomic' => false]);
         }
 
-        return count($approved);
+        return $written;
+    }
+
+    /**
+     * The hours an approved request counts for: a `worked` one as approved; a `planned` one is only
+     * a pre-clearance, so it counts no more than what was worked above the threshold that day.
+     *
+     * @param \Cake\Datasource\EntityInterface $request An approved request.
+     */
+    public static function counted(EntityInterface $request, float $worked, ?float $threshold): float
+    {
+        $hours = Overtime::hours($request->get('hours'));
+        if ($request->get('kind') !== OvertimeRequestsTable::PLANNED) {
+            return $hours;
+        }
+
+        return round(min($hours, Overtime::cap($worked, $threshold)), 2);
     }
 
     /**
@@ -107,7 +135,11 @@ final class OvertimeSheet
             } elseif ($r->status === OvertimeRequestsTable::DECLINED) {
                 $declined += $hours;
             } elseif ($r->status === OvertimeRequestsTable::APPROVED) {
-                $live[$day] = ['hours' => $hours, 'auto' => (bool)$r->auto_approved];
+                $live[$day] = [
+                    'hours' => $hours,
+                    'auto' => (bool)$r->auto_approved,
+                    'planned' => $r->kind === OvertimeRequestsTable::PLANNED,
+                ];
                 $activeByDay[$day] = ($activeByDay[$day] ?? 0.0) + $hours;
             }
         }
@@ -145,9 +177,13 @@ final class OvertimeSheet
             $approved = $approvedByDay[$day]['hours'] ?? 0.0;
             $auto = $approvedByDay[$day]['auto'] ?? false;
             $hours = $worked[$userId . '|' . $day] ?? 0.0;
+            $planned = $approvedByDay[$day]['planned'] ?? false;
+            if ($planned) {
+                $approved = round(min($approved, Overtime::cap($hours, $threshold)), 2);
+            }
             $over = Overtime::overThreshold($hours, $threshold);
             $hint = $over === null ? 0.0 : round(max(0.0, $over - ($activeByDay[$day] ?? 0.0)), 2);
-            $below = $approved > 0 && Overtime::cap($hours, $threshold) + 0.001 < $approved;
+            $below = !$planned && $approved > 0 && Overtime::cap($hours, $threshold) + 0.001 < $approved;
             $approvedTotal += $approved;
             $autoTotal += $auto ? $approved : 0.0;
             $hintTotal += $hint;
