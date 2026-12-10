@@ -163,9 +163,15 @@ class FoodOrdersTable extends Table
         }
 
         $this->assertOwnReferences($payload, $propertyId);
-        // A guest merged into another gets no new sale; a charge to a room on an existing stay still posts (A7, M11 c, M12).
+        // A guest merged into another gets no new sale outside a stay; a charge to a room, or any sale for a guest
+        // checked in now, still posts (A7, M11 c, M12; same exception as InvoicesTable::openInvoiceFor()).
         if (!empty($payload['guest_id']) && ($payload['payment_status'] ?? 'unpaid') !== 'charge_to_room') {
-            TableRegistry::getTableLocator()->get('Guests')->assertActive((int)$payload['guest_id']);
+            $guestId = (int)$payload['guest_id'];
+            $inHouse = TableRegistry::getTableLocator()->get('Reservations')
+                ->exists(['guest_id' => $guestId, 'status' => 'checked_in']);
+            if (!$inHouse) {
+                TableRegistry::getTableLocator()->get('Guests')->assertActive($guestId);
+            }
         }
         // A repeat is answered before the rules that may have changed since the
         // first copy (the guest checked out); checked again in the transaction.
