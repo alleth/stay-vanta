@@ -20,6 +20,7 @@ export const ENTITY_LABELS = {
   reservation_rule: 'Hold rules',
   time_settings: 'Breaks',
   pay_period: 'Pay period',
+  stock_count_settings: 'Stock count approval',
 }
 
 export const EVENT_LABELS = {
@@ -83,6 +84,7 @@ const FIELD_LABELS = {
   week_start: 'Week starts on',
   anchor_date: 'First day of a period',
   effective_from: 'Starts',
+  approval_required: 'A second person must approve a count',
 }
 
 const MONEY = new Set(['base_rate', 'amount', 'price', 'subscription_fee'])
@@ -107,7 +109,7 @@ export function formatValue(field, value, roomName = (id) => `#${id}`) {
   if (field === 'multiplier') return `×${Number(value)}`
   if (field === 'room_id') return `Room ${roomName(value)}`
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
-  if (field === 'breaks_enabled' || field === 'breaks_paid') return Number(value) ? 'yes' : 'no'
+  if (field === 'breaks_enabled' || field === 'breaks_paid' || field === 'approval_required') return Number(value) ? 'yes' : 'no'
   if (field === 'period_type') return PERIOD_TYPES[value] ?? String(value)
   if (field === 'week_start') return WEEKDAYS[Number(value)] ?? String(value)
   if ((field === 'cutoff_1' || field === 'cutoff_2') && Number(value) === 31) return 'Last day of the month'
