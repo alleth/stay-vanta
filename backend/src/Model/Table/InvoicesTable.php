@@ -8,6 +8,7 @@ use App\Model\Entity\Invoice;
 use App\Model\Entity\InvoiceLine;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateRefundException;
+use App\Model\Finance\InvoiceVoids;
 use Cake\Datasource\EntityInterface;
 use Cake\Http\Exception\ForbiddenException;
 use Cake\I18n\DateTime;
@@ -467,14 +468,17 @@ class InvoicesTable extends Table
         bool $useOr,
         ?array $refund = null,
         bool $mayRefund = false,
+        ?array $declaration = null,
     ): Invoice {
         return $this->getConnection()->transactional(
-            function () use ($context, $invoice, $useInvoice, $useOr, $refund, $mayRefund): Invoice {
+            function () use ($context, $invoice, $useInvoice, $useOr, $refund, $mayRefund, $declaration): Invoice {
                 $locked = $this->lock($invoice);
                 if ($locked->status !== 'open') {
                     throw new RuntimeException('Invoice is not open.');
                 }
                 $replacement = $locked->replaces_invoice_id !== null;
+                // V7: the approver settling the replacement is allowed only when nobody else can, and is flagged.
+                $flag = $replacement ? InvoiceVoids::settlerFlag($context, $locked, $declaration) : null;
                 $due = round((float)$locked->total - $this->deposits()->appliedTo($locked), 2);
                 $overhang = 0.0;
                 if ($replacement && $due < 0) {
@@ -525,11 +529,29 @@ class InvoicesTable extends Table
                 ];
                 if ($replacement) {
                     [$changes, $columns] = $this->replacementSettlement($locked, $changes, $columns, $overhang);
+                    if ($flag !== null) {
+                        $changes['same_user_approved_and_settled'] = array_filter([
+                            'kind' => $flag['kind'],
+                            'category' => $flag['category'],
+                            'text' => $flag['text'],
+                        ]);
+                    }
                 }
                 $this->events()->record($context, InvoiceEventsTable::SETTLED, $locked, [
                     'changes' => $changes,
                     'columns' => $columns,
                 ]);
+                if ($replacement) {
+                    TableRegistry::getTableLocator()->get('InvoiceVoidRequests')->updateAll(
+                        array_filter([
+                            'settled_by' => $context->actorId,
+                            'settlement_flag' => $flag['kind'] ?? null,
+                            'unavailable_category' => $flag['category'] ?? null,
+                            'unavailable_text' => $flag['text'] ?? null,
+                        ], fn($v) => $v !== null),
+                        ['replacement_invoice_id' => $locked->id],
+                    );
+                }
                 if ($overhang > 0) {
                     $this->refund(
                         $context,

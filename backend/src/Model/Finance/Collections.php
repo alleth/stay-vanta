@@ -204,18 +204,20 @@ class Collections
         $open['total'] = round($open['total'] - $applied['total'], 2);
         // An open replacement whose credit already exceeds its lines owes nothing (Void & Reissue):
         // its negative balance is not an offset against other guests' bills.
-        $deposits = $this->fetchTable('Deposits');
-        foreach (
-            $this->fetchTable('Invoices')->find()
-                ->select(['id', 'total'])
-                ->where(['property_id' => $this->propertyId, 'status' => 'open', 'replaces_invoice_id IS NOT' => null])
-                ->disableHydration()->all() as $row
-        ) {
-            $held = $this->total($deposits->find()->where([
-                'applied_invoice_id' => $row['id'],
-                'state' => 'applied',
-            ]), 'amount')['total'];
-            $open['total'] = round($open['total'] + max(0.0, $held - (float)$row['total']), 2);
+        $replacements = $this->fetchTable('Invoices')->find()
+            ->select(['id', 'total'])
+            ->where(['property_id' => $this->propertyId, 'status' => 'open', 'replaces_invoice_id IS NOT' => null])
+            ->disableHydration()->all()->combine('id', 'total')->toArray();
+        if ($replacements !== []) {
+            $depositsQuery = $this->fetchTable('Deposits')->find();
+            $held = $depositsQuery
+                ->select(['invoice_id' => 'applied_invoice_id', 's' => $depositsQuery->func()->sum('amount')])
+                ->where(['applied_invoice_id IN' => array_keys($replacements), 'state' => 'applied'])
+                ->groupBy('applied_invoice_id')
+                ->disableHydration()->all()->combine('invoice_id', 's')->toArray();
+            foreach ($replacements as $invoiceId => $total) {
+                $open['total'] = round($open['total'] + max(0.0, (float)($held[$invoiceId] ?? 0) - (float)$total), 2);
+            }
         }
 
         return $open;

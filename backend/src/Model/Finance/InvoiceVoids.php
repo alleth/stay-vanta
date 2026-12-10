@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace App\Model\Finance;
 
+use App\Auth\Permissions;
 use App\Event\EventContext;
+use App\Model\Entity\Invoice;
 use App\Model\Entity\InvoiceVoidRequest;
 use App\Model\Table\InvoiceEventsTable;
 use App\Model\Table\InvoiceVoidRequestsTable;
@@ -22,7 +24,54 @@ final class InvoiceVoids
 {
     /** Shortest reason after trimming (VN1/VN16); a reject or withdraw needs only 5. */
     public const REASON_MIN = 15;
+
+    /** The person who approved the void also settled the replacement (V7), in two kinds. */
+    public const SETTLED_NO_OTHER = 'NO_OTHER_SETTLER';
+    public const SETTLED_DECLARED = 'DECLARED_UNAVAILABLE';
+    public const CATEGORY_OTHER = 'OTHER';
+    public const CATEGORIES = ['OFF_DUTY', 'ABSENT', 'ENGAGED', self::CATEGORY_OTHER];
+    public const UNAVAILABLE_TEXT_MIN = 15;
+    public const UNAVAILABLE_OTHER_MIN = 40;
     public const DECISION_REASON_MIN = 5;
+
+    /**
+     * V7: the person who approved a void should not settle its replacement, but may when no one else can.
+     * Returns null when the actor is not the approver (nothing to flag), else the flag to record; throws
+     * when others can settle and the person gave no valid declaration of why they cannot.
+     *
+     * @param array<string, mixed>|null $declaration `category` and `text` of the person's declaration.
+     * @return array{request: \App\Model\Entity\InvoiceVoidRequest, kind: string, category: ?string, text: ?string}|null
+     * @throws \RuntimeException When a declaration is needed and is missing or too short.
+     */
+    public static function settlerFlag(EventContext $context, Invoice $replacement, ?array $declaration): ?array
+    {
+        /** @var \App\Model\Entity\InvoiceVoidRequest|null $request */
+        $request = TableRegistry::getTableLocator()->get('InvoiceVoidRequests')->find()
+            ->where(['replacement_invoice_id' => $replacement->id])->first();
+        if ($request === null || $context->actorId === null || (int)$request->decided_by !== (int)$context->actorId) {
+            return null;
+        }
+        $others = VoidApprovals::otherHolders(
+            (int)$replacement->property_id,
+            Permissions::FINANCE_INVOICE_SETTLE,
+            (int)$context->actorId,
+        );
+        if ($others === 0) {
+            return ['request' => $request, 'kind' => self::SETTLED_NO_OTHER, 'category' => null, 'text' => null];
+        }
+        $category = strtoupper(trim((string)($declaration['category'] ?? '')));
+        $text = trim((string)($declaration['text'] ?? ''));
+        $min = $category === self::CATEGORY_OTHER ? self::UNAVAILABLE_OTHER_MIN : self::UNAVAILABLE_TEXT_MIN;
+        if (!in_array($category, self::CATEGORIES, true) || mb_strlen($text) < $min) {
+            throw new RuntimeException(
+                'You approved this void, so someone else should settle the replacement. If nobody else can, say '
+                . 'why: unavailable_category (' . implode(', ', self::CATEGORIES) . ') and unavailable_text ('
+                . self::UNAVAILABLE_TEXT_MIN . '+ characters, ' . self::UNAVAILABLE_OTHER_MIN . '+ for OTHER).',
+            );
+        }
+
+        return ['request' => $request, 'kind' => self::SETTLED_DECLARED, 'category' => $category, 'text' => $text];
+    }
 
     /**
      * Ask for a settled room-charge invoice to be voided.

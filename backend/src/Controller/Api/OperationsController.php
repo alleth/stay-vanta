@@ -8,6 +8,7 @@ use App\Auth\StaffHierarchy;
 use App\Model\BusinessTime;
 use App\Model\Entity\Reservation;
 use App\Model\Finance\Collections;
+use App\Model\Finance\VoidReview;
 use App\Model\Table\DepositEventsTable;
 use App\Model\Table\HousekeepingEventsTable;
 use App\Model\Table\HousekeepingTasksTable;
@@ -49,6 +50,9 @@ class OperationsController extends AppController
         InvoiceEventsTable::REFUND_RECORDED,
         InvoiceEventsTable::REFUNDED,
         InvoiceEventsTable::REFUNDED_ON_CANCEL,
+        // Void & Reissue (V8): a request and a void show in the feed; the rest stays in the invoice's history.
+        InvoiceEventsTable::VOID_REQUESTED,
+        InvoiceEventsTable::VOIDED,
     ];
 
     /**
@@ -197,6 +201,20 @@ class OperationsController extends AppController
                     : null,
                 'orders_awaiting_delivery' => $this->can(Permissions::INVENTORY_PURCHASING_VIEW)
                     ? $this->ordersAwaitingDelivery($propertyId)
+                    : null,
+                // Void & Reissue (VR3): counts only. Requests waiting for a decision, replacements still open,
+                // and cases to look at (the Needs-review list); each null without its permission.
+                'voids_to_approve' => $this->can(Permissions::FINANCE_INVOICE_VOID_APPROVE)
+                    ? $this->fetchTable('InvoiceVoidRequests')->find()
+                        ->where(['property_id' => $propertyId, 'status' => 'pending'])->count()
+                    : null,
+                'voids_to_review' => $this->can(Permissions::FINANCE_INVOICE_VOID_APPROVE)
+                    ? VoidReview::count($propertyId)
+                    : null,
+                'open_replacements' => $this->can(Permissions::FINANCE_INVOICE_VOID_VIEW)
+                    ? $this->fetchTable('Invoices')->find()
+                        ->where(['property_id' => $propertyId, 'status' => 'open', 'replaces_invoice_id IS NOT' => null])
+                        ->count()
                     : null,
                 'open_past_clockouts' => $seesTime ? $this->openPastClockouts($propertyId) : null,
                 'timesheets_to_approve' => $this->can(Permissions::STAFF_TIMESHEET_APPROVE)
@@ -1106,6 +1124,7 @@ class OperationsController extends AppController
                 'line' => $e->changes['reverses']['description'] ?? null,
                 'reason' => $e->reason,
                 'method' => $e->method,
+                'approval_basis' => $e->approval_basis,
             ];
         }
 

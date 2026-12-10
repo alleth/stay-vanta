@@ -790,4 +790,163 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertEquals(200, $settled->credit_overhang);
         $this->assertEquals(500, $this->getTableLocator()->get('Invoices')->refundable($settled) + 0, 'the deposit stays refundable');
     }
+
+    /**
+     * A person above the requester (void permissions plus view) who may also settle and see Operations.
+     */
+    private function approverWhoSettles(): string
+    {
+        return $this->holder($this->propertyId, 'approver', [
+            Permissions::FINANCE_INVOICE_VOID_REQUEST, Permissions::FINANCE_INVOICE_VOID_VIEW,
+            Permissions::FINANCE_INVOICE_VOID_APPROVE, Permissions::FINANCE_INVOICE_VIEW,
+            Permissions::FINANCE_INVOICE_SETTLE, Permissions::OPERATIONS_TODAY_VIEW,
+        ]);
+    }
+
+    private function review(string $token): array
+    {
+        $this->callAs($token, 'GET', '/api/invoice-voids/review');
+        $this->assertResponseOk($this->body());
+
+        return $this->responseJson()['review'];
+    }
+
+    public function testTheApproverSettlingNeedsADeclarationWhenOthersCanSettle(): void
+    {
+        $approver = $this->approverWhoSettles();
+        $b = $this->approvedBy($approver);
+        $this->settleReplacement($b, $approver);
+        $this->assertResponseCode(400, $this->body());
+        $this->assertStringContainsString('someone else should settle', $this->body());
+        $this->settleReplacement($b, $approver, ['unavailable_category' => 'OFF_DUTY', 'unavailable_text' => 'short']);
+        $this->assertResponseCode(400);
+        $this->settleReplacement($b, $approver, ['unavailable_category' => 'OTHER', 'unavailable_text' => 'Not forty characters long.']);
+        $this->assertResponseCode(400);
+        $this->assertSame('open', $this->getTableLocator()->get('Invoices')->get($b)->status);
+        $this->settleReplacement($b, $approver, [
+            'unavailable_category' => 'OFF_DUTY', 'unavailable_text' => 'The Manager is off duty until tomorrow',
+        ]);
+        $this->assertResponseOk($this->body());
+        $request = $this->getTableLocator()->get('InvoiceVoidRequests')->find()->where(['replacement_invoice_id' => $b])->firstOrFail();
+        $this->assertSame('DECLARED_UNAVAILABLE', $request->settlement_flag);
+        $this->assertSame('OFF_DUTY', $request->unavailable_category);
+        $this->assertSame($this->userIdFor($approver), (int)$request->settled_by);
+        $review = $this->review($approver);
+        $this->assertSame(1, $review['counts']['SAME_USER_APPROVED_AND_SETTLED_DECLARED_UNAVAILABLE']);
+        $this->assertSame(0, $review['counts']['UNAVAILABLE_OTHER']);
+        $this->assertSame(0, $review['counts']['SAME_USER_APPROVED_AND_SETTLED_NO_OTHER_SETTLER']);
+    }
+
+    public function testAnOtherDeclarationShowsOnItsOwnAndAnotherPersonSettlesWithoutAFlag(): void
+    {
+        $approver = $this->approverWhoSettles();
+        $b = $this->approvedBy($approver);
+        $this->settleReplacement($b, $approver, [
+            'unavailable_category' => 'OTHER',
+            'unavailable_text' => 'The Manager is at the bank for the day; the guest is waiting at the desk',
+        ]);
+        $this->assertResponseOk($this->body());
+        $review = $this->review($approver);
+        $this->assertSame(1, $review['counts']['UNAVAILABLE_OTHER']);
+        $this->assertSame(1, $review['counts']['SAME_USER_APPROVED_AND_SETTLED_DECLARED_UNAVAILABLE']);
+
+        $second = $this->approvedBy($approver, 'Wen Diaz');
+        $this->settleReplacement($second);
+        $this->assertResponseOk($this->body());
+        $this->assertSame(1, $this->review($approver)['counts']['SAME_USER_APPROVED_AND_SETTLED_DECLARED_UNAVAILABLE']);
+    }
+
+    public function testNoOtherSettlerIsItsOwnKind(): void
+    {
+        $approver = $this->approverWhoSettles();
+        $b = $this->approvedBy($approver);
+        $this->getTableLocator()->get('PropertyMemberships')->updateAll(
+            ['ended_at' => DateTime::now()],
+            ['user_id' => $this->userIdFor($this->adminToken)],
+        );
+        $this->settleReplacement($b, $approver);
+        $this->assertResponseOk($this->body());
+        $review = $this->review($approver);
+        $this->assertSame(1, $review['counts']['SAME_USER_APPROVED_AND_SETTLED_NO_OTHER_SETTLER']);
+        $this->assertSame(0, $review['counts']['SAME_USER_APPROVED_AND_SETTLED_DECLARED_UNAVAILABLE']);
+    }
+
+    public function testSelfApprovalsAndAnUnexpectedDifferenceAreListed(): void
+    {
+        foreach ([$this->higherToken, $this->peerToken, $this->lowerToken] as $token) {
+            $this->getTableLocator()->get('PropertyMemberships')->updateAll(
+                ['ended_at' => DateTime::now()],
+                ['user_id' => $this->userIdFor($token)],
+            );
+        }
+        $id = $this->settledInvoice()['invoice'];
+        $request = $this->requested($id);
+        $this->approve($request, $this->requesterToken, [
+            'confirm_self_approval' => true, 'reason' => 'Nobody else can approve this correction today',
+        ]);
+        $this->assertResponseOk($this->body());
+        $b = (int)$this->responseJson()['replacement']['id'];
+        $this->addToReplacement($b, 300);
+        $this->settleReplacement($b);
+        $this->assertResponseOk($this->body());
+        $review = $this->review($this->requesterToken);
+        $this->assertSame(1, $review['counts']['SELF_APPROVED']);
+        $this->assertSame(1, $review['counts']['DIFFERENCE_DIFFERS_FROM_INTENDED']);
+        $row = array_values(array_filter($review['items'], fn($i) => $i['kind'] === 'DIFFERENCE_DIFFERS_FROM_INTENDED'))[0];
+        $this->assertEquals(-200, $row['intended_difference']);
+        $this->assertEquals(300, $row['actual_difference']);
+        // Only those who can approve see the list; another hotel sees nothing of it.
+        $this->callAs($this->lowerToken, 'GET', '/api/invoice-voids/review');
+        $this->assertResponseCode(403);
+        $this->assertSame(0, array_sum($this->review($this->otherToken)['counts']));
+    }
+
+    public function testAPendingRequestOlderThanThreeDaysIsListedAndOperationsCountsIt(): void
+    {
+        $approver = $this->approverWhoSettles();
+        $id = $this->settledInvoice()['invoice'];
+        $request = $this->requested($id);
+        $this->callAs($approver, 'GET', '/api/operations/today');
+        $this->assertResponseOk($this->body());
+        $attention = $this->responseJson()['operations']['attention'];
+        $this->assertSame(1, $attention['voids_to_approve']);
+        $this->assertSame(0, $attention['voids_to_review']);
+        $this->assertSame(0, $attention['open_replacements']);
+        $this->getTableLocator()->get('InvoiceVoidRequests')->updateAll(
+            ['requested_at' => DateTime::now()->subDays(4)],
+            ['id' => $request],
+        );
+        $this->assertSame(1, $this->review($approver)['counts']['PENDING_LONG']);
+        $this->callAs($approver, 'GET', '/api/operations/today');
+        $this->assertSame(1, $this->responseJson()['operations']['attention']['voids_to_review']);
+        // The counts are for those who hold the permissions.
+        $this->callAs($this->adminToken, 'GET', '/api/operations/today');
+        $this->assertNull($this->responseJson()['operations']['attention']['voids_to_approve']);
+    }
+
+    public function testTheFeedShowsTheRequestAndTheVoid(): void
+    {
+        $approver = $this->approverWhoSettles();
+        $this->approvedBy($approver);
+        $this->callAs($this->adminToken, 'GET', '/api/operations/today');
+        $this->assertResponseOk($this->body());
+        $events = array_column(array_filter(
+            $this->responseJson()['operations']['activity'] ?? [],
+            fn($line) => ($line['type'] ?? '') === 'invoice',
+        ), 'event');
+        $this->assertContains('voided', $events);
+        $this->assertContains('void_requested', $events);
+    }
+
+    /**
+     * A settled invoice, requested and approved by this person; returns the replacement's id.
+     */
+    private function approvedBy(string $approver, string $name = 'Vera Cruz'): int
+    {
+        $invoice = $this->settledInvoice($name);
+        $this->approve($this->requested($invoice['invoice']), $approver);
+        $this->assertResponseOk($this->body());
+
+        return (int)$this->responseJson()['replacement']['id'];
+    }
 }

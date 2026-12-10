@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Model\Entity\InvoiceVoidRequest;
 use App\Model\Finance\InvoiceVoids;
 use App\Model\Finance\VoidApprovals;
+use App\Model\Finance\VoidReview;
 use App\Model\Table\InvoiceVoidRequestsTable;
 use Cake\Http\Exception\BadRequestException;
 use Cake\Http\Exception\HttpException;
@@ -95,6 +96,23 @@ class InvoiceVoidsController extends AppController
             $query->all()->toList(),
         ));
         $this->viewBuilder()->setOption('serialize', ['void_requests']);
+    }
+
+    /**
+     * GET /api/invoice-voids/review[?days=90] (finance.invoice.void_approve: Manager, Property Owner) →
+     * {counts: {kind: n}, items: [...]}: the cases to look at (V8), each kind on its own: self-approved
+     * voids, a peer deciding after the wait, the approver settling the replacement (no other settler, or
+     * declared unavailable), an OTHER declaration, a final difference that is not the one approved, and
+     * requests pending past 3 days.
+     */
+    public function review(): void
+    {
+        $this->request->allowMethod('get');
+        $this->authorize(Permissions::FINANCE_INVOICE_VOID_APPROVE);
+        $propertyId = $this->requiredPropertyId();
+        $days = max(1, min(365, (int)$this->request->getQuery('days', 90)));
+        $this->set('review', VoidReview::forProperty($propertyId, $days));
+        $this->viewBuilder()->setOption('serialize', ['review']);
     }
 
     /**

@@ -147,6 +147,26 @@ final class VoidApprovals
     }
 
     /**
+     * How many people other than `$exceptUserId` hold a permission at the property (active
+     * membership, role grants it). For "is anyone else able to settle" (V7).
+     */
+    public static function otherHolders(int $propertyId, string $permission, int $exceptUserId): int
+    {
+        $rows = TableRegistry::getTableLocator()->get('PropertyMemberships')->find('active')
+            ->select(['user_id' => 'PropertyMemberships.user_id', 'role_id' => 'PropertyMemberships.role_id'])
+            ->where(['PropertyMemberships.property_id' => $propertyId])
+            ->disableHydration()->all();
+        $count = 0;
+        foreach ($rows as $row) {
+            if ((int)$row['user_id'] !== $exceptUserId && in_array($permission, StaffHierarchy::grants((int)$row['role_id']), true)) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
      * @param list<array<string, mixed>> $rows Active membership rows (`user_id`, `role_id`).
      * @return list<string>
      */

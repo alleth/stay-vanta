@@ -1037,9 +1037,23 @@ Reading it:
     and sends `{method, reason, refund_key?}`; the refund has no OR. Collected never goes negative; the
     original stays collected on its own day. The settled event carries the difference and, when it is not
     the one the approver saw, `difference_differs_from_intended`. A replacement's `balance_due` is never
-    below zero (`refund_due` is the part still to give back). The cash credit line cannot be reversed by
+    below zero; **screens read `refund_due`** for the part still to give back. The cash credit line cannot be reversed by
     hand. `GET /invoices/export` gains `Void`, `Replaced by`, `Replaces`, `SI cancelled`, `OR cancelled`;
     `GET /finance/collections/export` gains `Invoices voided`, `Official receipts cancelled` per day.
+  - **The approver settling (V7):** the person who approved the void should not settle its replacement.
+    If no one else at the property holds `finance.invoice.settle` they may (kind `NO_OTHER_SETTLER`);
+    otherwise settle needs `unavailable_category` (`OFF_DUTY`, `ABSENT`, `ENGAGED`, `OTHER`) and
+    `unavailable_text` (15+ characters, 40+ for `OTHER`), else 400 (kind `DECLARED_UNAVAILABLE`). Either
+    is flagged on the request (`settlement_flag`) and the settled event, and listed in Needs review.
+  - `GET /api/invoice-voids/review[?days=90]` — `finance.invoice.void_approve`; `{review: {counts: {kind: n},
+    items: [{kind, at, request_id, invoice_id, replacement_invoice_id, requested_by, decided_by, settled_by,
+    reason, decision_reason, + category/text, intended_difference/actual_difference or age_days by kind}]}}`.
+    Kinds, each on its own: `SELF_APPROVED`, `PEER_AFTER_WAIT`,
+    `SAME_USER_APPROVED_AND_SETTLED_NO_OTHER_SETTLER`, `SAME_USER_APPROVED_AND_SETTLED_DECLARED_UNAVAILABLE`,
+    `UNAVAILABLE_OTHER`, `DIFFERENCE_DIFFERS_FROM_INTENDED`, `PENDING_LONG`.
+  - `GET /api/operations/today` `attention` gains counts only: `voids_to_approve` and `voids_to_review` (30 days)
+    for `void_approve` holders, `open_replacements` for `void_view`; null otherwise. The activity feed shows
+    `void_requested` and `voided` invoice lines (with `approval_basis`).
   - `GET /api/invoices` rows carry `void_pending` (a request is pending, on a replacement too) and `void_state` (`none`, `voided`, `replacement`, `pending`);
     `GET /api/invoices/{id}` adds `void: {state, pending, replaced_by, replaces, request,
     original_or_number, original_or_cancelled, original_si_cancelled}`.

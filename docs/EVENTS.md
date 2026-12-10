@@ -162,7 +162,7 @@ display name, reservation, status, total. Recorded only by `InvoicesTable`, each
 | `line_added` | | | A charge, discount, credit or extra is posted (`addLine()`; refused on a settled invoice) |
 | `line_reversed` | yes | | A Manager reverses a line by hand (`finance.invoice.reverse`, `POST /invoices/{id}/lines/{lineId}/reverse`, or Front Desk's `POST /reservations/{id}/reverse-room-charge`) |
 | `line_reversed_on_cancel` | | | A line's source was cancelled (a sale, a reservation's charges) |
-| `settled` | | | An invoice is settled, once; carries the SI/OR numbers. A replacement's also carries `difference` (its corrected gross less the original's), `intended_difference` and `difference_differs_from_intended` when they disagree, and `credit_overhang` when it returned money (Void & Reissue) |
+| `settled` | | | An invoice is settled, once; carries the SI/OR numbers. A replacement's also carries `difference` (its corrected gross less the original's), `intended_difference` and `difference_differs_from_intended` when they disagree, and `credit_overhang` when it returned money; `same_user_approved_and_settled` (kind, category, text) when the person who approved the void settled it (Void & Reissue) |
 | `settled_on_creation` | | | An invoice created settled (an advance booking's downpayment) |
 | `refund_recorded` | | | Before step 7c: a downpayment refund written as a line on the settled invoice. No longer written; its rows and lines stay as history |
 | `refunded` | yes | | A Manager returns money against a settled invoice (`finance.invoice.refund`, `POST /invoices/{id}/refund`): `amount` negative, `method`; the invoice is untouched |
