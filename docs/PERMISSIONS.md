@@ -223,6 +223,12 @@ only, P15); the approval is then flagged `self_approved`. Quantities only: nothi
 | `GET /time-settings` | `settings.payroll.view` | Break settings and the pay period (Time keeping T1) |
 | `PUT /time-settings` | `settings.payroll.edit` | Needs `reason`; recorded in `config_changes` (`time_settings`, `pay_period`). Not kept in read-only |
 | `PUT /time-settings/overtime-approval` | `settings.overtime.edit` | Whether overtime needs approval (default on); needs `reason`; the Property Owner only once granted; recorded in `config_changes` (`overtime_setting`). Not kept in read-only. The filing window and daily threshold are saved by `PUT /time-settings` (`settings.payroll.edit`) |
+| `GET /overtime` | `staff.overtime.view` (own) or `staff.overtime.view_all` (everyone's) | Hours only. With only `view`, your own; someone else's `staff_id` is 403. Held by no role yet (grants are OT4) |
+| `GET /overtime/day` | `staff.overtime.file` | Your own day. Another person's day (`staff_id`) needs `staff.overtime.file_on_behalf` or `staff.overtime.view_all` (`staff.overtime.view` never reaches another person); another property's person is 404 |
+| `POST /overtime`, `POST /overtime/{id}/withdraw` | `staff.overtime.file` | Your own request only. Not in read-only |
+| `POST /overtime/file-on-behalf` | `staff.overtime.file_on_behalf` | Never for yourself; needs `reason`. Not in read-only |
+| `POST /overtime/{id}/approve`, `POST /overtime/{id}/decline`, `POST /overtime/{id}/revoke` | `staff.overtime.approve` | Never your own request, never one you filed on someone's behalf (403); decline and revoke need `reason`; refused inside a submitted or approved period. Not in read-only |
+| `GET /overtime/{id}/history` | `staff.overtime.view` (own) or `staff.overtime.view_all` | The request's events |
 | `GET /pay-periods` | `staff.time.view` | The periods the property's pay-period schedule cuts; nothing before a schedule is set |
 | `GET /time/status` | `staff.time.view` | Your open entry here, whether you are on a break, the break settings and the hotel timezone |
 | `POST /time/clock-in` | `staff.time.clock` | Your own, at the server's time (a time in the body is 422). One open entry across all properties. Not in read-only |
