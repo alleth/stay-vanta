@@ -613,7 +613,7 @@ class StockCountsApiTest extends TestCase
         $this->assertResponseOk((string)$this->_response->getBody());
         $child = (int)$this->responseJson()['item']['id'];
         $this->assertSame(12.0, $this->quantity($parent), 'the parent kept its own stock under a sub-item');
-        $lines = $this->start(null, ['scope_category_id' => $this->foodCategory])['lines'];
+        $lines = $this->start($this->adminToken, ['scope_category_id' => $this->foodCategory])['lines'];
         $byItem = [];
         foreach ($lines as $l) {
             $byItem[$l['item_id']] = $l;
