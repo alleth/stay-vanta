@@ -175,8 +175,8 @@ function SettingsForm({ settings, propertyId, canEdit, onSaved, onStale }) {
     <Form onSubmit={run}>
       {!canEdit && (
         <Alert variant="info">
-          You can view these settings but not change them. Changing them needs the Manager role, and is paused while the
-          subscription is read-only or during a support session.
+          You can view these settings but cannot change them right now. Changing them needs permission to change time settings
+          (a Manager has it), and is not available while the subscription is read-only or during a support session.
         </Alert>
       )}
       {err && (
