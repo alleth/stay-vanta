@@ -774,6 +774,38 @@ Reading it:
   `requires_approval` isn't true or false; 400 no reason or it already reads so; 409 stale overtime `version`; a Manager is 403.
   Recorded in `config_changes` (`overtime_setting`). OT1 adds the six overtime permissions (held by no role yet; grants are
   OT4) and the tables `overtime_requests`, `overtime_events` and `timesheet_overtime_snapshots`; the filing endpoints come with OT2.
+- **Overtime filing (OT2; contract `specs/overtime-filing-design-review.md` sections 13 and 14).** Hours only: nothing here
+  is money. Held by no role yet (grants are OT4). **Row**: `{id, staff: {id, name}, work_date, hours, kind (worked|planned), note,
+  status (pending|approved|declined|withdrawn|revoked|expired), decided_by: {id, name}|null, decided_at, decision_reason,
+  auto_approved, filed_by: {id, name}|null (only when filed for someone), refiled_from_id, worked_hours, over_threshold_hours|null,
+  version, can_withdraw, can_approve, can_decline, can_revoke, blocked_reason}`. The `can_*` flags and `blocked_reason` are
+  computed by the server from the rules the actions enforce (never your own request, never one you filed for someone,
+  the period open); the screen shows them and decides nothing.
+  - `GET /api/overtime[?status=&staff_id=&from=&to=]` (`staff.overtime.view` own, `view_all` everyone's) → `{overtime: [row],
+    counts_by_status: {pending, approved, declined, withdrawn, revoked, expired}, filing: {filing_days, requires_approval, today}}`.
+    Newest day first, at most 200; `from`/`to` filter `work_date`; the counts ignore `status`. Only `view`: your own, and
+    another `staff_id` is 403. 400 bad status or date.
+  - `GET /api/overtime/day?date=YYYY-MM-DD[&staff_id=]` (`staff.overtime.file`) → `{today, filing_days, requires_approval,
+    earliest_date, work_date, worked_hours, threshold_hours|null, over_threshold_hours|null, period_locked, filed: {id, status,
+    hours}|null}`. `today` is the hotel's date. Another person's day needs `staff.overtime.file_on_behalf` or
+    `staff.overtime.view_all`, same property (404 otherwise); `staff.overtime.view` never reaches another person.
+  - `POST /api/overtime {work_date, hours, note?, kind?, refiled_from_id?}` (`staff.overtime.file`) → 201 `{overtime: row}`.
+    Hours 0.25 to 12 in quarters (422). `worked` (default): the day is not in the future, inside the filing window, the person was
+    on the staff that day, and hours are at most the day's worked time above the threshold (all of it when no threshold is set);
+    `planned`: today or tomorrow, no cap. 400 for each refusal (window, future, cap, a submitted or approved period: "Ask a manager
+    to reopen the timesheet first"). **409** `{message, code: 409, existing_id}` when the day already has a pending or approved
+    request. `refiled_from_id` must be the person's own declined request. With approval switched off the request is saved
+    `approved`, `auto_approved: true`, and the ledger records `filed` then `approved_automatically` naming the filer.
+  - `POST /api/overtime/file-on-behalf {staff_id, work_date, hours, reason, note?, kind?}` (`staff.overtime.file_on_behalf`) → 201.
+    Same checks; never for yourself (403); `reason` of 5+ characters (400). The filer can never decide that request.
+  - `POST /api/overtime/{id}/withdraw {version}` (`staff.overtime.file`): your own pending request (403 someone else's; 400 not
+    pending). `POST /api/overtime/{id}/approve {version}`, `.../decline {version, reason}`, `.../revoke {version, reason}`
+    (`staff.overtime.approve`): 403 on your own request or one you filed for someone; 400 when not pending (approved for revoke) or
+    the period is submitted or approved; 409 stale `version`. Each answers `{overtime: row}`.
+  - `GET /api/overtime/{id}/history` (`staff.overtime.view` own, `view_all` any) → `{history: [{id, event, at, actor_id, actor,
+    actor_role, actor_role_name, source, reason, changes, request_id}]}`, newest first.
+  Lock order: the person's account row, then the request, then the timesheet. Another property's request is 404.
+  Not yet: the timesheet block, the expiry job, Activity lines and the Operations count (OT3).
 - `GET /api/pay-periods[?from=YYYY-MM-DD&to=YYYY-MM-DD]` (`staff.time.view`) → `{configured, periods:
   [{start, end, schedule_effective_from}]}`: the periods the schedule cuts over the range (the
   period holding today when none is given); empty and `configured: false` until a schedule is set.

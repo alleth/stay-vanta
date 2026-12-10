@@ -245,6 +245,17 @@ return function (RouteBuilder $routes): void {
         $builder->put('/time-settings', ['controller' => 'TimeSettings', 'action' => 'edit']);
         $builder->put('/time-settings/overtime-approval', ['controller' => 'TimeSettings', 'action' => 'overtimeApproval']);
         $builder->get('/pay-periods', ['controller' => 'TimeSettings', 'action' => 'periods']);
+        // Overtime filing (OT2): hours only; approvals never your own.
+        $builder->get('/overtime', ['controller' => 'Overtime', 'action' => 'index']);
+        $builder->get('/overtime/day', ['controller' => 'Overtime', 'action' => 'day']);
+        $builder->post('/overtime', ['controller' => 'Overtime', 'action' => 'add']);
+        $builder->post('/overtime/file-on-behalf', ['controller' => 'Overtime', 'action' => 'fileOnBehalf']);
+        $builder->get('/overtime/{id}/history', ['controller' => 'Overtime', 'action' => 'history'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        foreach (['withdraw', 'approve', 'decline', 'revoke'] as $action) {
+            $builder->post('/overtime/{id}/' . $action, ['controller' => 'Overtime', 'action' => $action])
+                ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        }
         // Time keeping T1 (slice 2): clock in and out, breaks, and the entries they make.
         $builder->get('/time/status', ['controller' => 'Time', 'action' => 'status']);
         $builder->post('/time/clock-in', ['controller' => 'Time', 'action' => 'clockIn']);
