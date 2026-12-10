@@ -1045,7 +1045,7 @@ Reading it:
     otherwise settle needs `unavailable_category` (`OFF_DUTY`, `ABSENT`, `ENGAGED`, `OTHER`) and
     `unavailable_text` (15+ characters, 40+ for `OTHER`), else 400 (kind `DECLARED_UNAVAILABLE`). Either
     is flagged on the request (`settlement_flag`) and the settled event, and listed in Needs review.
-  - `GET /api/invoice-voids/review[?days=90]` — `finance.invoice.void_approve`; `{review: {counts: {kind: n},
+  - `GET /api/invoice-voids/review[?days=90]` (window by request date, at most 500 requests) — `finance.invoice.void_approve`; `{review: {counts: {kind: n},
     items: [{kind, at, request_id, invoice_id, replacement_invoice_id, requested_by, decided_by, settled_by,
     reason, decision_reason, + category/text, intended_difference/actual_difference or age_days by kind}]}}`.
     Kinds, each on its own: `SELF_APPROVED`, `PEER_AFTER_WAIT`,
