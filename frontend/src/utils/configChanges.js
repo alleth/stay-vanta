@@ -21,6 +21,8 @@ export const ENTITY_LABELS = {
   time_settings: 'Breaks',
   pay_period: 'Pay period',
   stock_count_settings: 'Stock count approval',
+  supplier: 'Supplier',
+  purchasing_settings: 'Purchase order approval',
 }
 
 export const EVENT_LABELS = {
@@ -84,7 +86,8 @@ const FIELD_LABELS = {
   week_start: 'Week starts on',
   anchor_date: 'First day of a period',
   effective_from: 'Starts',
-  approval_required: 'A second person must approve a count',
+  approval_required: 'A second person must approve',
+  contact_person: 'Contact person',
 }
 
 const MONEY = new Set(['base_rate', 'amount', 'price', 'subscription_fee'])
