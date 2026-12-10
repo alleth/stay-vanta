@@ -9,6 +9,7 @@ use App\Model\Entity\InvoiceLine;
 use App\Model\Finance\DepositRefusedException;
 use App\Model\Finance\DuplicateRefundException;
 use Cake\Datasource\EntityInterface;
+use Cake\Http\Exception\ForbiddenException;
 use Cake\I18n\DateTime;
 use Cake\ORM\Table;
 use Cake\ORM\TableRegistry;
@@ -286,7 +287,36 @@ class InvoicesTable extends Table
         ]);
         $row = $query->select(['s' => $query->func()->sum('amount')])->disableHydration()->first();
 
+        if ($invoice->replaces_invoice_id !== null) {
+            // A replacement (Void & Reissue VN6): what was paid in is the balance at settlement, the deposits
+            // applied and the overhang of its credit, not its (possibly negative) total.
+            $settled = $this->events()->find()->where([
+                'invoice_id' => $invoice->id,
+                'event_type IN' => [InvoiceEventsTable::SETTLED, InvoiceEventsTable::SETTLED_ON_CREATION],
+            ]);
+            $paid = $settled->select(['s' => $settled->func()->sum('amount')])->disableHydration()->first();
+
+            return max(0.0, round(
+                (float)($paid['s'] ?? 0) + $this->deposits()->appliedTo($invoice)
+                + (float)$invoice->credit_overhang + (float)($row['s'] ?? 0),
+                2,
+            ));
+        }
+
         return max(0.0, round((float)$invoice->total + (float)($row['s'] ?? 0), 2));
+    }
+
+    /**
+     * What an invoice billed, before any "cash collected" credit of a void: the sum of its lines other
+     * than those credits (Void & Reissue `G`, VN6).
+     */
+    public function grossOf(Invoice $invoice): float
+    {
+        $query = $this->InvoiceLines->find()
+            ->where(['invoice_id' => $invoice->id, 'source_type !=' => 'void_credit']);
+        $row = $query->select(['s' => $query->func()->sum('amount')])->disableHydration()->first();
+
+        return round((float)($row['s'] ?? 0), 2);
     }
 
     /**
@@ -335,6 +365,10 @@ class InvoicesTable extends Table
      */
     public function assertDepositsCovered(Invoice $invoice): void
     {
+        if ($invoice->replaces_invoice_id !== null) {
+            // Its credit may exceed its lines; the excess goes back at settlement (VN6c).
+            return;
+        }
         $applied = $this->deposits()->appliedTo($invoice);
         if ($applied > round((float)$invoice->total, 2)) {
             throw new DepositRefusedException(sprintf(
@@ -381,6 +415,9 @@ class InvoicesTable extends Table
             if ($fresh->reverses_line_id !== null) {
                 throw new RuntimeException('A reversal line can\'t itself be reversed.');
             }
+            if ($fresh->source_type === 'void_credit') {
+                throw new RuntimeException('The cash credit of a voided invoice can\'t be reversed.');
+            }
             // A locking read: it sees the latest rows even when the caller's
             // transaction had already read something (cancel reads the lines first).
             $reversed = $lines->find()
@@ -399,7 +436,8 @@ class InvoicesTable extends Table
                 (int)$fresh->id,
                 (int)$fresh->id,
             );
-            $this->retotal($invoice, true);
+            // A replacement keeps its credit: its total may go below zero and is settled at max(0, ...) (VN6).
+            $this->retotal($invoice, $invoice->replaces_invoice_id === null);
             $this->events()->record($context, $type, $invoice, [
                 'columns' => [
                     'amount' => -(float)$fresh->amount,
@@ -422,16 +460,46 @@ class InvoicesTable extends Table
      * locked as it's used), mark it settled and record who did it. A second
      * settle is refused and takes no receipt number.
      */
-    public function settle(EventContext $context, Invoice $invoice, bool $useInvoice, bool $useOr): Invoice
-    {
+    public function settle(
+        EventContext $context,
+        Invoice $invoice,
+        bool $useInvoice,
+        bool $useOr,
+        ?array $refund = null,
+        bool $mayRefund = false,
+    ): Invoice {
         return $this->getConnection()->transactional(
-            function () use ($context, $invoice, $useInvoice, $useOr): Invoice {
+            function () use ($context, $invoice, $useInvoice, $useOr, $refund, $mayRefund): Invoice {
                 $locked = $this->lock($invoice);
                 if ($locked->status !== 'open') {
                     throw new RuntimeException('Invoice is not open.');
                 }
-                // Before any receipt number is taken.
-                $this->assertDepositsCovered($locked);
+                $replacement = $locked->replaces_invoice_id !== null;
+                $due = round((float)$locked->total - $this->deposits()->appliedTo($locked), 2);
+                $overhang = 0.0;
+                if ($replacement && $due < 0) {
+                    // Void & Reissue VN6(c): settles at zero and gives the overpayment back in the same
+                    // transaction; the person must be allowed to refund, and say how.
+                    $overhang = -$due;
+                    if (!$mayRefund) {
+                        throw new ForbiddenException(
+                            'This settlement returns money to the guest. Ask a Manager to settle it.',
+                        );
+                    }
+                    $method = (string)($refund['method'] ?? '');
+                    if (!in_array($method, self::REFUND_METHODS, true)) {
+                        throw new RuntimeException(
+                            'This settlement returns ' . number_format($overhang, 2) . ' to the guest. Choose how: '
+                            . implode(', ', self::REFUND_METHODS) . '.',
+                        );
+                    }
+                    if (trim((string)$context->reason) === '') {
+                        throw new RuntimeException('A reason is needed to return money to the guest.');
+                    }
+                } else {
+                    // Before any receipt number is taken.
+                    $this->assertDepositsCovered($locked);
+                }
 
                 /** @var \App\Model\Table\ReceiptSeriesTable $series */
                 $series = TableRegistry::getTableLocator()->get('ReceiptSeries');
@@ -443,21 +511,71 @@ class InvoicesTable extends Table
                 }
                 $locked->set('status', 'settled');
                 $locked->set('settled_at', DateTime::now());
+                if ($overhang > 0) {
+                    $locked->set('credit_overhang', $overhang);
+                }
                 $this->saveOrFail($locked);
+                $changes = ['status' => ['open', 'settled']];
+                $columns = [
+                    // The balance paid now: the total less deposits already applied (all of it when none).
+                    'amount' => max(0.0, $due),
+                    'total_after' => $locked->total,
+                    'invoice_number' => $locked->invoice_number,
+                    'or_number' => $locked->or_number,
+                ];
+                if ($replacement) {
+                    [$changes, $columns] = $this->replacementSettlement($locked, $changes, $columns, $overhang);
+                }
                 $this->events()->record($context, InvoiceEventsTable::SETTLED, $locked, [
-                    'changes' => ['status' => ['open', 'settled']],
-                    'columns' => [
-                        // The balance paid now: the total less deposits already applied (all of it when none).
-                        'amount' => round((float)$locked->total - $this->deposits()->appliedTo($locked), 2),
-                        'total_after' => $locked->total,
-                        'invoice_number' => $locked->invoice_number,
-                        'or_number' => $locked->or_number,
-                    ],
+                    'changes' => $changes,
+                    'columns' => $columns,
                 ]);
+                if ($overhang > 0) {
+                    $this->refund(
+                        $context,
+                        $locked,
+                        $overhang,
+                        (string)$refund['method'],
+                        InvoiceEventsTable::REFUNDED,
+                        isset($refund['key']) && $refund['key'] !== '' ? (string)$refund['key'] : null,
+                        ['void_settlement' => true],
+                    );
+                }
 
                 return $locked;
             },
         );
+    }
+
+    /**
+     * What the settled event of a replacement adds (VN6, VN12): the difference it ended with, set against
+     * the one the approver saw, and the credit it could not use.
+     *
+     * @param array<string, mixed> $changes Event changes so far.
+     * @param array<string, mixed> $columns Event columns so far.
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    private function replacementSettlement(Invoice $invoice, array $changes, array $columns, float $overhang): array
+    {
+        $original = $this->find()->where(['id' => $invoice->replaces_invoice_id])->first();
+        $actual = $original === null ? 0.0 : round($this->grossOf($invoice) - $this->grossOf($original), 2);
+        $changes['replaces_invoice_id'] = (int)$invoice->replaces_invoice_id;
+        $changes['difference'] = $actual;
+        if ($overhang > 0) {
+            $changes['credit_overhang'] = $overhang;
+        }
+        $columns['difference'] = $actual;
+        $request = TableRegistry::getTableLocator()->get('InvoiceVoidRequests')
+            ->find()->where(['replacement_invoice_id' => $invoice->id])->first();
+        if ($request !== null) {
+            $intended = round((float)$request->intended_difference, 2);
+            $changes['intended_difference'] = $intended;
+            if (abs($actual - $intended) > 0.004) {
+                $changes['difference_differs_from_intended'] = true;
+            }
+        }
+
+        return [$changes, $columns];
     }
 
     /**

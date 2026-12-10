@@ -76,6 +76,13 @@ class FinanceController extends AppController
             $ymd = $day->format('Y-m-d');
             $f = $money->figuresOn($ymd);
             $late = $money->lateDeposits(BusinessTime::startOf($ymd), BusinessTime::endOf($ymd));
+            // Void & Reissue (V9): receipts cancelled that day stay visible in the file.
+            $voided = $this->fetchTable('Invoices')->find()->where([
+                'property_id' => $propertyId,
+                'voided_at >=' => BusinessTime::startOf($ymd),
+                'voided_at <' => BusinessTime::endOf($ymd),
+            ]);
+            $orsCancelled = (clone $voided)->where(['or_cancelled_at IS NOT' => null])->count();
             $cells[] = [
                 $day->format('Y-m-d'),
                 round((float)$f['collected']['invoices']['total'], 2),
@@ -86,13 +93,16 @@ class FinanceController extends AppController
                 round((float)$f['net'], 2),
                 round((float)array_sum(array_column($late['recorded_later'], 'amount')), 2),
                 round((float)array_sum(array_column($late['voided_later'], 'amount')), 2),
+                $voided->count(),
+                $orsCancelled,
             ];
             $day = $day->addDays(1);
         }
 
         return $this->respondWithCsv('collections', $range, [
             'Day', 'Collected (invoices)', 'Collected (POS)', 'Collected (deposits)', 'Collected', 'Refunded',
-            'Net collected', 'Deposits recorded later', 'Deposits voided later',
+            'Net collected', 'Deposits recorded later', 'Deposits voided later', 'Invoices voided',
+            'Official receipts cancelled',
         ], $cells);
     }
 

@@ -34,13 +34,12 @@ final class InvoiceVoids
         int $propertyId,
         int $invoiceId,
         float $intendedTotal,
-        float $intendedDifference,
     ): InvoiceVoidRequest {
         $invoices = TableRegistry::getTableLocator()->get('Invoices');
         $requests = TableRegistry::getTableLocator()->get('InvoiceVoidRequests');
 
         return $invoices->getConnection()->transactional(
-            function () use ($context, $propertyId, $invoiceId, $intendedTotal, $intendedDifference, $invoices, $requests) {
+            function () use ($context, $propertyId, $invoiceId, $intendedTotal, $invoices, $requests) {
                 $peek = $invoices->find()
                     ->where(['Invoices.id' => $invoiceId, 'Invoices.property_id' => $propertyId])->first();
                 if ($peek === null) {
@@ -65,6 +64,8 @@ final class InvoiceVoids
                 if ($requests->exists(['invoice_id' => $invoice->id, 'open_flag' => 1])) {
                     throw new RuntimeException('A void is already requested for this invoice.');
                 }
+                // Worked out here, never taken from the client: the corrected gross less what #A billed.
+                $intendedDifference = round($intendedTotal - $invoices->grossOf($invoice), 2);
                 /** @var \App\Model\Entity\InvoiceVoidRequest $request */
                 $request = $requests->newEmptyEntity();
                 $request->patch([

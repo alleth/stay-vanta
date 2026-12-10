@@ -7,6 +7,7 @@ use App\Auth\Permissions;
 use App\Auth\RoleDefinitions;
 use App\Event\EventContext;
 use App\Model\BusinessTime;
+use App\Model\Finance\Collections;
 use App\Model\Subscription;
 use Cake\Database\Connection;
 use Cake\I18n\DateTime;
@@ -570,5 +571,223 @@ class InvoiceVoidsApiTest extends TestCase
         $this->assertResponseCode(403);
         $this->callAs($this->higherToken, 'GET', '/api/invoice-voids');
         $this->assertResponseOk($this->body());
+    }
+
+    /**
+     * Void the settled invoice and return the replacement (#B), approved by the higher person.
+     */
+    private function voidedReplacement(string $name = 'Vera Cruz', float $deposit = 0.0): array
+    {
+        $invoice = $this->settledInvoice($name, $deposit);
+        $this->approve($this->requested($invoice['invoice']), $this->higherToken);
+        $this->assertResponseOk($this->body());
+
+        return $invoice + ['replacement' => (int)$this->responseJson()['replacement']['id']];
+    }
+
+    private function addToReplacement(int $invoiceId, float $amount): void
+    {
+        $invoices = $this->getTableLocator()->get('Invoices');
+        $invoices->addLine(
+            EventContext::system($this->propertyId, 'test', 'Test correction'),
+            $invoices->get($invoiceId),
+            'Correction',
+            $amount,
+            'manual',
+            0,
+        );
+    }
+
+    private function figures(): array
+    {
+        return (new Collections($this->propertyId))->figuresOn(BusinessTime::today()->format('Y-m-d'));
+    }
+
+    private function settleReplacement(int $invoiceId, ?string $token = null, array $data = []): void
+    {
+        $this->callAs($token ?? $this->adminToken, 'POST', "/api/invoices/$invoiceId/settle", $data);
+    }
+
+    public function testTheRequestDifferenceIsWorkedOutHereNotTakenFromTheClient(): void
+    {
+        $id = $this->settledInvoice()['invoice'];
+        $this->requestVoid($id, null, ['intended_total' => 1500, 'intended_difference' => 999]);
+        $this->assertResponseCode(201, $this->body());
+        $this->assertEquals(-500, $this->responseJson()['void_request']['intended_difference']);
+        $event = $this->getTableLocator()->get('InvoiceEvents')->find()
+            ->where(['invoice_id' => $id, 'event_type' => 'void_requested'])->firstOrFail();
+        $this->assertEquals(-500, $event->difference);
+    }
+
+    public function testSettlingTheReplacementCollectsOnlyTheDifference(): void
+    {
+        $invoice = $this->voidedReplacement();
+        $b = $invoice['replacement'];
+        $this->addToReplacement($b, 300);
+        $this->settleReplacement($b);
+        $this->assertResponseOk($this->body());
+        $this->assertSame('settled', $this->responseJson()['invoice']['status']);
+        $event = $this->getTableLocator()->get('InvoiceEvents')->find()
+            ->where(['invoice_id' => $b, 'event_type' => 'settled'])->firstOrFail();
+        $this->assertEquals(300, $event->amount);
+        $this->assertEquals(300, $event->difference);
+        $changes = is_array($event->changes) ? $event->changes : json_decode((string)$event->changes, true);
+        $this->assertTrue($changes['difference_differs_from_intended'], 'the approver saw -200');
+        $this->assertEquals(2300, $this->figures()['collected']['total'], 'the original 2000 on its day, the 300 now');
+        $this->assertEquals(0, $this->figures()['refunded']['total']);
+    }
+
+    public function testAZeroSettlementCollectsNothingAndRefundsNothing(): void
+    {
+        $b = $this->voidedReplacement()['replacement'];
+        $this->settleReplacement($b);
+        $this->assertResponseOk($this->body());
+        $replacement = $this->getTableLocator()->get('Invoices')->get($b);
+        $this->assertSame('settled', $replacement->status);
+        $this->assertEquals(0, $replacement->credit_overhang ?? 0);
+        $this->assertEquals(2000, $this->figures()['collected']['total']);
+        $this->assertSame(0, $this->getTableLocator()->get('InvoiceEvents')->find()
+            ->where(['invoice_id' => $b, 'event_type' => 'refunded'])->count());
+        $this->settleReplacement($b);
+        $this->assertResponseCode(400, 'a second settle is refused');
+    }
+
+    public function testAnOverpaidReplacementSettlesAtZeroAndReturnsTheDifference(): void
+    {
+        $settler = $this->holder($this->propertyId, 'settler', [Permissions::FINANCE_INVOICE_SETTLE]);
+        $b = $this->voidedReplacement()['replacement'];
+        $this->addToReplacement($b, -300);
+        $this->assertEquals(-300, $this->getTableLocator()->get('Invoices')->get($b)->total);
+        $this->callAs($this->adminToken, 'GET', '/api/finance/collections');
+        $this->assertResponseOk($this->body());
+
+        // A settler who may not refund is refused and the invoice stays open.
+        $this->settleReplacement($b, $settler, ['method' => 'cash', 'reason' => 'Correction of the folio']);
+        $this->assertResponseCode(403, $this->body());
+        $this->assertStringContainsString('Ask a Manager', $this->body());
+        $this->assertSame('open', $this->getTableLocator()->get('Invoices')->get($b)->status);
+
+        // The Manager must say how and why.
+        $this->settleReplacement($b);
+        $this->assertResponseCode(400);
+        $this->settleReplacement($b, null, ['method' => 'cash']);
+        $this->assertResponseCode(400, 'a reason is needed');
+        $this->settleReplacement($b, null, ['method' => 'cash', 'reason' => 'Correction of the folio', 'refund_key' => 'rk-' . uniqid()]);
+        $this->assertResponseOk($this->body());
+        $replacement = $this->getTableLocator()->get('Invoices')->get($b);
+        $this->assertSame('settled', $replacement->status);
+        $this->assertEquals(300, $replacement->credit_overhang);
+        $refund = $this->getTableLocator()->get('InvoiceEvents')->find()
+            ->where(['invoice_id' => $b, 'event_type' => 'refunded'])->firstOrFail();
+        $this->assertEquals(-300, $refund->amount);
+        $figures = $this->figures();
+        $this->assertEquals(2000, $figures['collected']['total'], 'nothing negative is collected');
+        $this->assertEquals(300, $figures['refunded']['total']);
+        $this->assertEquals(0, $this->getTableLocator()->get('Invoices')->refundable($replacement));
+    }
+
+    public function testAChainKeepsTheCashAccountAfterAnOverpayment(): void
+    {
+        $b = $this->voidedReplacement()['replacement'];
+        $this->addToReplacement($b, -300);
+        $this->settleReplacement($b, null, ['method' => 'cash', 'reason' => 'Correction of the folio']);
+        $this->assertResponseOk($this->body());
+        $this->approve($this->requested($b), $this->higherToken);
+        $this->assertResponseOk($this->body());
+        $c = (int)$this->responseJson()['replacement']['id'];
+        $invoices = $this->getTableLocator()->get('Invoices');
+        $replacement = $invoices->get($c);
+        $this->assertEquals(0, $replacement->total, 'the refund of 300 is credited back in the new credit line');
+        $credits = $this->getTableLocator()->get('InvoiceLines')->find()
+            ->where(['invoice_id' => $c, 'source_type' => 'void_credit'])->all()->extract('amount')->toList();
+        $this->assertEqualsCanonicalizing([-2000.0, 300.0], array_map('floatval', $credits));
+        $figures = $this->figures();
+        $this->assertEquals($invoices->grossOf($replacement), $figures['collected']['total'] - $figures['refunded']['total']);
+        $this->assertEquals(1700, $invoices->grossOf($replacement));
+    }
+
+    public function testAVoidCreditCannotBeReversedByHand(): void
+    {
+        $b = $this->voidedReplacement()['replacement'];
+        $credit = $this->getTableLocator()->get('InvoiceLines')->find()
+            ->where(['invoice_id' => $b, 'source_type' => 'void_credit'])->firstOrFail();
+        $this->callAs($this->adminToken, 'POST', "/api/invoices/$b/lines/{$credit->id}/reverse", ['reason' => 'Trying to undo it']);
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('credit', $this->body());
+    }
+
+    public function testAnOpenReplacementWithMoreCreditThanLinesOwesNothing(): void
+    {
+        $b = $this->voidedReplacement()['replacement'];
+        $this->addToReplacement($b, -300);
+        $this->callAs($this->adminToken, 'GET', "/api/invoices/$b");
+        $invoice = $this->responseJson()['invoice'];
+        $this->assertEquals(0, $invoice['balance_due']);
+        $this->assertEquals(300, $invoice['refund_due']);
+        $this->assertEquals(0, (new Collections($this->propertyId))->outstanding()['total']);
+    }
+
+    public function testTheCancelledReceiptStaysInTheExports(): void
+    {
+        $id = $this->settledInvoice()['invoice'];
+        $this->getTableLocator()->get('Invoices')->updateAll(['invoice_number' => 'SI-100', 'or_number' => 'OR-100'], ['id' => $id]);
+        $this->approve($this->requested($id), $this->higherToken);
+        $this->assertResponseOk($this->body());
+        $range = 'from=' . $this->day(0) . '&to=' . $this->day(0);
+        $this->callAs($this->adminToken, 'GET', "/api/invoices/export?$range");
+        $this->assertResponseOk();
+        $csv = $this->body();
+        $this->assertStringContainsString('OR cancelled', $csv);
+        $this->assertStringContainsString('OR-100', $csv);
+        $this->assertStringContainsString('Voided', $csv);
+        $this->assertStringContainsString('Replacement', $csv);
+        $this->callAs($this->adminToken, 'GET', "/api/finance/collections/export?$range");
+        $this->assertResponseOk();
+        $this->assertStringContainsString('Official receipts cancelled', $this->body());
+        $this->assertMatchesRegularExpression('/' . $this->day(0) . ',.*,1,1\s*$/m', $this->body());
+    }
+
+    public function testAPendingVoidShowsOnTheReplacement(): void
+    {
+        $b = $this->voidedReplacement()['replacement'];
+        $this->settleReplacement($b);
+        $this->assertResponseOk($this->body());
+        $this->requested($b);
+        $this->callAs($this->higherToken, 'GET', "/api/invoices/$b");
+        $void = $this->responseJson()['invoice']['void'];
+        $this->assertSame('replacement', $void['state']);
+        $this->assertTrue($void['pending']);
+        $this->callAs($this->higherToken, 'GET', '/api/invoices');
+        $row = array_values(array_filter($this->responseJson()['invoices'], fn($i) => (int)$i['id'] === $b))[0];
+        $this->assertTrue($row['void_pending']);
+    }
+
+    public function testApprovalWaitsForAnotherHolderOfTheDeposit(): void
+    {
+        $invoice = $this->settledInvoice('Dina Ramos', 500.0);
+        $request = $this->requested($invoice['invoice']);
+        $this->whileAnotherHolds(
+            [['SELECT id FROM deposits WHERE reservation_id = ? FOR UPDATE', [$invoice['reservation']]]],
+            function () use ($request): void {
+                $this->approve($request, $this->higherToken);
+            },
+        );
+        $this->assertResponseOk($this->body());
+        $deposit = $this->getTableLocator()->get('Deposits')->find()->where(['reservation_id' => $invoice['reservation']])->firstOrFail();
+        $this->assertSame((int)$this->responseJson()['replacement']['id'], (int)$deposit->applied_invoice_id);
+    }
+
+    public function testAReplacementWithADepositAndAnOverpaymentKeepsTheDepositRefundable(): void
+    {
+        $b = $this->voidedReplacement('Dina Ramos', 500.0)['replacement'];
+        $this->addToReplacement($b, -200);
+        $replacement = $this->getTableLocator()->get('Invoices')->get($b);
+        // total = 2000 - 200 - 1500 = 300; the 500 deposit covers it and 200 goes back.
+        $this->assertEquals(300, $replacement->total);
+        $this->settleReplacement($b, null, ['method' => 'cash', 'reason' => 'Correction of the folio']);
+        $this->assertResponseOk($this->body());
+        $settled = $this->getTableLocator()->get('Invoices')->get($b);
+        $this->assertEquals(200, $settled->credit_overhang);
+        $this->assertEquals(500, $this->getTableLocator()->get('Invoices')->refundable($settled) + 0, 'the deposit stays refundable');
     }
 }

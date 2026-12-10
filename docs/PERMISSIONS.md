@@ -194,10 +194,10 @@ only, P15); the approval is then flagged `self_approved`. Quantities only: nothi
 | `GET /finance/collections` | `finance.collections.view` | A month or date range also needs `finance.collections.view_range` |
 | `GET /finance/summary`, `GET /finance/seasonality` | `finance.analytics.view` | |
 | `GET /invoices`, `GET /invoices/{id}`, `GET /receipt-series` | `finance.invoice.view` | Booklets are listed to settle against |
-| `POST /invoices/{id}/settle` | `finance.invoice.settle` | Locked, recorded once; a second settle is 400 |
+| `POST /invoices/{id}/settle` | `finance.invoice.settle` | Locked, recorded once; a second settle is 400. A replacement invoice (Void & Reissue) that settles below zero also returns the overpayment: it needs `finance.invoice.refund` too (403 "Ask a Manager to settle it."), a `method` and a `reason` |
 | `POST /reservations/{id}/reverse-room-charge` | `finance.invoice.reverse` | Front Desk's Reverse room charge: needs `reason`; open invoice only |
 | `POST /invoices/{id}/lines/{lineId}/reverse` | `finance.invoice.reverse` | Needs `reason`; open invoices only (build step 6) |
-| `POST /invoices/{id}/void-request` | `finance.invoice.void_request` | Needs `reason` (15+ characters), `intended_total`, `intended_difference`; a settled room-charge invoice with no request pending (Void & Reissue VN1). Held by no role yet |
+| `POST /invoices/{id}/void-request` | `finance.invoice.void_request` | Needs `reason` (15+ characters) and `intended_total` (the difference is worked out by the server); a settled room-charge invoice with no request pending (Void & Reissue VN1). Held by no role yet |
 | `POST /invoices/{id}/void-withdraw` | `finance.invoice.void_request` | Needs `reason` (5+); only the person who asked |
 | `GET /invoice-voids` | `finance.invoice.void_view` (or `void_approve`) | Pending and history; each row says what the caller could do (`my_basis`) |
 | `POST /invoice-voids/{id}/approve`, `POST /invoice-voids/{id}/reject` | `finance.invoice.void_approve` | Elevated (reason; 15+ and `confirm_self_approval` when approving your own). Approve voids the invoice and opens its replacement in one transaction; the order is HIGHER, then PEER (after 3 days if a higher approver exists), then self (flagged). Held by no role yet |

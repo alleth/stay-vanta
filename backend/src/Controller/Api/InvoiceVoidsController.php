@@ -24,7 +24,7 @@ use RuntimeException;
 class InvoiceVoidsController extends AppController
 {
     /**
-     * POST /api/invoices/{id}/void-request {reason, intended_total, intended_difference}
+     * POST /api/invoices/{id}/void-request {reason, intended_total} (the difference is worked out here)
      * (finance.invoice.void_request) → 201 {void_request}. The reason is at least 15 characters; the
      * invoice must be a settled room-charge invoice with no request pending.
      */
@@ -36,9 +36,8 @@ class InvoiceVoidsController extends AppController
         $this->requireReason(InvoiceVoids::REASON_MIN);
         $data = (array)$this->request->getData();
         $total = $this->amountFrom($data['intended_total'] ?? null, 'intended_total');
-        $difference = $this->amountFrom($data['intended_difference'] ?? null, 'intended_difference');
         try {
-            $request = InvoiceVoids::request($this->eventContext(), $propertyId, $id, $total, $difference);
+            $request = InvoiceVoids::request($this->eventContext(), $propertyId, $id, $total);
         } catch (HttpException $e) {
             throw $e;
         } catch (RuntimeException $e) {
