@@ -333,6 +333,7 @@ class OvertimeController extends AppController
                     'work_date' => $day,
                     'status IN' => OvertimeRequestsTable::ACTIVE,
                 ])->epilog('FOR UPDATE')->first();
+                $this->refuseFrozenDay($propertyId, $staffId, $day, $onBehalf);
                 if ($active !== null) {
                     return ['duplicate' => (int)$active->id];
                 }
@@ -432,7 +433,7 @@ class OvertimeController extends AppController
 
     /**
      * The day a request names must be one the person worked here, inside the filing window (or
-     * today or tomorrow for a planned one), and not in a submitted or approved period.
+     * today or tomorrow for a planned one). The frozen-period check is refuseFrozenDay(), after the locks.
      *
      * @param array{filing_days: int, threshold_hours: float|null, requires_approval: bool, version: int|null} $settings
      */
@@ -462,6 +463,14 @@ class OvertimeController extends AppController
                 );
             }
         }
+    }
+
+    /**
+     * 400 when the day is in a submitted or approved period. Takes the timesheet row
+     * `FOR UPDATE`, so it comes after the request rows are locked (person, request, timesheet).
+     */
+    private function refuseFrozenDay(int $propertyId, int $staffId, string $day, bool $onBehalf): void
+    {
         if (Timekeeping::frozenBy($propertyId, $staffId, $day, true) !== null) {
             throw new BadRequestException(
                 $onBehalf ? 'Reopen the timesheet first.' : 'Ask a manager to reopen the timesheet first.',
@@ -619,9 +628,9 @@ class OvertimeController extends AppController
         }
 
         return [[
-            'work_date' => (string)$day,
+            'work_date' => is_string($day) ? $day : '',
             'hours' => $number === null ? 0.0 : round($number, 2),
-            'kind' => (string)$kind,
+            'kind' => is_string($kind) ? $kind : OvertimeRequestsTable::WORKED,
             'note' => is_string($note) && trim($note) !== '' ? trim($note) : null,
             'refiled_from_id' => $refiled === null ? null : (int)$refiled,
         ], $errors];
@@ -835,7 +844,11 @@ class OvertimeController extends AppController
         if ($value === null || $value === '') {
             return null;
         }
-        if (!is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}\z/', $value) !== 1) {
+        if (
+            !is_string($value)
+            || preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $value, $m) !== 1
+            || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])
+        ) {
             throw new BadRequestException("{$name} must be a YYYY-MM-DD date.");
         }
 

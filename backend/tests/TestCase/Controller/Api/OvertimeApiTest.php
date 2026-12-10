@@ -24,6 +24,7 @@ use Cake\TestSuite\TestCase;
 class OvertimeApiTest extends TestCase
 {
     use ApiScenarioTrait;
+    use HoldsALockTrait;
     use IntegrationTestTrait;
     use LocatorAwareTrait;
 
@@ -285,6 +286,7 @@ class OvertimeApiTest extends TestCase
         $id = $row['id'];
         $this->call($this->managerToken, 'POST', "/api/overtime/$id/approve", ['version' => 7]);
         $this->assertResponseCode(409, 'stale');
+        $this->assertArrayNotHasKey('existing_id', $this->responseJson(), 'a stale version is not a duplicate day');
         $approved = $this->call($this->managerToken, 'POST', "/api/overtime/$id/approve", ['version' => 1])['overtime'];
         $this->assertResponseOk($this->body());
         $this->assertSame(['approved', 2, $this->managerId], [$approved['status'], $approved['version'], $approved['decided_by']['id']]);
@@ -522,6 +524,135 @@ class OvertimeApiTest extends TestCase
         $this->assertResponseCode(403);
         $this->call($this->managerToken, 'POST', "/api/overtime/{$row['id']}/approve", ['version' => 1]);
         $this->assertResponseCode(403);
+        $this->call($this->staffToken, 'POST', '/api/overtime', ['work_date' => $this->daysAgo(2), 'hours' => 1]);
+        $this->assertResponseCode(403);
+        $this->call($this->managerToken, 'POST', '/api/overtime/file-on-behalf', [
+            'staff_id' => $this->staffId, 'work_date' => $this->daysAgo(2), 'hours' => 1, 'reason' => 'Forgot to file',
+        ]);
+        $this->assertResponseCode(403);
         $this->assertSame('pending', $this->getTableLocator()->get('OvertimeRequests')->get($row['id'])->status);
+        $this->assertSame(1, $this->getTableLocator()->get('OvertimeRequests')->find()->where(['property_id' => $this->propertyId])->count());
+    }
+
+    public function testASupportSessionIsReadOnly(): void
+    {
+        $this->callAs($this->platformToken, 'POST', '/api/platform/support-sessions', [
+            'property_id' => $this->propertyId, 'reason' => 'Checking an overtime question',
+        ]);
+        $this->assertResponseCode(201);
+        $this->call($this->platformToken, 'POST', '/api/overtime', ['work_date' => $this->day, 'hours' => 1]);
+        $this->assertResponseCode(403);
+        $this->call($this->platformToken, 'POST', '/api/overtime/file-on-behalf', [
+            'staff_id' => $this->staffId, 'work_date' => $this->day, 'hours' => 1, 'reason' => 'Checking',
+        ]);
+        $this->assertResponseCode(403);
+        $this->assertSame(0, $this->getTableLocator()->get('OvertimeRequests')->find()->where(['property_id' => $this->propertyId])->count());
+    }
+
+    public function testBadDatesAndTypesAreRefusedNotCrashed(): void
+    {
+        foreach (['/api/overtime?from=2026-02-31', '/api/overtime?to=2026-13-01', '/api/overtime/day?date=2026-02-31'] as $url) {
+            $this->call($this->managerToken, 'GET', $url);
+            $this->assertResponseCode(400, $url);
+        }
+        foreach ([['work_date' => ['2026-12-01']], ['kind' => ['worked']], ['hours' => [1]], ['note' => ['x']], ['work_date' => '2026-02-31']] as $override) {
+            $this->call($this->staffToken, 'POST', '/api/overtime', $override + ['work_date' => $this->day, 'hours' => 1]);
+            $this->assertResponseCode(422, json_encode($override));
+        }
+    }
+
+    public function testTheListFiltersByDayRange(): void
+    {
+        $older = $this->daysAgo(2);
+        $this->worked($this->staffId, $older, 8, 18);
+        $a = $this->file($this->staffToken);
+        $b = $this->file($this->staffToken, 1.0, $older);
+        $this->call($this->managerToken, 'POST', "/api/overtime/{$b['id']}/decline", ['version' => 1, 'reason' => 'Not needed']);
+        $one = $this->call($this->managerToken, 'GET', "/api/overtime?from={$this->day}&to={$this->day}");
+        $this->assertSame([$a['id']], array_column($one['overtime'], 'id'));
+        $this->assertSame([1, 0], [$one['counts_by_status']['pending'], $one['counts_by_status']['declined']]);
+        $two = $this->call($this->managerToken, 'GET', "/api/overtime?from=$older&to=$older");
+        $this->assertSame([$b['id']], array_column($two['overtime'], 'id'));
+        $this->assertSame([0, 1], [$two['counts_by_status']['pending'], $two['counts_by_status']['declined']]);
+        $both = $this->call($this->managerToken, 'GET', "/api/overtime?from=$older&to={$this->day}");
+        $this->assertSame([$a['id'], $b['id']], array_column($both['overtime'], 'id'));
+        $this->assertSame([], $this->call($this->managerToken, 'GET', '/api/overtime?from=' . BusinessTime::todayString())['overtime']);
+    }
+
+    public function testThePreparerNeverDeclinesOrRevokesWhatTheyFiledForSomeone(): void
+    {
+        $this->worked($this->peerId, $this->day, 8, 18);
+        $first = $this->call($this->managerToken, 'POST', '/api/overtime/file-on-behalf', [
+            'staff_id' => $this->peerId, 'work_date' => $this->day, 'hours' => 1, 'reason' => 'Peer forgot to file',
+        ])['overtime'];
+        $this->call($this->managerToken, 'POST', "/api/overtime/{$first['id']}/decline", ['version' => 1, 'reason' => 'Changed my mind']);
+        $this->assertResponseCode(403);
+        $this->call($this->secondToken, 'POST', "/api/overtime/{$first['id']}/approve", ['version' => 1]);
+        $this->assertResponseOk($this->body());
+        $this->call($this->managerToken, 'POST', "/api/overtime/{$first['id']}/revoke", ['version' => 2, 'reason' => 'Changed my mind']);
+        $this->assertResponseCode(403);
+        $row = $this->getTableLocator()->get('OvertimeRequests')->get($first['id']);
+        $this->assertSame(['approved', 2], [$row->status, (int)$row->version]);
+        $this->assertSame(['filed_on_behalf', 'approved'], $this->eventTypes($first['id']));
+    }
+
+    public function testTwoApprovalsOfOneRequestApproveOnce(): void
+    {
+        $row = $this->file($this->staffToken);
+        $this->whileAnotherHolds(
+            [
+                ['SELECT id FROM overtime_requests WHERE id = ? FOR UPDATE', [$row['id']]],
+                ["UPDATE overtime_requests SET status = 'approved', version = 2, decided_by = ?, decided_at = NOW() WHERE id = ?", [$this->userIdFor($this->secondToken), $row['id']]],
+            ],
+            function () use ($row): void {
+                $this->call($this->managerToken, 'POST', "/api/overtime/{$row['id']}/approve", ['version' => 1]);
+            },
+        );
+        $this->assertResponseCode(409);
+        $this->assertArrayNotHasKey('existing_id', $this->responseJson());
+        $this->assertSame(['filed'], $this->eventTypes($row['id']), 'the loser recorded nothing');
+        $this->assertSame($this->userIdFor($this->secondToken), (int)$this->getTableLocator()->get('OvertimeRequests')->get($row['id'])->decided_by);
+    }
+
+    public function testTwoFilingsOfOneDayFileOnce(): void
+    {
+        $this->whileAnotherHolds(
+            [
+                ['SELECT id FROM users WHERE id = ? FOR UPDATE', [$this->staffId]],
+                [
+                    "INSERT INTO overtime_requests (property_id, staff_id, work_date, hours, kind, status, filed_by, version, auto_approved, created, modified) VALUES (?, ?, ?, 2, 'worked', 'pending', ?, 1, 0, NOW(), NOW())",
+                    [$this->propertyId, $this->staffId, $this->day, $this->staffId],
+                ],
+            ],
+            function (): void {
+                $this->call($this->staffToken, 'POST', '/api/overtime', ['work_date' => $this->day, 'hours' => 2]);
+            },
+        );
+        $this->assertResponseCode(409);
+        $existing = $this->getTableLocator()->get('OvertimeRequests')->find()->where(['staff_id' => $this->staffId])->all()->toList();
+        $this->assertCount(1, $existing);
+        $this->assertSame((int)$existing[0]->id, $this->responseJson()['existing_id']);
+        $this->assertSame([], $this->eventTypes((int)$existing[0]->id), 'the loser recorded nothing');
+    }
+
+    public function testFilingAndApprovingRaceASubmittedTimesheet(): void
+    {
+        $pending = $this->file($this->staffToken, 1.0);
+        $this->worked($this->staffId, $this->daysAgo(2), 8, 18);
+        $sheet = "INSERT INTO timesheets (property_id, user_id, period_start, period_end, status, submitted_at, submitted_by, version, created, modified) VALUES (?, ?, ?, ?, 'submitted', NOW(), ?, 1, NOW(), NOW())";
+        $params = [$this->propertyId, $this->staffId, $this->daysAgo(5), BusinessTime::todayString(), $this->staffId];
+        $this->whileAnotherHolds(
+            [['SELECT id FROM users WHERE id = ? FOR UPDATE', [$this->staffId]], [$sheet, $params]],
+            function (): void {
+                $this->call($this->staffToken, 'POST', '/api/overtime', ['work_date' => $this->daysAgo(2), 'hours' => 1]);
+            },
+        );
+        $this->assertResponseCode(400);
+        $this->assertStringContainsString('reopen the timesheet', $this->body());
+        $this->assertSame(1, $this->getTableLocator()->get('OvertimeRequests')->find()->where(['staff_id' => $this->staffId])->count());
+        // The sheet is in now: the pending request cannot be approved inside it.
+        $this->call($this->managerToken, 'POST', "/api/overtime/{$pending['id']}/approve", ['version' => 1]);
+        $this->assertResponseCode(400);
+        $this->assertSame(['filed'], $this->eventTypes($pending['id']));
     }
 }
