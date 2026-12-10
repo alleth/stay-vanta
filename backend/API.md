@@ -357,9 +357,10 @@ Reading it:
   change to a count needs its `version` (409 when stale; a repeat is 400).
   - `GET /api/stock-counts[?status=all|open|submitted|approved|void&page=]` → `{counts, counts_by_status, total,
     page}`. A count: `{id, status, scope_category_id, scope_category, note, started_by, started_at, submitted_by,
-    submitted_at, decided_by, decided_at, lines_total, lines_counted, approval_required, rejection_reason, version,
+    submitted_at, decided_by, decided_at, lines_total, lines_counted, approval_required, rejection_reason, self_approved, version,
     created, modified}` (people are `{id, name}`). `differences` (lines whose count differs) is **left out, not
-    null**, for anyone who cannot approve until the count is approved.
+    null**, for anyone who cannot approve until the count is approved. `self_approved` is `null` until the count
+    is approved, then `true` when it was approved by someone who counted it (the property switch was off), else `false`.
   - `POST /api/stock-counts {scope_category_id?, note?}` → 201 `{count, lines}`. Makes a line for every live item
     in scope (a category and its sub-categories, or the whole property); an item with live sub-items gets a line only while it
     still holds stock of its own (draft 5), and its sub-items are counted one by one. 409 while another count is open or submitted, 400 with no items.

@@ -355,6 +355,8 @@ class StockCountsApiTest extends TestCase
         $this->assertResponseOk((string)$this->_response->getBody());
         $approved = $this->events($id, 'approved')[0];
         $this->assertFalse($approved->changes['self_approved']);
+        $this->callAs($this->admin2Token, 'GET', "/api/stock-counts/$id");
+        $this->assertFalse($this->responseJson()['count']['self_approved']);
     }
 
     public function testAnApproverWhoOnlyEditedALineIsAlsoRefused(): void
@@ -413,6 +415,10 @@ class StockCountsApiTest extends TestCase
         $this->approve($id, [['item_id' => $this->rice, 'category' => 'miscount']], $this->adminToken);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->assertTrue($this->events($id, 'approved')[0]->changes['self_approved']);
+        $this->callAs($this->adminToken, 'GET', "/api/stock-counts/$id");
+        $this->assertTrue($this->responseJson()['count']['self_approved']);
+        $this->callAs($this->adminToken, 'GET', '/api/stock-counts?status=all');
+        $this->assertTrue($this->responseJson()['counts'][0]['self_approved']);
 
         $this->callAs($this->adminToken, 'GET', '/api/operations/activity');
         $line = $this->feedLines();
@@ -626,6 +632,27 @@ class StockCountsApiTest extends TestCase
         $this->assertArrayHasKey($child, $byItem);
         $this->assertEquals(12, $byItem[$parent]['expected_quantity']);
         $this->assertEquals(0, $byItem[$child]['expected_quantity']);
+    }
+
+    /**
+     * Option A: approving a variance on a parent that holds stock moves only the parent. Its sub-item,
+     * counted as expected on its own line, is untouched, so nothing is counted twice.
+     */
+    public function testApprovingAVarianceOnAParentLeavesItsSubItemUntouched(): void
+    {
+        $parent = $this->item('Cooking oil', $this->foodCategory, 12);
+        $child = $this->item('Oil 1L', $this->foodCategory, 5, ['parent_id' => $parent]);
+        $started = $this->start(null, ['scope_category_id' => $this->foodCategory]);
+        $id = (int)$started['count']['id'];
+        $this->countAll($id, [$parent => 10, $child => 5]);
+        $this->submit($id);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->approve($id, [['item_id' => $parent, 'category' => 'spoiled']]);
+        $this->assertResponseOk((string)$this->_response->getBody());
+        $this->assertSame(10.0, $this->quantity($parent));
+        $this->assertSame(5.0, $this->quantity($child), 'the sub-item kept its own stock');
+        $this->assertCount(1, $this->movementsFor($parent));
+        $this->assertSame([], $this->movementsFor($child));
     }
 
     /**
