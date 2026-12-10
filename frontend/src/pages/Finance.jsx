@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Alert, Tab, Tabs } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { P } from '../auth/permissions'
@@ -9,6 +10,7 @@ import { Receivables } from '../components/finance/Receivables'
 import { InvoicesPanel } from '../components/finance/InvoicesPanel'
 import { FinanceAnalytics } from '../components/finance/FinanceAnalytics'
 import { ReceiptBooklets } from '../components/finance/ReceiptBooklets'
+import VoidsPanel from '../components/finance/VoidsPanel'
 import ExportButton from '../components/ExportButton'
 
 // Finance: the property's money — what was collected (Collections), what's
@@ -19,7 +21,9 @@ import ExportButton from '../components/ExportButton'
 export default function Finance() {
   const { can } = useAuth()
   const { propertyId } = useProperty()
-  const [tab, setTab] = useState('collections')
+  const [params] = useSearchParams()
+  const canVoids = can(P.FINANCE_INVOICE_VOID_VIEW) || can(P.FINANCE_INVOICE_VOID_APPROVE)
+  const [tab, setTab] = useState(() => (params.get('tab') === 'voids' && (can(P.FINANCE_INVOICE_VOID_VIEW) || can(P.FINANCE_INVOICE_VOID_APPROVE)) ? 'voids' : 'collections'))
   // The outstanding balance, for the Receivables tab's title and card;
   // re-read after an invoice is settled so the figure follows.
   const [outstanding, setOutstanding] = useState(null)
@@ -64,6 +68,11 @@ export default function Finance() {
           <ReceiptBooklets propertyId={propertyId} canManage={can(P.FINANCE_RECEIPT_SERIES_MANAGE)}
             canSeeHistory={can(P.SETTINGS_CHANGE_LOG_VIEW)} />
         </Tab>
+        {canVoids && (
+          <Tab eventKey="voids" title="Voids">
+            <VoidsPanel initialView={params.get('view') === 'review' && can(P.FINANCE_INVOICE_VOID_APPROVE) ? 'review' : 'pending'} />
+          </Tab>
+        )}
         {can(P.FINANCE_ANALYTICS_VIEW) && (
           <Tab eventKey="analytics" title="Analytics">
             <FinanceAnalytics />

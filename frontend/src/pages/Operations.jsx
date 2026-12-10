@@ -101,6 +101,10 @@ export default function Operations() {
   const openWorkOrders = frontDesk && can(P.ROOMS_WORKORDER_VIEW) ? () => navigate('/front-desk?tab=workorders') : null
 
   // Stock counts: only for people who may approve and open Inventory.
+  const openVoids = (can(P.FINANCE_INVOICE_VOID_APPROVE) || can(P.FINANCE_INVOICE_VOID_VIEW)) && canOpen(navItem('/finance'), { scope, can })
+    ? () => navigate('/finance?tab=voids') : null
+  const openVoidReview = can(P.FINANCE_INVOICE_VOID_APPROVE) && canOpen(navItem('/finance'), { scope, can })
+    ? () => navigate('/finance?tab=voids&view=review') : null
   const openCounts = can(P.INVENTORY_COUNT_APPROVE) && canOpen(navItem('/inventory'), { scope, can })
     ? () => navigate('/inventory?tab=counts') : null
 
@@ -150,7 +154,7 @@ export default function Operations() {
           {/* The action list comes first on every screen size. */}
           <AttentionPanel attention={data.attention} onPickGuests={pickGuests} onPickRooms={pickRooms}
             onOpenTime={openTime} onOpenApprovals={openApprovals}
-            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders} onOpenCounts={openCounts} onOpenOrders={openOrders}
+            onOpenHousekeeping={openHousekeeping} onOpenWorkOrders={openWorkOrders} onOpenCounts={openCounts} onOpenVoids={openVoids} onOpenVoidReview={openVoidReview} onOpenOrders={openOrders}
             onPickInventory={() => jumpTo(inventoryRef)}
             onOpenPos={canOpen(navItem('/pos'), { scope, can }) ? () => navigate('/pos') : null}
             onOpenHolds={canOpen(navItem('/front-desk'), { scope, can })
