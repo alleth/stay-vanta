@@ -52,6 +52,7 @@ final class RetentionRoutine
         GuestEventsTable::REGISTERED_DESPITE_MATCHES,
         GuestEventsTable::DETAILS_UPDATED,
         GuestEventsTable::DETAILS_COMPLETED,
+        GuestEventsTable::MERGE_RECEIVED,
     ];
 
     private const BATCH = 500;

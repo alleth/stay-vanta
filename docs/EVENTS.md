@@ -368,7 +368,7 @@ Guest records (final review G3, approved 2026-10-09 as GU1–GU5). Subject `gues
 `completeGuest()`), in the change's own transaction, under a `FOR UPDATE` lock on the guest row.
 Snapshot: `{guest_id, name}` only. `changes` keeps before/after values, contact details included
 (GU5): they fall under the retention routine when it's built (G5), which clears values, never events.
-**Only renames and look-alike overrides are indexed** for the feed (`FEED_TYPES`, GU4). Read by
+**Only renames, look-alike overrides and the three merge types are indexed** for the feed (`FEED_TYPES`, GU4, A7). Read by
 Managers only (`GET /guests/{id}/history`, `guests.guest.view_history`, GU1).
 
 | Event type | Requires reason | Reason grace | Recorded when |
@@ -379,6 +379,9 @@ Managers only (`GET /guests/{id}/history`, `guests.guest.view_history`, GU1).
 | `renamed` | yes | | The full name changed (GU2): past invoices show the guest's current name |
 | `details_completed` | | | A booking filled empty fields on a returning guest (never overwrites): field => after |
 | `imported` | | | Import: one per guest from before G3, at its own `created`, **no actor**; `snapshot.changed_since_registration` when `modified` is later |
+| `merged_away` | yes | | A7: this guest was merged into another (`guests.guest.merge`): `changes.into` = `{id, name}`, `changes.kept` = field => `filled` \| `survivor` \| `retired` |
+| `merge_received` | yes | | A7: another guest was merged into this one: `changes.from` = `{id, name}`, and field => before/after for each field the merge wrote (contact values included: retention clears them like `details_updated`) |
+| `unmerged` | yes | | A7: a merge was undone (`guests.guest.unmerge`): `changes.from`, `restored` and `left_as_is` (field names only); what came back onto the survivor is its own `renamed` / `details_updated` |
 
 Rules: an edit that changes nothing is refused (400) and records nothing; the booking form's
 look-alike check also runs on the server (409 unless `new_guest_force`). History before G3

@@ -35,6 +35,13 @@ class GuestEventsTable extends Table
     /** Import: the guest's registration from before G3, at its own `created`, with no actor. */
     public const IMPORTED = 'imported';
 
+    /** A7: this guest was merged into another (`changes`: into, kept per field). Needs a reason. */
+    public const MERGED_AWAY = 'merged_away';
+    /** A7: another guest was merged into this one (`changes`: from, and field => before/after for what it wrote). Needs a reason. */
+    public const MERGE_RECEIVED = 'merge_received';
+    /** A7: a merge was undone (`changes`: from, restored, left_as_is). Needs a reason. */
+    public const UNMERGED = 'unmerged';
+
     public const TYPES = [
         self::REGISTERED,
         self::REGISTERED_DESPITE_MATCHES,
@@ -42,11 +49,17 @@ class GuestEventsTable extends Table
         self::RENAMED,
         self::DETAILS_COMPLETED,
         self::IMPORTED,
+        self::MERGED_AWAY,
+        self::MERGE_RECEIVED,
+        self::UNMERGED,
     ];
 
     public const REQUIRES_REASON = [
         self::REGISTERED_DESPITE_MATCHES,
         self::RENAMED,
+        self::MERGED_AWAY,
+        self::MERGE_RECEIVED,
+        self::UNMERGED,
     ];
 
     public const REASON_GRACE = [];
@@ -55,6 +68,9 @@ class GuestEventsTable extends Table
     public const FEED_TYPES = [
         self::REGISTERED_DESPITE_MATCHES,
         self::RENAMED,
+        self::MERGED_AWAY,
+        self::MERGE_RECEIVED,
+        self::UNMERGED,
     ];
 
     /** The details a guest record holds, all audited. */

@@ -99,6 +99,8 @@ several properties.
 | `guests.guest.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | Guests |
 | `guests.guest.export` | M | Manager | | Guests |
 | `guests.guest.view_history` | M | Manager, Property Owner | | Guests |
+| `guests.guest.merge` | M | Manager, Property Owner | yes | Guests |
+| `guests.guest.unmerge` | M | Manager, Property Owner | yes | Guests |
 | `pos.sale.view` | M, FD, CA, AC | Manager, Front Desk, POS Cashier, Accountant, Property Owner | | POS |
 | `pos.sale.manage` | M, FD, CA | Manager, Front Desk, POS Cashier | | POS |
 | `pos.sale.cancel_paid` | M | Manager | yes | POS |
@@ -160,7 +162,7 @@ several properties.
 | `staff.timesheet.approve` | M | Manager, Property Owner | | Staff |
 | `staff.manager.oversee` | OW | Property Owner | yes | Staff |
 
-86 permissions: 3 platform, 83 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
+88 permissions: 3 platform, 85 property. The starter roles (Property Owner, Housekeeping, Maintenance, Cashier,
 Storekeeper, Accountant) and the thirteen Rooms grants (Manager all, Front Desk four) are seeded by the one
 migration `SeedStarterRolesAndRoomsGrants` (`RoleDefinitions::grant()`, approved by Alleth, HAG-14 item 6).
 `staff.manager.oversee` is a tier marker with no endpoint of its own: Void & Reissue and the timesheet rule will
@@ -289,6 +291,8 @@ only, P15); the approval is then flagged `self_approved`. Quantities only: nothi
 | `POST /platform/roles/{id}/preview` | `platform.role.manage` | The impact of a pending change; writes nothing (Phase 3b) |
 | `GET /reservations/export` | `front_desk.reservation.export` | CSV of reservations by check-in date (step 10c); `from`, `to` (YYYY-MM-DD, at most 366 days); recorded (`data_exported`) |
 | `GET /guests/{id}/history` | `guests.guest.view_history` | A guest's history (G3): registrations with where from, each change with before/after, renames and look-alike overrides with their reasons. Managers only (GU1) |
+| `POST /guests/{id}/merge`, `POST /guests/{id}/merge-preview`, `POST /guests/duplicates` | `guests.guest.merge` | Elevated (reason). A merge marks the guest merged (`merged_into_id`) and moves no record (A7, contract M1). Manager and Property Owner (granted by `SeedGuestMergeGrants`, approved by Alleth, HAG-14 item 7) |
+| `POST /guests/{id}/unmerge` | `guests.guest.unmerge` | Elevated (reason); restores what the merge filled when untouched since. Manager and Property Owner |
 | `GET /guests/export` | `guests.guest.export` | CSV of guests by registration date (step 10c); no government ID numbers (X3) |
 | `GET /invoices/export` | `finance.invoice.export` | CSV of invoice lines by invoice date (step 10c) |
 | `GET /finance/collections/export` | `finance.collections.export` | CSV of Collected / Refunded / Net Collected per hotel day (step 10c), from `Collections` |

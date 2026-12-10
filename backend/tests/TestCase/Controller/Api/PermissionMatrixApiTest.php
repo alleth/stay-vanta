@@ -273,6 +273,11 @@ class PermissionMatrixApiTest extends TestCase
         // Guest search and matching by POST body (G5, P6).
         ['POST', '/api/guests/match', 'guests.guest.view'],
         ['POST', '/api/guests/search', 'guests.guest.view'],
+        // Guest merge (A7): held by no role yet.
+        ['POST', '/api/guests/{id}/merge', 'guests.guest.merge', '', ['into_id' => 1, 'reason' => 'Matrix probe']],
+        ['POST', '/api/guests/{id}/merge-preview', 'guests.guest.merge', '', ['into_id' => 1]],
+        ['POST', '/api/guests/duplicates', 'guests.guest.merge'],
+        ['POST', '/api/guests/{id}/unmerge', 'guests.guest.unmerge', '', ['reason' => 'Matrix probe']],
         // Room service (G4).
         ['POST', '/api/rooms/{id}/service', 'rooms.room.update_status', '', ['service_status' => 'maintenance', 'reason' => 'probe']],
         ['GET', '/api/rooms/{id}/history', 'rooms.room.view_history'],

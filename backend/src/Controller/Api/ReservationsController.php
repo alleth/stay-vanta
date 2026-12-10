@@ -1575,6 +1575,11 @@ class ReservationsController extends AppController
         $reservations = $this->fetchTable('Reservations');
         $old = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))->firstOrFail();
 
+        // A rebook is a new reservation naming the guest (A7, M11 a).
+        if ($old->guest_id) {
+            $this->fetchTable('Guests')->assertActive((int)$old->guest_id);
+        }
+
         $data = (array)$this->request->getData();
         if (array_intersect_key($data, array_flip(['guest_id', 'guest', 'guest_name', 'deposit'])) !== []) {
             throw new BadRequestException(
@@ -2904,6 +2909,8 @@ class ReservationsController extends AppController
         if ($guest === null) {
             return false;
         }
+        // A guest merged into another takes no new booking (A7, M11 a and g).
+        $guests->assertActive($guestId);
 
         $filled = [];
         foreach (['nationality', 'address', 'contact_number', 'email'] as $field) {

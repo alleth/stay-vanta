@@ -384,6 +384,14 @@ return function (RouteBuilder $routes): void {
         // A guest's history (G3, Managers).
         $builder->get('/guests/{id}/history', ['controller' => 'Guests', 'action' => 'history'])
             ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        // Guest duplicate merge (A7): the finder and every request travel in the body (P6).
+        $builder->post('/guests/duplicates', ['controller' => 'Guests', 'action' => 'duplicates']);
+        $builder->post('/guests/{id}/merge', ['controller' => 'Guests', 'action' => 'merge'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/guests/{id}/merge-preview', ['controller' => 'Guests', 'action' => 'mergePreview'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
+        $builder->post('/guests/{id}/unmerge', ['controller' => 'Guests', 'action' => 'unmerge'])
+            ->setPatterns(['id' => '\d+'])->setPass(['id']);
         $builder->get('/guests', ['controller' => 'Guests', 'action' => 'index']);
         $builder->post('/guests', ['controller' => 'Guests', 'action' => 'add']);
         $builder->get('/guests/{id}', ['controller' => 'Guests', 'action' => 'view'])

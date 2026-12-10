@@ -46,3 +46,20 @@ export const updateGuest = (id, data) =>
 // overrides with their reasons → { events, page, has_more }.
 export const guestHistory = (id, page = 1) =>
   client.get(`/guests/${id}/history`, { params: { page } }).then((r) => r.data)
+
+// Guest merge (A7; backend/API.md "Guest merge"). Nothing moves: a merge marks the retired guest, and
+// every body goes in the request, never the URL.
+// → {into: {id, name}, fill: {field: value}, conflicts: {field: {survivor, retired}}}
+export const mergePreview = (id, intoId) =>
+  client.post(`/guests/${id}/merge-preview`, { into_id: intoId }).then((r) => r.data.preview)
+
+// fields: {field: 'survivor' | 'retired'} for each conflict → the survivor
+export const mergeGuest = (id, body) =>
+  client.post(`/guests/${id}/merge`, body).then((r) => r.data.guest)
+
+export const unmergeGuest = (id, reason) =>
+  client.post(`/guests/${id}/unmerge`, { reason }).then((r) => r.data.guest)
+
+// → {pairs: [{a, b}], capped}; each side {id, full_name, email, contact_number, created}
+export const guestDuplicates = (propertyId) =>
+  client.post('/guests/duplicates', withProp({}, propertyId)).then((r) => r.data)
