@@ -120,12 +120,16 @@ class GuestsController extends AppController
                 ->all();
             foreach ($found as $row) {
                 $owner = $mergedInto[(int)$row['guest_id']] ?? (int)$row['guest_id'];
+                $first = substr((string)$row['first'], 0, 10);
+                $last = substr((string)$row['last'], 0, 10);
                 $have = $stays[$owner] ?? null;
-                $stays[$owner] = $have === null ? $row : [
-                    'stays' => (int)$have['stays'] + (int)$row['stays'],
-                    'first' => min((string)$have['first'], (string)$row['first']),
-                    'last' => max((string)$have['last'], (string)$row['last']),
-                ];
+                $stays[$owner] = $have === null
+                    ? ['stays' => (int)$row['stays'], 'first' => $first, 'last' => $last]
+                    : [
+                        'stays' => (int)$have['stays'] + (int)$row['stays'],
+                        'first' => strcmp($have['first'], $first) <= 0 ? $have['first'] : $first,
+                        'last' => strcmp($have['last'], $last) >= 0 ? $have['last'] : $last,
+                    ];
             }
         }
 
