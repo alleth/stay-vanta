@@ -111,8 +111,8 @@ class GuestsController extends AppController
                 ->select([
                     'guest_id',
                     'stays' => $query->func()->count('*'),
-                    'first' => $query->func()->min('check_in'),
-                    'last' => $query->func()->max('check_in'),
+                    'first' => $query->func()->min('check_in')->setReturnType('string'),
+                    'last' => $query->func()->max('check_in')->setReturnType('string'),
                 ])
                 ->where(['guest_id IN' => $chunk, 'status NOT IN' => ReservationsTable::NEVER_STAYED])
                 ->groupBy(['guest_id'])
