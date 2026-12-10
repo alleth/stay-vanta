@@ -125,6 +125,8 @@ final class Permissions
     public const SETTINGS_PAYROLL_VIEW = 'settings.payroll.view';
     public const SETTINGS_PAYROLL_EDIT = 'settings.payroll.edit';
     public const SETTINGS_HOUSEKEEPING_MANAGE = 'settings.housekeeping.manage';
+    // Overtime filing (OT1, approved by Alleth with HAG-14 item 8): hours only.
+    public const SETTINGS_OVERTIME_EDIT = 'settings.overtime.edit';
 
     // Staff
     public const STAFF_ACCOUNT_VIEW = 'staff.account.view';
@@ -135,6 +137,11 @@ final class Permissions
     public const STAFF_TIME_VIEW_ALL = 'staff.time.view_all';
     public const STAFF_TIME_CORRECT = 'staff.time.correct';
     public const STAFF_TIMESHEET_APPROVE = 'staff.timesheet.approve';
+    public const STAFF_OVERTIME_FILE = 'staff.overtime.file';
+    public const STAFF_OVERTIME_VIEW = 'staff.overtime.view';
+    public const STAFF_OVERTIME_VIEW_ALL = 'staff.overtime.view_all';
+    public const STAFF_OVERTIME_APPROVE = 'staff.overtime.approve';
+    public const STAFF_OVERTIME_FILE_ON_BEHALF = 'staff.overtime.file_on_behalf';
     public const STAFF_MANAGER_OVERSEE = 'staff.manager.oversee';
 
     /**
@@ -228,6 +235,7 @@ final class Permissions
         self::SETTINGS_PAYROLL_VIEW,
         self::SETTINGS_PAYROLL_EDIT,
         self::SETTINGS_HOUSEKEEPING_MANAGE,
+        self::SETTINGS_OVERTIME_EDIT,
         self::STAFF_ACCOUNT_VIEW,
         self::STAFF_ACCOUNT_MANAGE,
         self::STAFF_ACCESS_HISTORY_VIEW,
@@ -236,6 +244,11 @@ final class Permissions
         self::STAFF_TIME_VIEW_ALL,
         self::STAFF_TIME_CORRECT,
         self::STAFF_TIMESHEET_APPROVE,
+        self::STAFF_OVERTIME_FILE,
+        self::STAFF_OVERTIME_VIEW,
+        self::STAFF_OVERTIME_VIEW_ALL,
+        self::STAFF_OVERTIME_APPROVE,
+        self::STAFF_OVERTIME_FILE_ON_BEHALF,
         self::STAFF_MANAGER_OVERSEE,
     ];
 
@@ -256,6 +269,7 @@ final class Permissions
         self::SETTINGS_RESERVATION_RULE_MANAGE,
         self::SETTINGS_PAYROLL_EDIT,
         self::SETTINGS_HOUSEKEEPING_MANAGE,
+        self::SETTINGS_OVERTIME_EDIT,
         self::ROOMS_HOUSEKEEPING_SEND_BACK,
         self::ROOMS_HOUSEKEEPING_VOID,
         self::ROOMS_WORKORDER_VOID,

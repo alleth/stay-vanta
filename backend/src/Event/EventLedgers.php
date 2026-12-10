@@ -41,5 +41,7 @@ final class EventLedgers
         'StockCountEvents' => 'stock_count',
         // Inventory: purchase orders (A3; quantities only).
         'PurchaseOrderEvents' => 'purchase_order',
+        // Staff: overtime requests (OT1; hours only).
+        'OvertimeEvents' => 'overtime_request',
     ];
 }
