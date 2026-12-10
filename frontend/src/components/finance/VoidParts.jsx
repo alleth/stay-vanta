@@ -37,7 +37,8 @@ export function RequestVoidDialog({ invoice, onClose, onDone }) {
             <Form.Label htmlFor="void-total">What should the total be?</Form.Label>
             <Form.Control id="void-total" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
           </Form.Group>
-          {okTotal && <p className="mb-0 text-sm" role="status">{differenceText(invoice.total, total, formatMoney)}</p>}
+          {okTotal && !invoice.void?.replaces && <p className="mb-0 text-sm" role="status">{differenceText(invoice.total, total, formatMoney)}</p>}
+          {okTotal && invoice.void?.replaces && <p className="mb-0 text-sm text-muted" role="status">The server works out the difference from what this invoice billed and the cash already collected.</p>}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Back</Button>

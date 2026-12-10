@@ -10,7 +10,7 @@ import { formatMoney } from '../../utils/format'
 import { describeError } from '../../utils/apiError'
 import { notify } from '../../utils/notify'
 import {
-  MIN_UNAVAILABLE, MY_BASIS, REQUEST_STATUS, REVIEW_KINDS, STALE, VOID_NOTICES, basisDone, invoiceNo,
+  MIN_NOTE, MIN_UNAVAILABLE, MY_BASIS, REQUEST_STATUS, REVIEW_KINDS, STALE, VOID_NOTICES, basisDone, invoiceNo,
 } from '../../utils/voids'
 
 const day = (s) => (s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '')
@@ -30,15 +30,15 @@ function ApproveDialog({ request, onClose, onDone }) {
   const self = request.my_basis === 'SELF_APPROVED_NO_HIGHER_APPROVER'
   const [reason, setReason] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const need = self ? MIN_UNAVAILABLE : 0
+  const need = self ? MIN_UNAVAILABLE : MIN_NOTE
   const { run, busy, err } = useSubmit(async () => {
-    const body = reason.trim() ? { reason: reason.trim() } : {}
+    const body = { reason: reason.trim() }
     if (self) body.confirm_self_approval = true
     const res = await approveVoid(request.id, body)
     onDone(res)
     return res
   }, { notice: VOID_NOTICES.approved })
-  const ok = !self || (confirm && reason.trim().length >= need)
+  const ok = reason.trim().length >= need && (!self || confirm)
   return (
     <Modal show onHide={busy ? undefined : onClose} centered scrollable locked={busy}>
       <Form onSubmit={run}>
@@ -50,9 +50,9 @@ function ApproveDialog({ request, onClose, onDone }) {
           <Money r={request} />
           <p className="mt-3 text-sm text-muted">Approving voids the invoice and opens a replacement for the same guest. It does not settle it.</p>
           <Form.Group className="mt-3">
-            <Form.Label htmlFor="void-approve-note">{self ? 'Why are you approving this yourself?' : 'Note (optional)'}</Form.Label>
+            <Form.Label htmlFor="void-approve-note">{self ? 'Why are you approving this yourself?' : 'Reason for approving'}</Form.Label>
             <Form.Control id="void-approve-note" as="textarea" rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-            {self && <Form.Text muted>{Math.min(reason.trim().length, need)} of {need} characters</Form.Text>}
+            <Form.Text muted>{Math.min(reason.trim().length, need)} of {need} characters</Form.Text>
           </Form.Group>
           {self && <div className="mt-3"><Form.Check id="void-self" label="I confirm nobody else can approve this" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /></div>}
         </Modal.Body>
