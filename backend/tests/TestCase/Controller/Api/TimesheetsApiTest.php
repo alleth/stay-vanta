@@ -585,6 +585,33 @@ class TimesheetsApiTest extends TestCase
         $this->assertSame($this->adminId, $this->sheetEvents('approved')[0]->staff_id);
     }
 
+    public function testAPropertyOwnerApprovesTheSoleManagersTimesheet(): void
+    {
+        // Starter roles (contract section 9): with a single Manager nobody else of their rank can approve
+        // their sheet, so the Property Owner, who holds the Manager's rights and more, does.
+        $ownerToken = $this->makeUser($this->propertyId, 'property_owner', 'sheet-po-' . uniqid() . '@example.test');
+        $ownerId = $this->userIdFor($ownerToken);
+        // The other Manager has left: the property has one Manager and a Property Owner.
+        $this->getTableLocator()->get('PropertyMemberships')->updateAll(
+            ['ended_at' => gmdate('Y-m-d H:i:s')],
+            ['user_id' => $this->admin2Id],
+        );
+        $this->add($ownerToken, $this->adminId);
+        $this->submit($this->adminToken, $this->adminId);
+        $sheet = $this->sheet($ownerToken, $this->adminId);
+        $this->assertSame('submitted', $sheet['status']);
+
+        $this->callAs($this->adminToken, 'POST', $this->sheetUrl($this->adminId, self::START, 'approve'), ['version' => $sheet['version']]);
+        $this->assertResponseCode(403, 'still not your own');
+
+        $approved = $this->call($ownerToken, 'POST', $this->sheetUrl($this->adminId, self::START, 'approve'), ['version' => $sheet['version']])['timesheet'];
+        $this->assertResponseOk($this->body());
+        $this->assertSame('approved', $approved['status']);
+        $this->assertSame($ownerId, $approved['approved_by']['user_id']);
+        $this->assertSame($this->adminId, $this->sheetEvents('approved')[0]->staff_id);
+        $this->assertSame($ownerId, (int)$this->sheetEvents('approved')[0]->actor_id);
+    }
+
     public function testApproveNeedsASubmittedTimesheetAndTheCurrentVersion(): void
     {
         $this->add($this->adminToken, $this->deskId);
