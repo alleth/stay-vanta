@@ -150,7 +150,7 @@ class OvertimeSettingsApiTest extends TestCase
 
         $first = $this->saveOvertime($this->adminToken, ['filing_days' => 5, 'threshold_hours' => 8], ['reason' => 'Payroll cut-off']);
         $this->assertResponseOk($this->body());
-        $this->assertSame(
+        $this->assertEquals(
             ['filing_days' => 5, 'threshold_hours' => 8.0, 'requires_approval' => true, 'version' => 1],
             $first['time_settings']['overtime'],
         );

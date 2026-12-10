@@ -125,6 +125,8 @@ final class Permissions
     public const SETTINGS_PAYROLL_VIEW = 'settings.payroll.view';
     public const SETTINGS_PAYROLL_EDIT = 'settings.payroll.edit';
     public const SETTINGS_HOUSEKEEPING_MANAGE = 'settings.housekeeping.manage';
+    // Overtime filing (OT1, approved by Alleth with HAG-14 item 8): hours only.
+    public const SETTINGS_OVERTIME_EDIT = 'settings.overtime.edit';
 
     // Staff
     public const STAFF_ACCOUNT_VIEW = 'staff.account.view';
@@ -135,14 +137,12 @@ final class Permissions
     public const STAFF_TIME_VIEW_ALL = 'staff.time.view_all';
     public const STAFF_TIME_CORRECT = 'staff.time.correct';
     public const STAFF_TIMESHEET_APPROVE = 'staff.timesheet.approve';
-    public const STAFF_MANAGER_OVERSEE = 'staff.manager.oversee';
-    // Overtime filing (OT1, approved by Alleth with HAG-14 item 8): hours only.
     public const STAFF_OVERTIME_FILE = 'staff.overtime.file';
     public const STAFF_OVERTIME_VIEW = 'staff.overtime.view';
     public const STAFF_OVERTIME_VIEW_ALL = 'staff.overtime.view_all';
     public const STAFF_OVERTIME_APPROVE = 'staff.overtime.approve';
     public const STAFF_OVERTIME_FILE_ON_BEHALF = 'staff.overtime.file_on_behalf';
-    public const SETTINGS_OVERTIME_EDIT = 'settings.overtime.edit';
+    public const STAFF_MANAGER_OVERSEE = 'staff.manager.oversee';
 
     /**
      * Every permission, in catalog order.
