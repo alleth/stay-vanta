@@ -7,7 +7,7 @@ import { formatMoney } from '../../utils/format'
 import { staffActivity } from '../../api/operations'
 import { timeStatus } from '../../api/time'
 import { useProperty } from '../../context/PropertyContext'
-import { formatClock } from '../../utils/hotelTime'
+import { formatClock, formatDay } from '../../utils/hotelTime'
 import { roleLabel, roomServiceLabel } from '../../utils/roles'
 import { SkeletonTable } from '../Skeleton'
 import { describeError } from '../../utils/apiError'
@@ -180,7 +180,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders, onOpenOvertime }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -195,6 +195,7 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'holds', group: 'today', n: a.holds_expired, sev: 'warning', text: (n) => `${plural(n, 'hold')} past ${n === 1 ? 'its' : 'their'} time`, hint: 'Front Desk', onClick: onOpenHolds },
     // Plain text for anyone who can't open POS (a custom role, for example).
     { key: 'orders', group: 'today', n: a.open_food_orders, sev: 'info', text: (n) => `${plural(n, 'food order')} still open`, hint: 'POS', onClick: onOpenPos },
+    { key: 'overtime', group: 'today', n: a.overtime_waiting?.count, sev: 'warning', text: (n) => `${plural(n, 'overtime request')} waiting for approval${a.overtime_waiting?.oldest_days > 0 ? `, oldest ${plural(a.overtime_waiting.oldest_days, 'day')}` : ''}`, hint: 'Staff', onClick: onOpenOvertime },
     { key: 'sheets', group: 'today', n: a.timesheets_to_approve, sev: 'warning', text: (n) => `${plural(n, 'timesheet')} waiting for approval`, hint: 'Staff', onClick: onOpenApprovals },
     { key: 'openshift', group: 'now', n: a.open_past_clockouts, sev: 'danger', text: (n) => `${plural(n, 'shift')} still open from earlier`, hint: 'Staff', onClick: onOpenTime },
     // Rooms R3: null (no view permission) shows nothing; no link when the tab can't be opened.
@@ -238,9 +239,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders, onOpenOvertime }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview, onOpenOrders, onOpenOvertime })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -845,7 +846,24 @@ function purchaseText(e) {
   return `${head}${e.supplier ? ` · ${e.supplier}` : ''}${extra}${reason}`
 }
 
+// An event with no actor that the system recorded (approval switched off) is the system's, never "Unknown user".
+const feedActor = (e) => (!e.actor && (e.auto || e.source === 'system') ? 'System' : actorLabel(e.actor, e.recorded))
+
+// Overtime: hours only. The exceptions reach the feed; filing and withdrawing stay in the request's history.
+const OT_FEED = { filed_on_behalf: 'filed on behalf of', approved: 'approved', approved_automatically: 'approved automatically', declined: 'declined', revoked: 'revoked' }
+function overtimeText(e) {
+  const hours = Number(e.hours)
+  const day = e.work_date ? formatDay(e.work_date).slice(0, -5) : ''
+  const who = e.staff ?? 'a staff member'
+  const what = `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+  const reason = e.reason ? ` · “${e.reason}”` : ''
+  if (e.event === 'filed_on_behalf') return `Overtime filed on ${who}'s behalf · ${day} · ${what}${reason}`
+  if (e.event === 'approved_automatically') return `Overtime approved automatically (approval is off) · ${who} · ${day} · ${what}${e.responsible ? ` · filed by ${e.responsible}` : ''}`
+  return `Overtime ${OT_FEED[e.event]?.split(' ')[0] ?? e.event} · ${who} · ${day} · ${what}${reason}`
+}
+
 function activityText(e) {
+  if (e.type === 'overtime') return overtimeText(e)
   if (e.type === 'purchase_order') return purchaseText(e)
   if (e.type === 'stock_count') return countText(e)
   if (e.type === 'housekeeping' || e.type === 'work_order') return roomsText(e)
@@ -877,8 +895,8 @@ function ActivityItem({ e }) {
   return (
     <ListGroup.Item className="px-4 py-2">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="min-w-0 truncate font-medium" title={actorLabel(e.actor, e.recorded)}>
-          {actorLabel(e.actor, e.recorded)}
+        <span className="min-w-0 truncate font-medium" title={feedActor(e)}>
+          {feedActor(e)}
         </span>
         <span className="shrink-0 text-xs tabular-nums text-muted">{when(e.at)}</span>
       </div>
@@ -953,8 +971,8 @@ function ActivityModal({ onHide }) {
                   <span className="w-16 shrink-0 text-xs tabular-nums text-muted">
                     {new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                   </span>
-                  <span className="w-32 shrink-0 truncate font-medium" title={actorLabel(e.actor, e.recorded)}>
-                    {actorLabel(e.actor, e.recorded)}
+                  <span className="w-32 shrink-0 truncate font-medium" title={feedActor(e)}>
+                    {feedActor(e)}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-muted" title={activityText(e)}>{activityText(e)}</span>
                 </ListGroup.Item>
