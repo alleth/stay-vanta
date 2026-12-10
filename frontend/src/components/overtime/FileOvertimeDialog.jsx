@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Form, Modal } from '../ui'
 import { useSubmit } from '../../hooks/useSubmit'
 import { fileOvertime, overtimeDay } from '../../api/overtime'
@@ -10,28 +10,32 @@ const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864000
 
 // File overtime for yourself (OT2). The window, today's date and the approval switch come from
 // GET /overtime/day (hotel time, never the device clock). `prefill` carries a declined request to file again.
-export default function FileOvertimeDialog({ propertyId, prefill = null, onHide, onDone, onOpen }) {
-  const [day, setDay] = useState(prefill?.work_date ?? '')
+export default function FileOvertimeDialog({ propertyId, seed, prefill = null, onHide, onDone, onOpen }) {
+  const [day, setDay] = useState(prefill?.work_date ?? seed)
   const [info, setInfo] = useState(null)
   const [loadErr, setLoadErr] = useState(null)
   const [hours, setHours] = useState(prefill ? String(prefill.hours) : '')
   const [kind, setKind] = useState(prefill?.kind ?? 'worked')
   const [note, setNote] = useState(prefill?.note ?? '')
   const [dupe, setDupe] = useState(null)
+  const synced = useRef(false)
 
   // First read (no date: the server answers with today) then each date change.
   useEffect(() => {
     let live = true
-    overtimeDay(propertyId, day || undefined)
+    if (!day) return undefined
+    overtimeDay(propertyId, day)
       .then((d) => {
         if (!live) return
         setInfo(d)
         setLoadErr(null)
-        if (!day) setDay(d.today)
+        // The server's hotel date is the truth: fix a seed taken from the device.
+        if (!prefill && !synced.current && day !== d.today) { synced.current = true; setDay(d.today) }
+        synced.current = true
       })
       .catch((ex) => { if (live) setLoadErr(describeError(ex, 'Could not load this day.')) })
     return () => { live = false }
-  }, [propertyId, day])
+  }, [propertyId, day, prefill])
 
   const today = info?.today
   const planned = kind === 'planned'
@@ -81,7 +85,7 @@ export default function FileOvertimeDialog({ propertyId, prefill = null, onHide,
           <Form.Group className="mb-3">
             <Form.Label htmlFor="ot-day">Day</Form.Label>
             <Form.Control id="ot-day" type="date" required value={day} min={min} max={max} disabled={!info}
-              onChange={(e) => { setDay(e.target.value); setDupe(null); setErr(null) }} />
+              onChange={(e) => { if (!e.target.value) return; setDay(e.target.value); setDupe(null); setErr(null); if (kind === 'planned') setKind('worked') }} />
             {info && Number(info.worked_hours) > 0 && (
               <p className="mt-1 mb-0 text-xs text-muted">You worked {hoursText(info.worked_hours)} on this day.</p>
             )}
@@ -89,7 +93,8 @@ export default function FileOvertimeDialog({ propertyId, prefill = null, onHide,
               <p className="mt-1 mb-0 text-xs text-muted">{hoursText(info.over_threshold_hours)} over the daily threshold.</p>
             )}
             {already && (
-              <p className="mt-1 mb-0 text-xs text-muted">{OT_WORDS.alreadyFiled}</p>
+              <p className="mt-1 mb-0 text-xs text-muted">{OT_WORDS.alreadyFiled}{' '}
+                <button type="button" className="underline" onClick={() => onOpen?.(already.id)}>See it</button></p>
             )}
             {locked && <p className="mt-1 mb-0 text-xs text-muted">{OT_WORDS.periodLocked}</p>}
           </Form.Group>
@@ -107,7 +112,7 @@ export default function FileOvertimeDialog({ propertyId, prefill = null, onHide,
           <Form.Group className="mb-3">
             <Form.Label>Kind</Form.Label>
             <div className="flex gap-2">
-              <Button size="sm" type="button" variant={planned ? 'outline-secondary' : 'primary'} onClick={() => setKind('worked')}>Worked</Button>
+              <Button size="sm" type="button" variant={planned ? 'outline-secondary' : 'primary'} onClick={() => { setKind('worked'); if (today && day > today) setDay(today) }}>Worked</Button>
               <Button size="sm" type="button" variant={planned ? 'primary' : 'outline-secondary'} disabled={!canPlan && !planned}
                 onClick={() => setKind('planned')}>Planned</Button>
             </div>

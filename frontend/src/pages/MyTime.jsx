@@ -31,7 +31,7 @@ export default function MyTime() {
         <small className="text-muted">Your clock and your timesheet.</small>
       </div>
       <ClockCard propertyId={propertyId} onChange={() => setBump((n) => n + 1)} onZone={setTz} />
-      <MyOvertime propertyId={propertyId} />
+      <MyOvertime propertyId={propertyId} tz={tz} />
       {error && <Alert variant="danger">{error}</Alert>}
       {tz && periods && configured && periods.length > 0 && start && (
         <>

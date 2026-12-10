@@ -1,5 +1,5 @@
 // Every word of the overtime screens, once. "Overtime", never "OT"; hours, never money.
-import { formatDay } from './hotelTime'
+import { formatDay, hotelDate } from './hotelTime'
 
 export const OT_STATUS = {
   pending: { label: 'Filed', bg: 'info' },
@@ -30,8 +30,8 @@ export const OT_WORDS = {
 }
 
 // What happened to a request, with who and when ("Approved by Maria · 10 Dec").
-export function outcomeText(r) {
-  const when = r.decided_at ? ` · ${r.decided_at.slice(0, 10).split('-').reverse().slice(0, 2).join(' ')}` : ''
+export function outcomeText(r, tz) {
+  const when = r.decided_at ? ` · ${dayShort(tz ? hotelDate(r.decided_at, tz) : r.decided_at.slice(0, 10))}` : ''
   const why = r.decision_reason ? `: “${r.decision_reason}”` : ''
   if (r.status === 'approved') {
     return r.auto_approved ? 'Approved automatically: approval is switched off' : `Approved by ${r.decided_by?.name ?? 'a manager'}${when}`
