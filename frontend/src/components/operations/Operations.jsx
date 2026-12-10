@@ -7,7 +7,7 @@ import { formatMoney } from '../../utils/format'
 import { staffActivity } from '../../api/operations'
 import { timeStatus } from '../../api/time'
 import { useProperty } from '../../context/PropertyContext'
-import { formatClock } from '../../utils/hotelTime'
+import { formatClock, formatDay } from '../../utils/hotelTime'
 import { roleLabel, roomServiceLabel } from '../../utils/roles'
 import { SkeletonTable } from '../Skeleton'
 import { describeError } from '../../utils/apiError'
@@ -846,16 +846,20 @@ function purchaseText(e) {
   return `${head}${e.supplier ? ` · ${e.supplier}` : ''}${extra}${reason}`
 }
 
+// An event with no actor that the system recorded (approval switched off) is the system's, never "Unknown user".
+const feedActor = (e) => (!e.actor && (e.auto || e.source === 'system') ? 'System' : actorLabel(e.actor, e.recorded))
+
 // Overtime: hours only. The exceptions reach the feed; filing and withdrawing stay in the request's history.
 const OT_FEED = { filed_on_behalf: 'filed on behalf of', approved: 'approved', approved_automatically: 'approved automatically', declined: 'declined', revoked: 'revoked' }
 function overtimeText(e) {
   const hours = Number(e.hours)
-  const day = e.work_date ? new Date(`${e.work_date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
+  const day = e.work_date ? formatDay(e.work_date).slice(0, -5) : ''
+  const who = e.staff ?? 'a staff member'
   const what = `${hours} ${hours === 1 ? 'hour' : 'hours'}`
   const reason = e.reason ? ` · “${e.reason}”` : ''
-  if (e.event === 'filed_on_behalf') return `Overtime filed on ${e.staff}'s behalf · ${day} · ${what}${reason}`
-  if (e.event === 'approved_automatically') return `Overtime approved automatically (approval is off) · ${e.staff} · ${day} · ${what}${e.responsible ? ` · filed by ${e.responsible}` : ''}`
-  return `Overtime ${OT_FEED[e.event]?.split(' ')[0] ?? e.event} · ${e.staff} · ${day} · ${what}${reason}`
+  if (e.event === 'filed_on_behalf') return `Overtime filed on ${who}'s behalf · ${day} · ${what}${reason}`
+  if (e.event === 'approved_automatically') return `Overtime approved automatically (approval is off) · ${who} · ${day} · ${what}${e.responsible ? ` · filed by ${e.responsible}` : ''}`
+  return `Overtime ${OT_FEED[e.event]?.split(' ')[0] ?? e.event} · ${who} · ${day} · ${what}${reason}`
 }
 
 function activityText(e) {
@@ -891,8 +895,8 @@ function ActivityItem({ e }) {
   return (
     <ListGroup.Item className="px-4 py-2">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="min-w-0 truncate font-medium" title={actorLabel(e.actor, e.recorded)}>
-          {actorLabel(e.actor, e.recorded)}
+        <span className="min-w-0 truncate font-medium" title={feedActor(e)}>
+          {feedActor(e)}
         </span>
         <span className="shrink-0 text-xs tabular-nums text-muted">{when(e.at)}</span>
       </div>
@@ -967,8 +971,8 @@ function ActivityModal({ onHide }) {
                   <span className="w-16 shrink-0 text-xs tabular-nums text-muted">
                     {new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                   </span>
-                  <span className="w-32 shrink-0 truncate font-medium" title={actorLabel(e.actor, e.recorded)}>
-                    {actorLabel(e.actor, e.recorded)}
+                  <span className="w-32 shrink-0 truncate font-medium" title={feedActor(e)}>
+                    {feedActor(e)}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-muted" title={activityText(e)}>{activityText(e)}</span>
                 </ListGroup.Item>
