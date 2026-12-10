@@ -18,15 +18,43 @@ class VoidColumnsWriterTest extends TestCase
     private const COLUMNS = 'voided_at|voided_by_request_id|replaced_by_invoice_id|replaces_invoice_id'
         . '|si_cancelled_at|or_cancelled_at|credit_overhang';
 
-    public function testOnlyInvoicesTableWritesTheVoidColumns(): void
+    /**
+     * @return list<string>
+     */
+    private function patterns(): array
     {
         $columns = self::COLUMNS;
-        $patterns = [
+
+        return [
             "/->set\\(\\s*'(?:$columns)'/",
             "/->set\\(\\s*\\[[^\\]]*'(?:$columns)'\\s*=>/s",
             "/(?:->patch|->newEntity|->patchEntity|->updateAll|->insert|->update)\\([^;]*?'(?:$columns)'\\s*=>/s",
             "/->(?:$columns)\\s*=[^=>]/",
         ];
+    }
+
+    public function testTheGuardCatchesEveryWayOfWritingAVoidColumn(): void
+    {
+        $samples = [
+            "\$invoice->set('voided_at', \$now);",
+            "\$invoice->set(['credit_overhang' => 5]);",
+            "\$t->patchEntity(\$invoice, ['replaced_by_invoice_id' => 3]);",
+            "\$t->updateAll(['or_cancelled_at' => \$now], ['id' => 1]);",
+            '$invoice->voided_at = $now;',
+        ];
+        foreach ($samples as $sample) {
+            $hit = false;
+            foreach ($this->patterns() as $pattern) {
+                $hit = $hit || preg_match($pattern, $sample) === 1;
+            }
+            $this->assertTrue($hit, "Not caught: $sample");
+        }
+        $this->assertSame(0, preg_match($this->patterns()[3], '$invoice->voided_at === null'));
+    }
+
+    public function testOnlyInvoicesTableWritesTheVoidColumns(): void
+    {
+        $patterns = $this->patterns();
         $found = [];
         $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(APP));
         foreach ($files as $file) {
