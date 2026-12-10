@@ -15,6 +15,9 @@ import { nationalityForType, LOCAL_NATIONALITY } from '../utils/nationalities'
 import { P } from '../auth/permissions'
 import { useSubmit } from '../hooks/useSubmit'
 import { ADMIN_NOTICES } from '../utils/adminNotices'
+import MergeDialog from '../components/guests/MergeDialog'
+import DuplicatesDialog from '../components/guests/DuplicatesDialog'
+import MergedBanner from '../components/guests/MergedBanner'
 
 const TYPE_VARIANT = { local: 'info', foreign: 'warning' }
 
@@ -22,7 +25,8 @@ const GUESTS_PER_PAGE = 20
 
 export default function Guests() {
   const { propertyId } = useProperty()
-  const { can } = useAuth()
+  const { user, can } = useAuth()
+  const readOnly = ['read_only', 'suspended'].includes(user?.subscription?.enforced)
   const [stats, setStats] = useState({ total: 0, local: 0, foreign: 0, inHouse: 0 })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -36,7 +40,7 @@ export default function Guests() {
   const [search, setSearch] = useState('') // raw input, debounced below
   const [q, setQ] = useState('') // debounced value actually sent to the server
   const [typeFilter, setTypeFilter] = useState('all')
-  const [modal, setModal] = useState(null) // 'add' | { type:'edit', guest } | { type:'view', id }
+  const [modal, setModal] = useState(null) // 'add' | 'duplicates' | { type:'edit', guest } | { type:'view', id } | { type:'merge', guest, into? }
 
   // Debounce the search box so every keystroke doesn't fire a request; jump
   // back to page 1 whenever the effective search text changes.
@@ -97,6 +101,9 @@ export default function Guests() {
         <div className="flex items-center gap-2">
           {can(P.GUESTS_GUEST_EXPORT) && (
             <ExportButton what="guests" dateLabel="registration date" path="/guests/export" dataset="guests" />
+          )}
+          {can(P.GUESTS_GUEST_MERGE) && (
+            <Button variant="outline-secondary" disabled={readOnly} onClick={() => setModal('duplicates')}>Possible duplicates</Button>
           )}
           <Button onClick={() => setModal('add')}>Add guest</Button>
         </div>
@@ -160,6 +167,10 @@ export default function Guests() {
                       onClick={() => setModal({ type: 'view', id: g.id })}>History</Button>
                     <Button size="sm" variant="outline-primary"
                       onClick={() => setModal({ type: 'edit', guest: g })}>Edit</Button>
+                    {can(P.GUESTS_GUEST_MERGE) && (
+                      <Button size="sm" variant="outline-secondary" className="ml-1" disabled={readOnly}
+                        onClick={() => setModal({ type: 'merge', guest: g })}>Merge</Button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -188,7 +199,16 @@ export default function Guests() {
         />
       )}
       {modal?.type === 'view' && (
-        <HistoryModal id={modal.id} onClose={() => setModal(null)} />
+        <HistoryModal key={modal.id} id={modal.id} onClose={() => setModal(null)}
+          onOpen={(id) => setModal({ type: 'view', id })} onUnmerged={() => { refresh() }} />
+      )}
+      {modal === 'duplicates' && (
+        <DuplicatesDialog propertyId={propertyId} onClose={() => setModal(null)}
+          onReview={(from, into) => setModal({ type: 'merge', guest: from, into })} />
+      )}
+      {modal?.type === 'merge' && (
+        <MergeDialog propertyId={propertyId} from={modal.guest} into={modal.into} onClose={() => setModal(null)}
+          onMerged={(survivor) => { refresh(); setModal({ type: 'view', id: survivor.id }) }} />
       )}
     </div>
   )
@@ -320,7 +340,7 @@ function GuestModal({ guest, propertyId, onClose, onSaved }) {
   )
 }
 
-function HistoryModal({ id, onClose }) {
+function HistoryModal({ id, onClose, onOpen, onUnmerged }) {
   // Who changed the record is for Managers (G3, GU1); everyone sees the stays.
   const { can } = useAuth()
   const [guest, setGuest] = useState(null)
@@ -345,6 +365,17 @@ function HistoryModal({ id, onClose }) {
             <Skeleton className="h-5 w-2/3" />
           </div>
         )}
+        {guest?.merged_into && (
+          <MergedBanner guest={guest} onOpen={onOpen} onUnmerged={() => { onUnmerged(); getGuest(id).then(setGuest) }} />
+        )}
+        {guest?.merged_from?.length > 0 && (
+          <p className="mb-3 text-sm text-muted">
+            Includes {guest.merged_from.length} merged {guest.merged_from.length === 1 ? 'record' : 'records'}:{' '}
+            {guest.merged_from.map((m, i) => (
+              <span key={m.id}>{i > 0 && ', '}<button type="button" className="underline underline-offset-2" onClick={() => onOpen(m.id)}>{m.name}</button></span>
+            ))}
+          </p>
+        )}
         {guest && guest.reservations.length === 0 && (
           <p className="mb-0 text-muted">No reservations on record.</p>
         )}
@@ -355,6 +386,9 @@ function HistoryModal({ id, onClose }) {
                 <span>
                   Room {r.room?.room_number ?? '—'}
                   <span className="ml-2 text-xs text-muted">{r.check_in} → {r.check_out}</span>
+                  {r.guest_id !== guest.id && guest.merged_from?.find((m) => m.id === r.guest_id) && (
+                    <span className="ml-2 text-xs text-muted">from merged record {guest.merged_from.find((m) => m.id === r.guest_id).name}</span>
+                  )}
                 </span>
                 <Badge bg="secondary">{r.status === 'no_show' ? 'No-show'
                   : r.rebooked_to_id ? 'rebooked' : r.status.replace('_', ' ')}</Badge>
