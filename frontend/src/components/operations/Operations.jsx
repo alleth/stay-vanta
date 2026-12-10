@@ -16,6 +16,7 @@ import { actorLabel } from '../../utils/actors'
 import { eventLabel, fieldLabel, formatValue, subjectText } from '../../utils/configChanges'
 import { accessLabel, accessDetail } from '../../utils/accessEvents'
 import { guestEventDetails, guestEventLabel } from '../../utils/guestEvents'
+import { basisDone } from '../../utils/voids'
 
 // The Operations page's panels (Manager + Front Desk Staff), drawn from one
 // GET /operations/today payload. Every figure is today's, on the hotel's
@@ -179,7 +180,7 @@ const SEVERITY = {
 // On a phone, Today shows this many lines until "Show more" is tapped.
 const TODAY_LINES_ON_PHONE = 3
 
-function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts }) {
+function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview }) {
   const arrivals = { hint: 'Arrivals', onClick: () => onPickGuests('arrivals') }
   const departures = { hint: 'Departures', onClick: () => onPickGuests('departures') }
   const inventory = { hint: 'Inventory', onClick: onPickInventory }
@@ -202,6 +203,9 @@ function attentionItems(a, { onPickGuests, onPickRooms, onPickInventory, onOpenP
     { key: 'toinspect', group: 'today', n: a.rooms_to_inspect, sev: 'info', text: (n) => `${plural(n, 'room')} waiting for inspection`, hint: 'Housekeeping', onClick: onOpenHousekeeping },
     { key: 'openwo', group: 'today', n: a.open_work_orders, sev: 'info', text: (n) => `${plural(n, 'open work order')}`, hint: 'Work orders', onClick: onOpenWorkOrders },
     // Stock counts: null (no approve permission) shows nothing.
+    { key: 'voidtoapprove', group: 'today', n: a.voids_to_approve, sev: 'warning', text: (n) => `${plural(n, 'void request')} waiting for approval`, hint: 'Finance', onClick: onOpenVoids },
+    { key: 'voidreview', group: 'today', n: a.voids_to_review, sev: 'info', text: (n) => `${plural(n, 'void')} to review`, hint: 'Finance', onClick: onOpenVoidReview },
+    { key: 'openreplace', group: 'today', n: a.open_replacements, sev: 'info', text: (n) => `${plural(n, 'replacement invoice')} not settled yet`, hint: 'Finance', onClick: onOpenVoids },
     { key: 'tocount', group: 'today', n: a.counts_to_approve, sev: 'warning', text: (n) => `${plural(n, 'stock count')} waiting for approval`, hint: 'Inventory', onClick: onOpenCounts },
     { key: 'opencount', group: 'today', n: a.counts_to_approve > 0 || !a.open_count_since ? 0 : 1, sev: 'info', text: () => `Stock count open since ${new Date(a.open_count_since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, hint: 'Inventory', onClick: onOpenCounts },
     { key: 'repair', group: 'today', n: a.maintenance_rooms, sev: 'info', text: (n) => `${plural(n, 'room')} under maintenance`, hint: 'Rooms', onClick: () => onPickRooms('maintenance') },
@@ -231,9 +235,9 @@ function AttentionLine({ item, className = 'flex' }) {
   )
 }
 
-export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts }) {
+export function AttentionPanel({ attention, onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview }) {
   const [showAll, setShowAll] = useState(false)
-  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts })
+  const items = attentionItems(attention, { onPickGuests, onPickRooms, onPickInventory, onOpenPos, onOpenHolds, onOpenTime, onOpenApprovals, onOpenHousekeeping, onOpenWorkOrders, onOpenCounts, onOpenVoids, onOpenVoidReview })
   const now = items.filter((i) => i.group === 'now')
   const today = items.filter((i) => i.group === 'today')
   const hiddenOnPhone = today.length - TODAY_LINES_ON_PHONE
@@ -693,6 +697,14 @@ function invoiceText(e) {
       return `Downpayment refunded · ${inv}${money}${guest}`
     case 'refunded':
       return `Refunded ${inv}${money}${method(e)}${guest}${why}`
+    case 'void_requested':
+      return `Void requested · ${inv}${money}${guest}${why}`
+    case 'void_approved':
+      return `Void approved · ${inv}${guest}${e.approval_basis ? ` · ${basisDone(e.approval_basis).toLowerCase()}` : ''}${why}`
+    case 'void_rejected':
+      return `Void rejected · ${inv}${guest}${why}`
+    case 'voided':
+      return `Invoice voided · ${inv}${guest}${e.approval_basis ? ` · ${basisDone(e.approval_basis).toLowerCase()}` : ''}${why}`
     case 'refunded_on_cancel':
       return `Downpayment refunded (booking cancelled) · ${inv}${money}${method(e)}${guest}`
     default:

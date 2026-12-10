@@ -34,3 +34,17 @@ export const updateReceiptSeries = (id, data) =>
 // Only an unused series can be deleted, with a reason (step 9).
 export const deleteReceiptSeries = (id, reason) =>
   client.delete(`/receipt-series/${id}`, { data: { reason } }).then((r) => r.data)
+
+// Void & Reissue (Finance). A settled room-charge invoice is never reopened: it is voided and replaced.
+// body: {reason (15+), intended_total}. The server works the difference out.
+export const requestVoid = (invoiceId, body) =>
+  client.post(`/invoices/${invoiceId}/void-request`, body).then((r) => r.data.void_request)
+export const withdrawVoid = (invoiceId, reason) =>
+  client.post(`/invoices/${invoiceId}/void-withdraw`, { reason }).then((r) => r.data)
+// → {void_requests: [...]} (status pending | all)
+export const voidRequests = (status = 'pending') =>
+  client.get('/invoice-voids', { params: { status } }).then((r) => r.data.void_requests)
+export const approveVoid = (id, body) => client.post(`/invoice-voids/${id}/approve`, body).then((r) => r.data)
+export const rejectVoid = (id, reason) => client.post(`/invoice-voids/${id}/reject`, { reason }).then((r) => r.data)
+export const voidReview = (days = 90) =>
+  client.get('/invoice-voids/review', { params: { days } }).then((r) => r.data.review)

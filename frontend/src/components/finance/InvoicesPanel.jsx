@@ -16,6 +16,8 @@ import { recentMatch } from '../../utils/recentRecords'
 import RefundMethodSelect from '../RefundMethodSelect'
 import { newRefundKey, refundMethodLabel } from '../../utils/refunds'
 import { fmtDay } from '../../utils/deposits'
+import { VoidSection } from './VoidParts'
+import { CATEGORIES, MIN_OTHER, MIN_UNAVAILABLE, invoiceNo } from '../../utils/voids'
 // Who did it, from the invoice's ledger; imported history names nobody.
 import { actorLabel, byActor } from '../../utils/actors'
 
@@ -136,6 +138,9 @@ export function InvoicesPanel({ propertyId, onSettled }) {
                 </td>
                 <td>
                   <Badge bg={inv.status === 'open' ? 'warning' : 'success'}>{inv.status}</Badge>
+                  {inv.void_state === 'voided' && <Badge bg="secondary" className="ml-1">Voided</Badge>}
+                  {inv.void_state === 'replacement' && <Badge bg="info" className="ml-1">Replacement</Badge>}
+                  {inv.void_pending && <Badge bg="warning" className="ml-1">Void requested</Badge>}
                   {inv.settled_at && (
                     <div className="mt-0.5 whitespace-nowrap text-[11px] text-muted">
                       {fmtDateTime(inv.settled_at)}
@@ -184,7 +189,7 @@ const LINE_GROUPS = {
 }
 
 function InvoiceModal({ id, onClose, onChanged }) {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const [invoice, setInvoice] = useState(null)
   const [error, setError] = useState(null)
   const [reversing, setReversing] = useState(null) // the line a Manager is reversing
@@ -290,6 +295,9 @@ function InvoiceModal({ id, onClose, onChanged }) {
                 {settled ? 'Settled' : 'Open tab'}
               </span>
             </div>
+
+            <VoidSection invoice={invoice} readOnly={['read_only', 'suspended'].includes(user?.subscription?.enforced)}
+              onChanged={() => { reload(); onChanged?.() }} />
 
             {/* ---- Meta: billed to + dates ---- */}
             <div className="mt-6 grid grid-cols-1 gap-4 rounded-xl border border-line bg-subtle p-4 sm:grid-cols-3">
@@ -547,6 +555,11 @@ function InvoiceRefundModal({ invoice, onReload, onHide, onRefunded }) {
 // which physical document was issued — the next number from the registered
 // booklet series (Inventory → Receipt Booklets) is stamped onto the invoice.
 function SettleModal({ id, onClose, onSettled }) {
+  const { can } = useAuth()
+  const [refundKey] = useState(newRefundKey)
+  const [refund, setRefund] = useState({ method: '', reason: '' })
+  const [declare, setDeclare] = useState(false) // asked for after the server says this person approved the void
+  const [decl, setDecl] = useState({ category: '', text: '' })
   const [invoice, setInvoice] = useState(null)
   const [error, setError] = useState(null)
   const [useInvoiceDoc, setUseInvoiceDoc] = useState(false)
@@ -559,10 +572,25 @@ function SettleModal({ id, onClose, onSettled }) {
 
   // Stays open once settled, so the receipt numbers can be copied to the
   // printed booklets.
+  const refundDue = Number(invoice?.refund_due ?? 0)
+  const isReplacement = !!invoice?.void?.replaces
+  const mayRefund = can(P.FINANCE_INVOICE_REFUND)
   const { run: settle, busy, err } = useSubmit(async () => {
-    setSettled(await settleInvoice(id, { use_invoice: useInvoiceDoc, use_or: useOr }))
+    const body = { use_invoice: useInvoiceDoc, use_or: useOr }
+    if (refundDue > 0) Object.assign(body, { method: refund.method, reason: refund.reason.trim(), refund_key: refundKey })
+    if (declare) Object.assign(body, { unavailable_category: decl.category, unavailable_text: decl.text.trim() })
+    try {
+      setSettled(await settleInvoice(id, body))
+    } catch (ex) {
+      // The server says when this person approved the void and others can settle: ask for the declaration, once.
+      if (ex?.response?.status === 400 && /You approved this void/.test(ex?.response?.data?.message ?? '')) setDeclare(true)
+      throw ex
+    }
     onSettled()
   })
+  const declMin = decl.category === 'OTHER' ? MIN_OTHER : MIN_UNAVAILABLE
+  const declOk = !declare || (decl.category && decl.text.trim().length >= declMin)
+  const refundOk = refundDue <= 0 || (mayRefund && refund.method && refund.reason.trim().length >= 5)
 
   return (
     <Modal show onHide={onClose} centered locked={busy}>
@@ -627,6 +655,32 @@ function SettleModal({ id, onClose, onSettled }) {
                 </>
               )}
             </div>
+            {isReplacement && (
+              <Alert variant="info">
+                Replacement for invoice {invoiceNo(invoice.void.replaces.id)}.{' '}
+                {refundDue > 0 ? `Refund ${formatMoney(refundDue)} to the guest.` : Number(invoice.balance_due) > 0 ? `Collect ${formatMoney(invoice.balance_due)}.` : 'No difference.'}
+              </Alert>
+            )}
+            {refundDue > 0 && !mayRefund && <Alert variant="warning">A Manager has to settle this: it includes a refund.</Alert>}
+            {refundDue > 0 && mayRefund && (
+              <div className="mb-3 space-y-2">
+                <RefundMethodSelect id="settle-refund-method" value={refund.method} onChange={(v) => setRefund((r) => ({ ...r, method: v }))} />
+                <Form.Label htmlFor="settle-refund-reason">Reason</Form.Label>
+                <Form.Control id="settle-refund-reason" value={refund.reason} maxLength={300} onChange={(e) => setRefund((r) => ({ ...r, reason: e.target.value }))} />
+              </div>
+            )}
+            {declare && (
+              <div className="mb-3 space-y-2">
+                <Alert variant="warning" className="mb-2">If nobody else can settle, say why. This is recorded and reported.</Alert>
+                <Form.Label htmlFor="settle-decl-cat">Why are others not available?</Form.Label>
+                <Form.Select id="settle-decl-cat" value={decl.category} onChange={(e) => setDecl((d) => ({ ...d, category: e.target.value }))}>
+                  <option value="">Choose</option>
+                  {CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </Form.Select>
+                <Form.Control as="textarea" rows={2} aria-label="Explain" value={decl.text} maxLength={500} onChange={(e) => setDecl((d) => ({ ...d, text: e.target.value }))} />
+                <Form.Text muted>{Math.min(decl.text.trim().length, declMin)} of {declMin} characters</Form.Text>
+              </div>
+            )}
             <div className="space-y-2">
               <Form.Check label="Issued a physical Sales Invoice (stamps the next invoice number)"
                 checked={useInvoiceDoc} onChange={(e) => setUseInvoiceDoc(e.target.checked)} />
@@ -642,8 +696,8 @@ function SettleModal({ id, onClose, onSettled }) {
       <Modal.Footer>
         <Button variant="secondary" onClick={onClose} disabled={busy}>{settled ? 'Close' : 'Cancel'}</Button>
         {!settled && (
-          <Button variant="success" busy={busy} busyText="Settling…" disabled={!invoice} onClick={settle}>
-            {Number(invoice?.deposits_applied) > 0 ? `Settle ${formatMoney(invoice.balance_due)}` : 'Settle'}
+          <Button variant="success" busy={busy} busyText="Settling…" disabled={!invoice || !declOk || !refundOk} onClick={settle}>
+            {refundDue > 0 ? `Settle and refund ${formatMoney(refundDue)}` : Number(invoice?.deposits_applied) > 0 || isReplacement ? `Settle ${formatMoney(invoice.balance_due)}` : 'Settle'}
           </Button>
         )}
       </Modal.Footer>
