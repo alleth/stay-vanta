@@ -69,6 +69,8 @@ final class VoidReview
             $add = function (string $kind, $at, array $extra = []) use (&$items, $base): void {
                 $items[] = ['kind' => $kind, 'at' => $at] + $base + $extra;
             };
+            $event = $settled[(int)$r->replacement_invoice_id] ?? null;
+            $settledAt = $event?->occurred_at ?? $r->modified;
             if ($r->status === InvoiceVoidRequestsTable::APPROVED) {
                 if ($r->approval_basis === VoidApprovals::SELF_APPROVED) {
                     $add(self::SELF_APPROVED, $r->decided_at);
@@ -76,20 +78,19 @@ final class VoidReview
                     $add(self::PEER_AFTER_WAIT, $r->decided_at);
                 }
                 if ($r->settlement_flag === InvoiceVoids::SETTLED_NO_OTHER) {
-                    $add(self::SETTLED_BY_APPROVER_NO_OTHER, $r->modified);
+                    $add(self::SETTLED_BY_APPROVER_NO_OTHER, $settledAt);
                 } elseif ($r->settlement_flag === InvoiceVoids::SETTLED_DECLARED) {
-                    $add(self::SETTLED_BY_APPROVER_DECLARED, $r->modified, [
+                    $add(self::SETTLED_BY_APPROVER_DECLARED, $settledAt, [
                         'category' => $r->unavailable_category,
                         'text' => $r->unavailable_text,
                     ]);
                     if ($r->unavailable_category === InvoiceVoids::CATEGORY_OTHER) {
-                        $add(self::UNAVAILABLE_OTHER, $r->modified, [
+                        $add(self::UNAVAILABLE_OTHER, $settledAt, [
                             'category' => $r->unavailable_category,
                             'text' => $r->unavailable_text,
                         ]);
                     }
                 }
-                $event = $settled[(int)$r->replacement_invoice_id] ?? null;
                 if ($event !== null && $event->difference !== null) {
                     $intended = round((float)$r->intended_difference, 2);
                     $actual = round((float)$event->difference, 2);

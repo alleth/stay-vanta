@@ -218,18 +218,29 @@ class InvoicesController extends AppController
                 ['replacement_invoice_id' => $invoice->id],
             ]])->orderBy(['id' => 'DESC'])->disableHydration()->first();
 
+        // The reason, basis and intended difference are for those who may see or decide voids, and for
+        // the person who asked; any other invoice viewer (Front Desk) sees only that a request exists.
+        $mine = $request !== null && (int)$request['requested_by'] === (int)$this->currentUser->id;
+        $detail = $mine || $this->can(Permissions::FINANCE_INVOICE_VOID_VIEW)
+            || $this->can(Permissions::FINANCE_INVOICE_VOID_APPROVE);
+
         return [
             'state' => $invoice->get('void_state'),
             'pending' => (bool)$invoice->get('void_pending'),
+            'can_withdraw' => $mine && $request['status'] === 'pending' && $this->can(Permissions::FINANCE_INVOICE_VOID_REQUEST),
             'replaced_by' => $brief($invoice->replaced_by_invoice_id === null ? null : (int)$invoice->replaced_by_invoice_id),
             'replaces' => $brief($invoice->replaces_invoice_id === null ? null : (int)$invoice->replaces_invoice_id),
-            'request' => $request === null ? null : [
+            'request' => $request === null ? null : ($detail ? [
                 'id' => (int)$request['id'],
                 'status' => $request['status'],
                 'approval_basis' => $request['approval_basis'],
                 'reason' => $request['reason'],
                 'intended_difference' => round((float)$request['intended_difference'], 2),
-            ],
+                'requested_by_me' => $mine,
+            ] : [
+                'id' => (int)$request['id'],
+                'status' => $request['status'],
+            ]),
             'original_or_number' => $invoice->or_number,
             'original_or_cancelled' => $invoice->or_cancelled_at !== null,
             'original_si_cancelled' => $invoice->si_cancelled_at !== null,

@@ -949,4 +949,33 @@ class InvoiceVoidsApiTest extends TestCase
 
         return (int)$this->responseJson()['replacement']['id'];
     }
+
+    public function testTheVoidBlockShowsReasonsOnlyToThoseWhoMaySeeVoidsAndWithdrawOnlyToTheRequester(): void
+    {
+        $viewer = $this->holder($this->propertyId, 'viewer', [Permissions::FINANCE_INVOICE_VIEW]);
+        $invoice = $this->settledInvoice();
+        $id = $invoice['invoice'];
+        $asker = $this->holder($this->propertyId, 'asker', [
+            Permissions::FINANCE_INVOICE_VOID_REQUEST, Permissions::FINANCE_INVOICE_VIEW,
+        ]);
+        $this->requestVoid($id, $asker);
+        $this->assertResponseCode(201, $this->body());
+        $this->callAs($viewer, 'GET', "/api/invoices/$id");
+        $this->assertResponseOk($this->body());
+        $request = $this->responseJson()['invoice']['void']['request'];
+        $this->assertSame(['id', 'status'], array_keys($request), 'no reason, basis or amount for a plain viewer');
+        $this->assertFalse($this->responseJson()['invoice']['void']['can_withdraw']);
+
+        $this->callAs($asker, 'GET', "/api/invoices/$id");
+        $void = $this->responseJson()['invoice']['void'];
+        $this->assertTrue($void['can_withdraw']);
+        $this->assertTrue($void['request']['requested_by_me']);
+        $this->assertArrayHasKey('reason', $void['request']);
+
+        $this->callAs($this->higherToken, 'GET', "/api/invoices/$id");
+        $void = $this->responseJson()['invoice']['void'];
+        $this->assertFalse($void['can_withdraw'], 'an approver may not withdraw another person\'s request');
+        $this->assertFalse($void['request']['requested_by_me']);
+        $this->assertArrayHasKey('reason', $void['request']);
+    }
 }
