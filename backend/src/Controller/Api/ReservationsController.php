@@ -1575,6 +1575,11 @@ class ReservationsController extends AppController
         $reservations = $this->fetchTable('Reservations');
         $old = $this->scopeToProperty($reservations->find()->where(['Reservations.id' => $id]))->firstOrFail();
 
+        // A rebook is a new reservation naming the guest (A7, M11 a).
+        if ($old->guest_id) {
+            $this->fetchTable('Guests')->assertActive((int)$old->guest_id);
+        }
+
         $data = (array)$this->request->getData();
         if (array_intersect_key($data, array_flip(['guest_id', 'guest', 'guest_name', 'deposit'])) !== []) {
             throw new BadRequestException(
@@ -1634,10 +1639,6 @@ class ReservationsController extends AppController
                 throw new BadRequestException('It holds no deposit: edit or cancel it instead.');
             }
 
-            // A rebook is a new reservation naming the guest (A7, M11 a).
-            if ($old->guest_id) {
-                $this->fetchTable('Guests')->assertActive((int)$old->guest_id);
-            }
             $reverses = $this->hasPostedCharges($old);
             $old->set('status', 'cancelled');
             $old->set('cancelled_at', new DateTime());

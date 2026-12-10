@@ -249,10 +249,10 @@ class GuestMergeApiTest extends TestCase
 
     public function testTheRulesOfWhoMayBeMerged(): void
     {
-        $a = $this->guest('A');
-        $b = $this->guest('B');
-        $c = $this->guest('C');
-        $foreign = $this->guest('Foreign', [], $this->otherPropertyId);
+        $a = $this->guest('Pat Lim');
+        $b = $this->guest('Pat Lim');
+        $c = $this->guest('Pat Lim');
+        $foreign = $this->guest('Pat Lim', [], $this->otherPropertyId);
 
         $this->merge($a, $a);
         $this->assertResponseCode(400);
@@ -360,8 +360,8 @@ class GuestMergeApiTest extends TestCase
         $this->assertStringNotContainsString('Ana Cruz', $csv);
         $row = str_getcsv(explode("\n", trim($csv))[1] ?? '');
         $this->assertSame('2', $row[6], 'the survivor carries both stays');
-        $this->assertSame($this->day(-9), $row[7]);
-        $this->assertSame($this->day(-3), $row[8]);
+        $this->assertSame($this->day(-9), $row[7], $csv);
+        $this->assertSame($this->day(-3), $row[8], $csv);
     }
 
     public function testNewRecordsOnAMergedGuestAreRefusedAtEveryEntryPoint(): void
@@ -483,18 +483,18 @@ class GuestMergeApiTest extends TestCase
     public function testAMergeAcrossAPairOfDifferentIdsOnlyOneWins(): void
     {
         // A into B, then B into C: the second sees the merged-in guest after its locks and is refused (M5).
-        $a = $this->guest('A');
-        $b = $this->guest('B');
-        $c = $this->guest('C');
+        $a = $this->guest('Pat Lim');
+        $b = $this->guest('Pat Lim');
+        $c = $this->guest('Pat Lim');
         $this->merge($a, $b);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->merge($b, $c);
         $this->assertResponseCode(400);
         $this->assertNull($this->mergedInto($b));
         // The other order: B into C first, then A into B is refused (B was merged into C).
-        $a2 = $this->guest('A2');
-        $b2 = $this->guest('B2');
-        $c2 = $this->guest('C2');
+        $a2 = $this->guest('Pat Lim');
+        $b2 = $this->guest('Pat Lim');
+        $c2 = $this->guest('Pat Lim');
         $this->merge($b2, $c2);
         $this->assertResponseOk((string)$this->_response->getBody());
         $this->merge($a2, $b2);
