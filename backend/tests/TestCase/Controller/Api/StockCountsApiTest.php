@@ -596,12 +596,11 @@ class StockCountsApiTest extends TestCase
     }
 
     /**
-     * Contract C6 and the build note: "an item that has sub-items has no stock of its own". Nothing in the
-     * inventory code enforces that (an item holding stock can still be given sub-items), so the count leaves
-     * such a parent out, as the contract says, and this test pins the gap: if it ever starts to refuse,
-     * the count must count the parent's own stock too.
+     * Contract C6 draft 5: nothing in the inventory code stops an item holding stock from being given
+     * sub-items, so a parent with stock of its own is counted too, beside its sub-items. An approved
+     * variance moves only that item, so nothing is counted twice.
      */
-    public function testTheParentHasNoStockOfItsOwnIsNotEnforcedByTheInventoryCode(): void
+    public function testAParentThatStillHoldsStockIsCountedAlongsideItsSubItems(): void
     {
         $this->callAs($this->adminToken, 'POST', '/api/inventory-items', [
             'inventory_category_id' => $this->foodCategory, 'name' => 'Flour', 'unit' => 'kg', 'quantity' => 12,
@@ -612,9 +611,21 @@ class StockCountsApiTest extends TestCase
             'inventory_category_id' => $this->foodCategory, 'name' => 'Flour 1kg', 'unit' => 'kg', 'parent_id' => $parent,
         ]);
         $this->assertResponseOk((string)$this->_response->getBody());
+        $child = (int)$this->responseJson()['item']['id'];
         $this->assertSame(12.0, $this->quantity($parent), 'the parent kept its own stock under a sub-item');
-        $lines = $this->start(null, ['scope_category_id' => $this->foodCategory])['lines'];
-        $this->assertNotContains($parent, array_map(fn($l) => $l['item_id'], $lines));
+        $started = $this->start(null, ['scope_category_id' => $this->foodCategory]);
+        $this->putLine(null, (int)$started['count']['id'], $parent, 12);
+        $this->putLine(null, (int)$started['count']['id'], $child, 0);
+        $this->callAs($this->adminToken, 'GET', '/api/stock-counts/' . $started['count']['id']);
+        $lines = $this->responseJson()['lines'];
+        $byItem = [];
+        foreach ($lines as $l) {
+            $byItem[$l['item_id']] = $l;
+        }
+        $this->assertArrayHasKey($parent, $byItem, 'a parent holding stock gets a line');
+        $this->assertArrayHasKey($child, $byItem);
+        $this->assertEquals(12, $byItem[$parent]['expected_quantity']);
+        $this->assertEquals(0, $byItem[$child]['expected_quantity']);
     }
 
     /**
