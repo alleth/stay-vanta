@@ -386,7 +386,8 @@ export default function Settings() {
 
           {can(P.SETTINGS_PAYROLL_VIEW) && (
             <Tab eventKey="pay-period" title="Pay period & breaks">
-              <PayPeriodSettings propertyId={propertyId} canEdit={can(P.SETTINGS_PAYROLL_EDIT)} canSeeLog={canSeeLog} />
+              <PayPeriodSettings propertyId={propertyId} canEdit={can(P.SETTINGS_PAYROLL_EDIT)}
+                canSwitchApproval={can(P.SETTINGS_OVERTIME_EDIT)} canSeeLog={canSeeLog} />
             </Tab>
           )}
 

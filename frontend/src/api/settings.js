@@ -49,3 +49,8 @@ export const saveTimeSettings = (data, propertyId) =>
 // {configured, periods: [{start, end, schedule_effective_from}]}.
 export const payPeriods = (propertyId, params = {}) =>
   client.get('/pay-periods', { params: withProp(params, propertyId) }).then((r) => r.data)
+
+// The Property Owner's "overtime needs approval" switch (OT1) → time_settings. Needs a reason and
+// the overtime block's version (none before the first save).
+export const saveOvertimeApproval = (data, propertyId) =>
+  client.put('/time-settings/overtime-approval', withProp(data, propertyId)).then((r) => r.data.time_settings)
