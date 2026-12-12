@@ -23,6 +23,7 @@ export const ENTITY_LABELS = {
   stock_count_settings: 'Stock count approval',
   supplier: 'Supplier',
   purchasing_settings: 'Purchase order approval',
+  overtime_setting: 'Overtime settings',
 }
 
 export const EVENT_LABELS = {
@@ -87,6 +88,9 @@ const FIELD_LABELS = {
   anchor_date: 'First day of a period',
   effective_from: 'Starts',
   approval_required: 'A second person must approve',
+  filing_days: 'Filing window, days',
+  threshold_hours: 'Daily threshold, hours',
+  requires_approval: 'Overtime needs approval',
   contact_person: 'Contact person',
 }
 
@@ -94,7 +98,8 @@ const MONEY = new Set(['base_rate', 'amount', 'price', 'subscription_fee'])
 // What a creation or baseline shows of the row: the fields that say what it is.
 const SUMMARY_FIELDS = ['base_rate', 'multiplier', 'amount', 'price', 'subscription_fee', 'room_type', 'is_active',
   'max_days_back', 'previous_month_until_day', 'hold_latest_days_before', 'hold_latest_time',
-  'breaks_enabled', 'breaks_paid', 'period_type', 'cutoff_1', 'cutoff_2', 'week_start', 'anchor_date', 'effective_from']
+  'breaks_enabled', 'breaks_paid', 'period_type', 'cutoff_1', 'cutoff_2', 'week_start', 'anchor_date', 'effective_from',
+  'filing_days', 'threshold_hours', 'requires_approval']
 
 const PERIOD_TYPES = { semi_monthly: 'Semi-monthly', monthly: 'Monthly', weekly: 'Weekly', biweekly: 'Biweekly' }
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -112,7 +117,7 @@ export function formatValue(field, value, roomName = (id) => `#${id}`) {
   if (field === 'multiplier') return `×${Number(value)}`
   if (field === 'room_id') return `Room ${roomName(value)}`
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
-  if (field === 'breaks_enabled' || field === 'breaks_paid' || field === 'approval_required') return Number(value) ? 'yes' : 'no'
+  if (field === 'breaks_enabled' || field === 'breaks_paid' || field === 'approval_required' || field === 'requires_approval') return Number(value) ? 'yes' : 'no'
   if (field === 'period_type') return PERIOD_TYPES[value] ?? String(value)
   if (field === 'week_start') return WEEKDAYS[Number(value)] ?? String(value)
   if ((field === 'cutoff_1' || field === 'cutoff_2') && Number(value) === 31) return 'Last day of the month'

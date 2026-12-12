@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button, Card, Form } from '../ui'
 import { SkeletonCards } from '../Skeleton'
 import ConfigHistory from './ConfigHistory'
+import OvertimeSettings from './OvertimeSettings'
 import { useSubmit } from '../../hooks/useSubmit'
 import { timeSettings, saveTimeSettings, payPeriods } from '../../api/settings'
 import { describeError } from '../../utils/apiError'
@@ -65,7 +66,7 @@ const sameSchedule = (a, b) => JSON.stringify(schedulePayload(a)) === JSON.strin
 
 // Settings → Pay period & breaks (T1): when a timesheet period ends, and whether staff
 // record breaks. Every change asks why and appears in the change log.
-export default function PayPeriodSettings({ propertyId, canEdit, canSeeLog }) {
+export default function PayPeriodSettings({ propertyId, canEdit, canSeeLog, canSwitchApproval = false }) {
   const [settings, setSettings] = useState(null)
   const [error, setError] = useState(null)
 
@@ -91,10 +92,15 @@ export default function PayPeriodSettings({ propertyId, canEdit, canSeeLog }) {
     <>
       <SettingsForm key={key} settings={settings} propertyId={propertyId} canEdit={canEdit}
         onSaved={setSettings} onStale={load} />
+      {settings.overtime && (
+        <OvertimeSettings overtime={settings.overtime} propertyId={propertyId} canEdit={canEdit}
+          canSwitch={canSwitchApproval} onSaved={setSettings} onStale={load} />
+      )}
       {canSeeLog && (
         <>
           <ConfigHistory entityType="pay_period" propertyId={propertyId} />
           <ConfigHistory entityType="time_settings" propertyId={propertyId} />
+          <ConfigHistory entityType="overtime_setting" propertyId={propertyId} />
         </>
       )}
     </>
