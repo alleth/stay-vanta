@@ -1494,6 +1494,7 @@ function ReservationModal({
   const [suggestions, setSuggestions] = useState([])
   const [showSug, setShowSug] = useState(false)
   const [searching, setSearching] = useState(false) // true while a debounced lookup is in flight
+  const guestSearchCache = useRef(new Map()) // query -> suggestions: retyping costs no request
 
   useEffect(() => {
     if (editing || !showSug || guestId) return undefined
@@ -1501,15 +1502,20 @@ function ReservationModal({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- derived reset, not a data fetch
     if (q.length < 2) { setSuggestions([]); setSearching(false); return undefined }
     let active = true
+    const key = `${propertyId ?? ''}|${q.toLowerCase()}`
+    const cached = guestSearchCache.current.get(key)
+    if (cached) { setSuggestions(cached); setSearching(false); return undefined }
     setSearching(true)
     const t = setTimeout(async () => {
       try {
-        const list = await listGuests(propertyId, { q })
-        if (active) setSuggestions(list.slice(0, 8))
+        // Ask for only the 8 rows shown (the API's minimum page is 5), not the whole registry.
+        const list = (await listGuests(propertyId, { q, limit: 8, page: 1 })).slice(0, 8)
+        guestSearchCache.current.set(key, list)
+        if (active) setSuggestions(list)
       } catch { /* ignore search errors */ } finally {
         if (active) setSearching(false)
       }
-    }, 200)
+    }, 250)
     return () => { active = false; clearTimeout(t) }
   }, [form.guest_name, showSug, guestId, propertyId, editing])
 
