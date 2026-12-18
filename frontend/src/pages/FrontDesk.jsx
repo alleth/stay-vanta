@@ -1504,7 +1504,7 @@ function ReservationModal({
     setSearching(true)
     const t = setTimeout(async () => {
       try {
-        const list = await listGuests(propertyId, { q })
+        const list = await listGuests(propertyId, { q, limit: 8 })
         if (active) setSuggestions(list.slice(0, 8))
       } catch { /* ignore search errors */ } finally {
         if (active) setSearching(false)
