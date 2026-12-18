@@ -1508,15 +1508,10 @@ function ReservationModal({
     setSearching(true)
     const t = setTimeout(async () => {
       try {
-<<<<<<< HEAD
         // Ask for only the 8 rows shown (the API's minimum page is 5), not the whole registry.
         const list = (await listGuests(propertyId, { q, limit: 8, page: 1 })).slice(0, 8)
         guestSearchCache.current.set(key, list)
         if (active) setSuggestions(list)
-=======
-        const list = await listGuests(propertyId, { q, limit: 8 })
-        if (active) setSuggestions(list.slice(0, 8))
->>>>>>> origin/main
       } catch { /* ignore search errors */ } finally {
         if (active) setSearching(false)
       }
